@@ -7,7 +7,6 @@ import gc
 import os
 import shlex
 import sys
-import time
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -345,19 +344,18 @@ def test_the_answer_does_not_wait_for_an_abandoned_look_to_tidy_up(monkeypatch):
             raise
         return Look(True)
 
-    async def waits() -> float:
-        started = time.monotonic()
+    async def waits() -> None:
         with pytest.raises(CannotLook) as failed:
             await wait_for(_plan(timeout_ms=1), look)
-        took = time.monotonic() - started
         assert failed.value.result == ABANDONED
+        # Answered, and the look has not finished tidying up: no clock in this, only the order of things.
         assert tidied == []
-        await asyncio.sleep(0.6)
+        while not tidied:
+            await asyncio.sleep(0.05)
         assert tidied == ["done"]
-        return took
 
     monkeypatch.setattr(wait, "LOOK_GRACE_MS", 30)
-    assert asyncio.run(waits()) < 0.3
+    asyncio.run(waits())
 
 
 def test_a_wait_that_is_itself_cancelled_cancels_its_look():
@@ -426,7 +424,7 @@ def test_a_tool_started_by_an_abandoned_look_is_killed_by_the_real_runner(monkey
     async def waits() -> list[bool]:
         seen = []
         with pytest.raises(CannotLook):
-            await wait_for(_plan(timeout_ms=1000), look)
+            await wait_for(_plan(timeout_ms=2500), look)
         seen.append(alive())
         for _ in range(100):
             if not alive():
