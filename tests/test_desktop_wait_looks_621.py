@@ -8,9 +8,9 @@ import zlib
 
 import pytest
 
+from arena.desktop import wait_looks
 from arena.desktop.frame_compare import Frame, compared_as, read_frame
 from arena.desktop.wait import CannotLook, Look, WaitError
-from arena.desktop import wait_looks
 from arena.desktop.wait_looks import screen_look, text_look, window_look
 
 HAS_PILLOW = wait_looks._has_pillow

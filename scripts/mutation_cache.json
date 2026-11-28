@@ -212,14 +212,14 @@
    "total": 31
   },
   "arena/desktop/wait_looks.py": {
-   "fingerprint": "d3f4021bf0cedd54299008d4e5857120602eb85bffcb943e505d59c190a301c4",
-   "reason": "#621 after review round 3; 0/121 survivors",
+   "fingerprint": "b80e281dcb0ea697796e135414cda027dd1c7d833c1350c645bc82cfb0d925f1",
+   "reason": "#621 after review round 3; 0/128 survivors",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 121
+   "total": 128
   },
   "arena/desktop/wait_schema.py": {
    "fingerprint": "5a7f732dc68f5db5a23a5b4c24dcea804aff2861c6e15d687ecf95374a0c701a",
