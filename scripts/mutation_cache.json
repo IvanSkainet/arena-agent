@@ -192,7 +192,7 @@
    "total": 69
   },
   "arena/desktop/wait.py": {
-   "fingerprint": "7084b496056e32879c3f98ef606fe9c9924da03061e4541bf37d34c5685e801d",
+   "fingerprint": "7e7a11d532ea17c3844f7f4f225ac5ebac8ad528cc6af82da42f2e1ee1c11708",
    "reason": "#621 after review round 2; 0/201 survivors",
    "survived": 0,
    "tests": [
