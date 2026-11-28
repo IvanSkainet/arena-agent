@@ -174,7 +174,7 @@ def test_a_lister_that_was_tried_and_failed_did_not_list_either(attempts):
     ("active", Look(False, {"active_window": None})),
 ])
 def test_a_lister_that_ran_and_found_no_window_is_an_empty_desktop(state, seen):
-    """wmctrl on a session with no windows: the catalog names no tool, and lists the run among its attempts."""
+    """On a session with no windows the catalog names no tool, and lists the wmctrl run among its attempts."""
     ran = [{"tool": "kwin_script", "ok": False}, {"tool": "wmctrl", "ok": True, "stderr": ""}]
     look = window_look(_want(title="x", state=state), _windows([], tool="none", attempts=ran), _front(None))
     assert _look(look) == seen

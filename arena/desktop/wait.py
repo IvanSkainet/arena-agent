@@ -178,18 +178,33 @@ def plan_wait(body: Mapping[str, Any]) -> WaitPlan:
     return WaitPlan(kind, timeout_ms, poll_ms, _WANTS[kind](body, timeout_ms))
 
 
-#: Runs a look under a time limit. A name of its own so that a test can see the limit a look was given.
-_within = asyncio.wait_for
+#: Waits for a look, up to a time limit. A name of its own so that a test can see the limit a look was given.
+_wait = asyncio.wait
+
+
+def _forget(task: asyncio.Future[Any]) -> None:
+    """Take the outcome of an abandoned look, so that asyncio does not report it as never retrieved."""
+    if not task.cancelled():
+        task.exception()
 
 
 async def _one(look: Looker, seconds: float) -> Look:
     """One look, abandoned when it is still running after `seconds`."""
+    task = asyncio.ensure_future(look())
     try:
-        return await _within(look(), seconds)
-    except asyncio.TimeoutError:
+        await _wait({task}, timeout=seconds)
+        if task.done():
+            return task.result()
         raise CannotLook({"ok": False, "error": (
             f"a look at the desktop was still running {LOOK_GRACE_MS} ms after the time to wait was up, "
-            "and was abandoned")}) from None
+            "and was abandoned")})
+    finally:
+        if not task.done():
+            # Cancelled and not waited for: a producer tidies up after itself when cancelled (it kills the
+            # tool it started, unloads its script), and that may take as long as the hang did. It goes on
+            # in the background; the answer does not wait for it.
+            task.add_done_callback(_forget)
+            task.cancel()
 
 
 async def wait_for(plan: WaitPlan, look: Looker, *, clock: Callable[[], float] = time.monotonic,

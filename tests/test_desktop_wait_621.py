@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import os
+import shlex
+import sys
+import time
 from dataclasses import FrozenInstanceError
 
 import pytest
 
 from arena.desktop import wait
+from arena.desktop.exec import _desktop_exec as desktop_exec
 from arena.desktop.wait import (
     DEFAULT_POLL_MS,
     DEFAULT_TIMEOUT_MS,
@@ -101,7 +107,8 @@ def test_each_kind_of_wait_takes_its_own_fields(body, want):
 ])
 def test_the_limits_themselves_are_allowed(fields, expected):
     plan = _plan(**fields)
-    assert (plan.timeout_ms, plan.poll_ms) == expected
+    planned = (plan.timeout_ms, plan.poll_ms)
+    assert planned == expected
 
 
 @pytest.mark.parametrize(("body", "says"), [
@@ -181,7 +188,8 @@ def test_a_number_that_cannot_be_used_is_refused_by_name(body, field, says, rece
 ])
 def test_numbers_are_read_the_way_every_body_number_is(body, expected):
     plan = plan_wait(body)
-    assert (plan.timeout_ms, plan.poll_ms) == expected
+    planned = (plan.timeout_ms, plan.poll_ms)
+    assert planned == expected
 
 
 def test_the_numbers_of_each_kind_are_read_the_same_way():
@@ -286,17 +294,21 @@ def test_each_look_is_given_the_time_left_and_a_fixed_grace_after_it(monkeypatch
     """The answer comes within `timeout_ms + LOOK_GRACE_MS`, however long a producer would take."""
     limits: list[float] = []
 
-    async def within(running, seconds):
-        limits.append(seconds)
-        return await running
+    async def waits(tasks, timeout):
+        limits.append(timeout)
+        return await asyncio.wait(tasks, timeout=timeout)
 
-    monkeypatch.setattr(wait, "_within", within)
+    monkeypatch.setattr(wait, "_wait", waits)
     result, _ = _run(_plan(timeout_ms=1000, poll_ms=400), [Look(False)], look_costs=0.1)
     assert result["polls"] == 3
     # Read before each look: 0, 500 and 1000 ms into a wait of 1000 ms.
     assert limits == pytest.approx([11.0, 10.5, 10.0])
     assert LOOK_GRACE_MS == 10_000
     assert MAX_TIMEOUT_MS + LOOK_GRACE_MS < 60_000
+
+
+ABANDONED = {"ok": False, "error": (
+    "a look at the desktop was still running 30 ms after the time to wait was up, and was abandoned")}
 
 
 def test_a_look_still_running_when_the_grace_is_over_is_abandoned_and_is_not_a_timeout(monkeypatch):
@@ -309,14 +321,123 @@ def test_a_look_still_running_when_the_grace_is_over_is_abandoned_and_is_not_a_t
             stopped.append("cancelled")
         return Look(True)
 
+    async def waits() -> None:
+        with pytest.raises(CannotLook) as failed:
+            await wait_for(_plan(timeout_ms=1), look)
+        assert failed.value.result == ABANDONED
+        await asyncio.sleep(0)
+        assert stopped == ["cancelled"]
+
     monkeypatch.setattr(wait, "LOOK_GRACE_MS", 30)
-    plan = _plan(timeout_ms=1)
-    with pytest.raises(CannotLook) as failed:
-        asyncio.run(wait_for(plan, look))
-    assert failed.value.result == {"ok": False, "error": (
-        "a look at the desktop was still running 30 ms after the time to wait was up, and was abandoned")}
-    assert failed.value.__suppress_context__ is True
-    assert stopped == ["cancelled"]
+    asyncio.run(waits())
+
+
+def test_the_answer_does_not_wait_for_an_abandoned_look_to_tidy_up(monkeypatch):
+    """A producer that is cancelled kills its tool and reaps it; that can take as long as the hang did."""
+    tidied: list[str] = []
+
+    async def look() -> Look:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.4)
+            tidied.append("done")
+            raise
+        return Look(True)
+
+    async def waits() -> float:
+        started = time.monotonic()
+        with pytest.raises(CannotLook) as failed:
+            await wait_for(_plan(timeout_ms=1), look)
+        took = time.monotonic() - started
+        assert failed.value.result == ABANDONED
+        assert tidied == []
+        await asyncio.sleep(0.6)
+        assert tidied == ["done"]
+        return took
+
+    monkeypatch.setattr(wait, "LOOK_GRACE_MS", 30)
+    assert asyncio.run(waits()) < 0.3
+
+
+def test_a_wait_that_is_itself_cancelled_cancels_its_look():
+    stopped: list[str] = []
+
+    async def look() -> Look:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append("cancelled")
+        return Look(True)
+
+    async def waits() -> None:
+        waiting = asyncio.ensure_future(wait_for(_plan(), look))
+        await asyncio.sleep(0.02)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        await asyncio.sleep(0)
+        assert stopped == ["cancelled"]
+
+    asyncio.run(waits())
+
+
+def test_the_outcome_of_an_abandoned_look_is_taken_and_not_reported_by_asyncio():
+    reported: list[dict] = []
+
+    async def fails() -> None:
+        raise RuntimeError("the tool fell over while being stopped")
+
+    async def waits() -> None:
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: reported.append(context))
+        failed = asyncio.ensure_future(fails())
+        stopped = asyncio.ensure_future(asyncio.Event().wait())
+        await asyncio.sleep(0)
+        stopped.cancel()
+        await asyncio.wait({failed, stopped})
+        wait._forget(failed)
+        wait._forget(stopped)
+        del failed, stopped
+        gc.collect()
+        await asyncio.sleep(0)
+
+    asyncio.run(waits())
+    assert reported == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the child is checked with a POSIX signal 0")
+def test_a_tool_started_by_an_abandoned_look_is_killed_by_the_real_runner(monkeypatch, tmp_path):
+    """The real `desktop_exec`, a child that would sleep for a minute: gone soon after the look is abandoned."""
+    note = tmp_path / "pid"
+    child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+    command = " ".join(shlex.quote(part) for part in (sys.executable, "-c", child, str(note)))
+
+    async def look() -> Look:
+        await desktop_exec(command, timeout=60)
+        return Look(True)
+
+    def alive() -> bool:
+        try:
+            os.kill(int(note.read_text()), 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    async def waits() -> list[bool]:
+        seen = []
+        with pytest.raises(CannotLook):
+            await wait_for(_plan(timeout_ms=1000), look)
+        seen.append(alive())
+        for _ in range(100):
+            if not alive():
+                break
+            await asyncio.sleep(0.05)
+        seen.append(alive())
+        return seen
+
+    monkeypatch.setattr(wait, "LOOK_GRACE_MS", 300)
+    # Still there, or already killed, at the moment of the answer; gone within five seconds of it.
+    assert asyncio.run(waits())[-1] is False
 
 
 def test_a_look_that_ends_inside_the_grace_is_answered_as_it_was_seen(monkeypatch):
