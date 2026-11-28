@@ -7,7 +7,7 @@ from typing import Any
 from aiohttp import web
 
 from arena.desktop.availability import failure_response
-from arena.desktop.wait import CannotLook, Looker, WaitPlan, plan_wait, wait_for
+from arena.desktop.wait import CannotLook, Looker, WaitError, WaitPlan, plan_wait, wait_for
 from arena.desktop.wait_looks import screen_look, text_look, window_look
 from arena.desktop.window_catalog import list_desktop_windows
 from arena.handler_context import DesktopHandlerContext
@@ -56,6 +56,10 @@ def make_desktop_wait_handler(ctx: DesktopHandlerContext):
             # Noted as well: looks may have been made before the one that failed.
             ctx.audit({"type": "desktop.wait", "for": plan.kind, "failed": str(exc)})
             return failure_response(ctx, exc.result, "the desktop could not be looked at")
+        except WaitError as exc:
+            # A region the capture could not show is found out by looking: noted, then answered as a 400.
+            ctx.audit({"type": "desktop.wait", "for": plan.kind, "failed": str(exc)})
+            raise
         # The name the audit digest files under "read" (`audit_enhanced`), as the MCP tool is called.
         ctx.audit({"type": "desktop.wait", "for": plan.kind, "happened": result["happened"],
                    "waited_ms": result["waited_ms"], "polls": result["polls"]})

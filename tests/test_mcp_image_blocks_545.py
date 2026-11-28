@@ -387,6 +387,28 @@ def test_no_region_means_no_crop_and_no_claim():
     assert picture.cropped_to is None
 
 
+@pytest.mark.parametrize("region", [
+    {"x": 5000, "y": 5000, "width": 64, "height": 64},   # right of and below the picture
+    {"x": 1920, "y": 0, "width": 64, "height": 64},      # starts at the right edge: no column of it is left
+    {"x": 0, "y": 1080, "width": 64, "height": 64},      # starts at the bottom edge
+])
+def test_a_region_with_nothing_on_the_picture_is_not_cut_and_says_why(region):
+    from arena.desktop.screenshot_crop import RegionOffPicture, crop_kept
+
+    picture = _Picture((1920, 1080))
+    with pytest.raises(RegionOffPicture) as refused:
+        crop_kept(picture, region)
+    assert str(refused.value) == "nothing of the region is on the 1920x1080 picture"
+    assert picture.cropped_to is None
+
+
+def test_the_last_column_and_row_of_the_picture_are_still_on_it():
+    from arena.desktop.screenshot_crop import crop_kept
+
+    _, kept = crop_kept(_Picture((1920, 1080)), {"x": 1919, "y": 1079, "width": 64, "height": 64})
+    assert kept == {"x": 1919, "y": 1079, "width": 1, "height": 1}
+
+
 def _finalize(already_cropped: bool) -> dict:
     from arena.desktop.screenshot import _finalize_screenshot
 
@@ -411,6 +433,60 @@ def test_a_crop_that_could_not_be_done_claims_no_captured_area():
     assert shot["bytes"] == b"raw-bytes"
     assert shot["crop_region"] == {"x": -8, "y": -8, "width": 1936, "height": 1056}
     assert shot["captured_region"] is None
+    # Why it could not be done is not that the region is off the desktop, and the capture does not say so.
+    assert shot["region_off_desktop"] is False
+
+
+def _pillow_that_opens(monkeypatch, size):
+    """Stand in for Pillow: every capture opens as a picture of this size."""
+    import sys
+    import types
+
+    image = types.ModuleType("PIL.Image")
+    image.open = lambda _file: _Picture(size)
+    pillow = types.ModuleType("PIL")
+    pillow.Image = image
+    monkeypatch.setitem(sys.modules, "PIL", pillow)
+    monkeypatch.setitem(sys.modules, "PIL.Image", image)
+
+
+def test_a_capture_says_when_nothing_of_the_region_is_on_it(monkeypatch):
+    """The finishing step shared with Windows: the whole capture comes back, with the reason."""
+    from arena.desktop.screenshot import _finalize_screenshot
+
+    _pillow_that_opens(monkeypatch, (1280, 800))
+    noted = []
+    shot = _finalize_screenshot(
+        b"raw-bytes", tool="user32", fmt="png", scale=None, max_width=None, quality=80,
+        region_x=5000, region_y=5000, region_width=64, region_height=64, audit_fn=noted.append, already_cropped=False,
+    )
+    assert (shot["ok"], shot["bytes"], shot["captured_region"]) == (True, b"raw-bytes", None)
+    assert shot["region_off_desktop"] is True
+    assert noted == [{"type": "screenshot_transform_failed",
+                      "error": "nothing of the region is on the 1280x800 picture"}]
+
+
+def test_a_linux_capture_says_when_nothing_of_the_region_is_on_it(monkeypatch):
+    import asyncio
+
+    from arena.desktop.screenshot import capture_desktop_screenshot
+
+    _pillow_that_opens(monkeypatch, (1280, 800))
+
+    async def scrot(cmd, timeout):
+        with open(cmd.rsplit(" -o ", 1)[1], "wb") as target:
+            target.write(b"raw-bytes")
+        return {"ok": True, "stdout": "", "stderr": ""}
+
+    def shot_of(**region):
+        return asyncio.run(capture_desktop_screenshot(fmt="png", desktop_exec=scrot,
+                                                      detect_env=lambda: {"has_scrot": True, "x11": True}, **region))
+
+    off = shot_of(region_x=5000, region_y=5000, region_width=64, region_height=64)
+    assert (off["ok"], off["bytes"], off["captured_region"]) == (True, b"raw-bytes", None)
+    assert off["region_off_desktop"] is True
+    # No region asked for: nothing to be off the desktop.
+    assert shot_of()["region_off_desktop"] is False
 
 
 def test_the_rest_answer_carries_both_the_asked_and_the_captured_region():

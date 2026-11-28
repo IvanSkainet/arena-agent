@@ -18,12 +18,18 @@ def kept_box(size: tuple[int, int], region: dict[str, int]) -> tuple[int, int, i
     return left, top, right, bottom
 
 
+class RegionOffPicture(ValueError):
+    """Nothing of the region is on the picture, so there is nothing to keep."""
+
+
 def crop_kept(im: Any, region: dict[str, int] | None) -> tuple[Any, dict[str, int] | None]:
     """Crop ``im`` to ``region`` and return it with the rectangle that was kept; no region, no crop."""
     if not region:
         return im, None
     left, top, right, bottom = kept_box(im.size, region)
+    if right <= left or bottom <= top:
+        raise RegionOffPicture(f"nothing of the region is on the {im.size[0]}x{im.size[1]} picture")
     return im.crop((left, top, right, bottom)), {"x": left, "y": top, "width": right - left, "height": bottom - top}
 
 
-__all__ = ["crop_kept", "kept_box"]
+__all__ = ["RegionOffPicture", "crop_kept", "kept_box"]

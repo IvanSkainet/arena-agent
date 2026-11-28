@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from arena.desktop.availability import unavailable_result
-from arena.desktop.screenshot_crop import crop_kept
+from arena.desktop.screenshot_crop import RegionOffPicture, crop_kept
 from arena.desktop.screenshot_tools import missing_screenshot_tool
 
 
@@ -173,6 +173,7 @@ async def capture_desktop_screenshot(
     out_format = "png"
     transformed = False
     captured = None
+    off_desktop = False
 
     if fmt in ("jpeg", "jpg", "webp") or scale or max_width or None not in (region_x, region_y, region_width, region_height):
         try:
@@ -207,6 +208,7 @@ async def capture_desktop_screenshot(
             captured = cropped
             transformed = True
         except Exception as exc:
+            off_desktop = isinstance(exc, RegionOffPicture)
             if audit_fn:
                 audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
             out_format = "png"
@@ -219,6 +221,8 @@ async def capture_desktop_screenshot(
         "tool": tool,
         "crop_region": _crop_region(region_x, region_y, region_width, region_height),
         "captured_region": captured,
+        # The region was asked for and nothing of it is on the picture, which is why it was not cut (#621).
+        "region_off_desktop": off_desktop,
     }
 
 
@@ -251,6 +255,7 @@ def _finalize_screenshot(
     transformed = False
     # A backend that cropped on capture took exactly the region it was asked for.
     captured = _crop_region(region_x, region_y, region_width, region_height) if already_cropped else None
+    off_desktop = False
 
     needs_transform = (
         fmt in ("jpeg", "jpg", "webp")
@@ -293,6 +298,7 @@ def _finalize_screenshot(
             img_bytes = buf.getvalue()
             captured = captured or cropped
         except Exception as exc:
+            off_desktop = isinstance(exc, RegionOffPicture)
             if audit_fn:
                 audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
             out_format = "png"
@@ -305,4 +311,6 @@ def _finalize_screenshot(
         "tool": tool,
         "crop_region": _crop_region(region_x, region_y, region_width, region_height),
         "captured_region": captured,
+        # The region was asked for and nothing of it is on the picture, which is why it was not cut (#621).
+        "region_off_desktop": off_desktop,
     }

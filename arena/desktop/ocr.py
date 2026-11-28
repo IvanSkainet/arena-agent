@@ -152,6 +152,7 @@ async def ocr_desktop(
             "crop_region": shot.get("crop_region"),
             # What the picture really shows: a wait on a region refuses a capture that was not cut to it (#621).
             "captured_region": shot.get("captured_region"),
+            "region_off_desktop": bool(shot.get("region_off_desktop")),
         }
     finally:
         try:

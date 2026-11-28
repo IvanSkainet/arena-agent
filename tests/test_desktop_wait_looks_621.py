@@ -32,26 +32,50 @@ def test_pillow_is_looked_for_by_its_import_name(monkeypatch, found, says):
     assert asked == ["PIL"]
 
 
-def test_with_pillow_a_capture_that_was_not_cut_means_the_region_is_off_the_desktop(pillow):
-    """The cut fails when nothing of the region is on the picture, and the whole desktop comes back."""
-    pillow["is"] = True
-    region = {"x": 5000, "y": 5000, "width": 64, "height": 64}
+OFF = {"x": 5000, "y": 5000, "width": 64, "height": 64}
 
+
+def _whole(**said):
+    """Looks at a capture and at a reading that came back whole, with what the capture said about it."""
     async def capture(_region):
-        return {"ok": True, "bytes": b"BM whole desktop", "captured_region": None}
+        return {"ok": True, "bytes": b"BM whole desktop", "captured_region": None, **said}
 
     async def read(_want):
-        return {"ok": True, "matches": [MATCH], "word_count": 9}
+        return {"ok": True, "matches": [MATCH], "word_count": 9, **said}
 
-    looks = [screen_look({"until": "change", "stable_ms": 1000, "region": region}, capture),
-             text_look({"text": "x", "state": "present", "region": region, "min_confidence": 40}, read)]
-    for look in looks:
+    return [screen_look({"until": "change", "stable_ms": 1000, "region": OFF}, capture),
+            screen_look({"until": "stable", "stable_ms": 1000, "region": OFF}, capture),
+            text_look({"text": "x", "state": "present", "region": OFF, "min_confidence": 40}, read)]
+
+
+@pytest.mark.parametrize("has_pillow", [True, False])
+def test_a_region_the_capture_says_is_off_the_desktop_is_the_callers_region_being_wrong(pillow, has_pillow):
+    pillow["is"] = has_pillow
+    for look in _whole(region_off_desktop=True):
         with pytest.raises(WaitError) as failed:
             _look(look)
         assert str(failed.value) == ("'region' is not on the desktop: asked for x 5000, y 5000, width 64, height 64; "
-                                     "the capture could not be cut to it")
-    # No region asked for: the whole desktop is the answer, with Pillow or without.
-    assert _look(screen_look({"until": "change", "stable_ms": 1000, "region": None}, capture)).done is False
+                                     "nothing of it is on the capture")
+
+
+@pytest.mark.parametrize("said", [{}, {"region_off_desktop": False}])
+def test_with_pillow_a_capture_that_was_not_cut_for_another_reason_is_a_look_that_failed(pillow, said):
+    """A picture Pillow could not read: not a missing tool, and nothing is claimed about the region."""
+    pillow["is"] = True
+    for look in _whole(**said):
+        with pytest.raises(CannotLook) as failed:
+            _look(look)
+        assert failed.value.result == {"ok": False, "error": (
+            "the capture could not be cut to the region although Pillow is installed, so it shows the whole desktop")}
+
+
+def test_the_first_of_several_matches_is_the_one_reported():
+    async def read(_want):
+        return {"ok": True, "matches": [MATCH, {"text": "other"}, {"text": "third"}], "word_count": 30}
+
+    seen = _look(text_look({"text": "x", "state": "present", "region": None, "min_confidence": 40}, read)).seen
+    assert seen == {"matches": 3, "word_count": 30, "match": MATCH}
+
 
 GAME = {"id": "7", "title": "Abyssal Ascent - Minecraft", "class": "GLFW30", "geometry": {"width": 800, "height": 600}}
 NOTES = {"id": "8", "title": "Notes", "class": "Editor", "geometry": {"width": 400, "height": 300}}

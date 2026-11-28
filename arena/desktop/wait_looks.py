@@ -77,24 +77,32 @@ def _has_pillow() -> bool:
     return importlib.util.find_spec("PIL") is not None
 
 
+def _not_cut(region: Mapping[str, int], result: Mapping[str, Any]) -> Exception:
+    """Why the capture came back whole, as the answer to a wait on that region."""
+    # Where the capture tool takes the whole desktop, Pillow cuts the region
+    # out of it. The capture says when nothing of the region was on the
+    # picture: that is the caller's region being wrong, a 400.
+    if result.get("region_off_desktop"):
+        return WaitError(f"'region' is not on the desktop: asked for {_sides(region)}; nothing of it is on the capture")
+    if not _has_pillow():
+        return CannotLook(unavailable_result(_NO_CROP))
+    # Pillow is there and the cut still failed (a picture it could not read):
+    # not a missing tool and not the caller's doing.
+    return CannotLook({"ok": False, "error": (
+        "the capture could not be cut to the region although Pillow is installed, so it shows the whole desktop")})
+
+
 def _cut_to(region: Mapping[str, int] | None, result: Mapping[str, Any]) -> None:
     """Refuse a capture that shows anything but the region asked for."""
     if not region:
         return
     shown = result.get("captured_region")
-    # Where the capture tool takes the whole desktop, Pillow cuts the region
-    # out of it; without Pillow the whole picture comes back, with nothing in
-    # `captured_region`. Watching that instead would answer for a place the
-    # caller did not ask about.
-    if not shown and not _has_pillow():
-        raise CannotLook(unavailable_result(_NO_CROP))
-    # With Pillow the cut fails when nothing of the region is on the picture.
+    # Watching the whole desktop instead would answer for a place the caller did not ask about.
     if not shown:
-        raise WaitError(f"'region' is not on the desktop: asked for {_sides(region)}; "
-                        "the capture could not be cut to it")
+        raise _not_cut(region, result)
     # The cut moves a negative corner to 0 and stops at the far edges, so a
     # region that is not wholly on the picture comes back smaller, or from
-    # somewhere else. That is the caller's region being wrong: a 400.
+    # somewhere else. That too is the caller's region being wrong.
     if any(shown.get(name) != region[name] for name in _SIDES):
         raise WaitError(f"'region' is not wholly on the desktop: asked for {_sides(region)}; "
                         f"the capture shows {_sides(shown)}")
@@ -173,8 +181,8 @@ def text_look(want: Mapping[str, Any],
         _cut_to(want["region"], result)
         matches = list(result.get("matches") or [])
         seen: dict[str, Any] = {"matches": len(matches), "word_count": result.get("word_count", 0)}
-        if matches:
-            seen["match"] = matches[0]
+        for first in matches[:1]:
+            seen["match"] = first
         return Look(bool(matches) == (want["state"] == "present"), seen)
 
     return look

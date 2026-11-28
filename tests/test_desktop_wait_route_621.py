@@ -465,7 +465,7 @@ def test_a_class_asked_of_a_window_list_without_classes_is_a_failure_and_not_a_w
     {"for": "screen", "timeout_ms": 1, "region": {"x": -64, "y": 0, "width": 64, "height": 64}},
     {"for": "text", "text": "x", "timeout_ms": 1, "region": {"x": -64, "y": 0, "width": 64, "height": 64}},
 ])
-def test_a_region_the_capture_could_not_show_as_asked_is_a_400_and_no_wait_is_noted(desk, monkeypatch, body):
+def test_a_region_the_capture_could_not_show_as_asked_is_a_400_that_is_noted(desk, monkeypatch, body):
     """The capture clamps: a region left of the desktop comes back as one at its left edge."""
     monkeypatch.setattr(Desk, "_region", staticmethod(lambda _asked: {"x": 0, "y": 0, "width": 64, "height": 64}))
     status, answer = post(desk, body)
@@ -473,16 +473,28 @@ def test_a_region_the_capture_could_not_show_as_asked_is_a_400_and_no_wait_is_no
     assert answer == {"ok": False, "error": (
         "'region' is not wholly on the desktop: asked for x -64, y 0, width 64, height 64; "
         "the capture shows x 0, y 0, width 64, height 64")}
-    assert desk.audited == []
+    # Found out by looking, so it is noted; a request refused before any look is not.
+    assert desk.audited == [{"type": "desktop.wait", "for": body["for"], "failed": answer["error"]}]
 
 
-def test_with_pillow_a_capture_that_came_back_whole_is_a_400_for_the_region(desk, monkeypatch):
-    monkeypatch.setattr(wait_looks, "_has_pillow", lambda: True)
-    desk.shot = {"ok": True, "bytes": PICTURE, "captured_region": None}
+def test_a_region_the_capture_says_is_off_the_desktop_is_a_400_that_is_noted(desk):
+    desk.shot = {"ok": True, "bytes": PICTURE, "captured_region": None, "region_off_desktop": True}
     status, answer = post(desk, {"for": "screen", "timeout_ms": 1,
                                  "region": {"x": 5000, "y": 5000, "width": 64, "height": 64}})
     assert status == 400
     assert answer == {"ok": False, "error": (
         "'region' is not on the desktop: asked for x 5000, y 5000, width 64, height 64; "
-        "the capture could not be cut to it")}
-    assert desk.audited == []
+        "nothing of it is on the capture")}
+    assert desk.audited == [{"type": "desktop.wait", "for": "screen", "failed": answer["error"]}]
+
+
+def test_with_pillow_a_capture_that_came_back_whole_for_another_reason_is_a_500(desk, monkeypatch):
+    monkeypatch.setattr(wait_looks, "_has_pillow", lambda: True)
+    desk.shot = {"ok": True, "bytes": PICTURE, "captured_region": None}
+    status, answer = post(desk, {"for": "screen", "timeout_ms": 1,
+                                 "region": {"x": 0, "y": 0, "width": 64, "height": 64}})
+    assert status == 500
+    assert "unavailable" not in answer
+    assert answer["error"].endswith(
+        "the capture could not be cut to the region although Pillow is installed, so it shows the whole desktop")
+    assert desk.audited == [{"type": "desktop.wait", "for": "screen", "failed": desk.audited[0]["failed"]}]
