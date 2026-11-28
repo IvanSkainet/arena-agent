@@ -42,6 +42,13 @@ def _crop_region(
     return {"x": int(x), "y": int(y), "width": int(width), "height": int(height)}
 
 
+def _transform_failed(exc: Exception, audit_fn: Any) -> bool:
+    """Note a transform that failed, and say whether nothing of the region asked for was on the picture (#621)."""
+    if audit_fn:
+        audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
+    return isinstance(exc, RegionOffPicture)
+
+
 def _rm_tmp_dir(path: str) -> None:
     """Remove a per-invocation temp directory best-effort.
 
@@ -172,8 +179,7 @@ async def capture_desktop_screenshot(
     tool = "spectacle" if env.get("has_spectacle") else ("grim" if env.get("has_grim") else "scrot")
     out_format = "png"
     transformed = False
-    captured = None
-    off_desktop = False
+    captured, off_desktop = None, False
 
     if fmt in ("jpeg", "jpg", "webp") or scale or max_width or None not in (region_x, region_y, region_width, region_height):
         try:
@@ -208,9 +214,7 @@ async def capture_desktop_screenshot(
             captured = cropped
             transformed = True
         except Exception as exc:
-            off_desktop = isinstance(exc, RegionOffPicture)
-            if audit_fn:
-                audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
+            off_desktop = _transform_failed(exc, audit_fn)
             out_format = "png"
 
     return {
@@ -221,7 +225,6 @@ async def capture_desktop_screenshot(
         "tool": tool,
         "crop_region": _crop_region(region_x, region_y, region_width, region_height),
         "captured_region": captured,
-        # The region was asked for and nothing of it is on the picture, which is why it was not cut (#621).
         "region_off_desktop": off_desktop,
     }
 
@@ -254,8 +257,7 @@ def _finalize_screenshot(
     out_format = "png"
     transformed = False
     # A backend that cropped on capture took exactly the region it was asked for.
-    captured = _crop_region(region_x, region_y, region_width, region_height) if already_cropped else None
-    off_desktop = False
+    captured, off_desktop = (_crop_region(region_x, region_y, region_width, region_height) if already_cropped else None), False
 
     needs_transform = (
         fmt in ("jpeg", "jpg", "webp")
@@ -298,9 +300,7 @@ def _finalize_screenshot(
             img_bytes = buf.getvalue()
             captured = captured or cropped
         except Exception as exc:
-            off_desktop = isinstance(exc, RegionOffPicture)
-            if audit_fn:
-                audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
+            off_desktop = _transform_failed(exc, audit_fn)
             out_format = "png"
 
     return {
@@ -311,6 +311,5 @@ def _finalize_screenshot(
         "tool": tool,
         "crop_region": _crop_region(region_x, region_y, region_width, region_height),
         "captured_region": captured,
-        # The region was asked for and nothing of it is on the picture, which is why it was not cut (#621).
         "region_off_desktop": off_desktop,
     }

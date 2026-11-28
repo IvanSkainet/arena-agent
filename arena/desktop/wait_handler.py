@@ -42,6 +42,14 @@ def looker_for(ctx: DesktopHandlerContext, plan: WaitPlan) -> Looker:
     return text_look(plan.want, find_text)
 
 
+def _note(ctx: DesktopHandlerContext, plan: WaitPlan, what: Mapping[str, Any]) -> None:
+    """Write the one audit record of a wait."""
+    # The name the audit digest files under "read" (`audit_enhanced`), as the MCP tool is called.
+    record: dict[str, Any] = {"type": "desktop.wait", "for": plan.kind}
+    record.update(what)
+    ctx.audit(record)
+
+
 def make_desktop_wait_handler(ctx: DesktopHandlerContext):
     # Read-only, so `authed` and not `controlled`: a paused desktop may still be watched.
     @authed(ctx)
@@ -54,15 +62,13 @@ def make_desktop_wait_handler(ctx: DesktopHandlerContext):
             result = await wait_for(plan, looker_for(ctx, plan))
         except CannotLook as exc:
             # Noted as well: looks may have been made before the one that failed.
-            ctx.audit({"type": "desktop.wait", "for": plan.kind, "failed": str(exc)})
+            _note(ctx, plan, {"failed": str(exc)})
             return failure_response(ctx, exc.result, "the desktop could not be looked at")
         except WaitError as exc:
             # A region the capture could not show is found out by looking: noted, then answered as a 400.
-            ctx.audit({"type": "desktop.wait", "for": plan.kind, "failed": str(exc)})
+            _note(ctx, plan, {"failed": str(exc)})
             raise
-        # The name the audit digest files under "read" (`audit_enhanced`), as the MCP tool is called.
-        ctx.audit({"type": "desktop.wait", "for": plan.kind, "happened": result["happened"],
-                   "waited_ms": result["waited_ms"], "polls": result["polls"]})
+        _note(ctx, plan, {"happened": result["happened"], "waited_ms": result["waited_ms"], "polls": result["polls"]})
         return ctx.cors_json_response(result)
 
     return handle_v1_desktop_wait

@@ -5,7 +5,7 @@ import asyncio
 import importlib.util
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
 from arena.desktop.availability import MissingTool, unavailable_result
 from arena.desktop.frame_compare import Frame, compared_as, read_frame
@@ -77,18 +77,18 @@ def _has_pillow() -> bool:
     return importlib.util.find_spec("PIL") is not None
 
 
-def _not_cut(region: Mapping[str, int], result: Mapping[str, Any]) -> Exception:
-    """Why the capture came back whole, as the answer to a wait on that region."""
+def _not_cut(region: Mapping[str, int], result: Mapping[str, Any]) -> NoReturn:
+    """Answer a wait on a region whose capture came back whole."""
     # Where the capture tool takes the whole desktop, Pillow cuts the region
     # out of it. The capture says when nothing of the region was on the
     # picture: that is the caller's region being wrong, a 400.
     if result.get("region_off_desktop"):
-        return WaitError(f"'region' is not on the desktop: asked for {_sides(region)}; nothing of it is on the capture")
+        raise WaitError(f"'region' is not on the desktop: asked for {_sides(region)}; nothing of it is on the capture")
     if not _has_pillow():
-        return CannotLook(unavailable_result(_NO_CROP))
+        raise CannotLook(unavailable_result(_NO_CROP))
     # Pillow is there and the cut still failed (a picture it could not read):
     # not a missing tool and not the caller's doing.
-    return CannotLook({"ok": False, "error": (
+    raise CannotLook({"ok": False, "error": (
         "the capture could not be cut to the region although Pillow is installed, so it shows the whole desktop")})
 
 
@@ -99,7 +99,7 @@ def _cut_to(region: Mapping[str, int] | None, result: Mapping[str, Any]) -> None
     shown = result.get("captured_region")
     # Watching the whole desktop instead would answer for a place the caller did not ask about.
     if not shown:
-        raise _not_cut(region, result)
+        _not_cut(region, result)
     # The cut moves a negative corner to 0 and stops at the far edges, so a
     # region that is not wholly on the picture comes back smaller, or from
     # somewhere else. That too is the caller's region being wrong.
@@ -181,8 +181,9 @@ def text_look(want: Mapping[str, Any],
         _cut_to(want["region"], result)
         matches = list(result.get("matches") or [])
         seen: dict[str, Any] = {"matches": len(matches), "word_count": result.get("word_count", 0)}
-        for first in matches[:1]:
+        for first in matches:
             seen["match"] = first
+            break
         return Look(bool(matches) == (want["state"] == "present"), seen)
 
     return look
