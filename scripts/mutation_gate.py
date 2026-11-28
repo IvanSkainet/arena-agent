@@ -70,6 +70,13 @@ TARGETS: dict[str, tuple[str, ...]] = {
         # is 0/208 (was 89/216 -- refusal-set entries, statuses and
         # sentinel messages are now all behaviourally pinned).
         "tests/test_files_sandbox_parity_v4_169_33.py",
+        "tests/test_files_sandbox.py",
+        "tests/test_filewatch_jail.py",
+        "tests/test_unexpandable_path_290.py",
+        "tests/test_upload_target_shape_258.py",
+        "tests/test_multiple_root_security.py",
+        "tests/test_sandbox_symlink_security.py",
+        "tests/test_gate_survivors_630.py",
     ),
     # v4.169.34: BrowserAct discovery helpers, 155/196 survivors before the
     # parity file existed -- every probe was env-dependent and nearly no

@@ -15,6 +15,7 @@ from arena.admin import auto_update_fetch as fetch, bore
 from arena.admin.handlers_update import make_update_handlers
 from arena.exec import interpreters
 from arena.exec.client_lifecycle import ClientDisconnected, await_while_client_connected
+from arena.files import sandbox
 from tests.test_handlers_update_parity_v4_169_39 import _make_req, _MockContext
 
 # --- arena/exec/client_lifecycle.py -----------------------------------------
@@ -128,3 +129,69 @@ def test_a_check_looks_at_the_repo_it_was_given_and_otherwise_at_none(monkeypatc
         answer = asyncio.run(make_update_handlers(_MockContext())["update_check"](request_))
     assert answer.status == 200
     assert seen == [repo]
+
+
+# --- arena/files/sandbox.py -------------------------------------------------
+
+def _raises(error):
+    def fail(*_args, **_kwargs):
+        raise error
+    return fail
+
+
+def test_a_path_that_cannot_be_a_path_is_refused_by_name(tmp_path, monkeypatch):
+    assert sandbox._validate_target("bad\x00path", tmp_path) == (None, "path is not a usable path (embedded NUL)")
+    monkeypatch.setattr(sandbox.Path, "expanduser", _raises(ValueError("no such user")))
+    assert sandbox._validate_target("~nobody/notes", tmp_path) == (None, "path is not a usable path (ValueError)")
+
+
+@pytest.mark.parametrize(("error", "answer"), [
+    (ValueError("different drives"), (None, "path outside allowed filesystem roots", 403)),
+    (OSError(36, "File name too long"), (None, "path is not a usable path (OSError)", 400)),
+    (RuntimeError("symlink loop"), (None, "path is not a usable path (RuntimeError)", 400)),
+])
+def test_a_path_whose_place_cannot_be_decided_is_refused_with_its_own_status(tmp_path, monkeypatch, error, answer):
+    monkeypatch.setattr(sandbox, "inside_any", _raises(error))
+    assert sandbox.resolve_home_path(str(tmp_path / "notes"), root=tmp_path, home=tmp_path) == answer
+
+
+def test_a_watch_target_is_checked_as_something_being_watched(tmp_path, monkeypatch):
+    seen = []
+
+    def off_limits(path, base, *, action):
+        seen.append((path, action))
+        return "watching this is off-limits", 418
+
+    target = tmp_path / "notes"
+    target.mkdir()
+    assert sandbox.validate_watch_target(str(target), root=tmp_path, home=tmp_path) == (target.resolve(), None, 200)
+    monkeypatch.setattr(sandbox, "_sensitivity_error", off_limits)
+    assert sandbox.validate_watch_target(str(target), root=tmp_path, home=tmp_path) == (
+        None, "watching this is off-limits", 418)
+    assert seen == [(target.resolve(), "watching")]
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), RuntimeError("symlink loop")])
+def test_a_watch_target_that_cannot_be_examined_is_a_400(tmp_path, monkeypatch, error):
+    monkeypatch.setattr(sandbox, "_sensitivity_error", _raises(error))
+    assert sandbox.validate_watch_target(str(tmp_path), root=tmp_path, home=tmp_path) == (
+        None, "watch path is not usable", 400)
+
+
+def test_a_watch_target_that_resolved_to_nothing_is_a_400(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox, "resolve_home_path", lambda *_a, **_k: (None, None, 200))
+    assert sandbox.validate_watch_target("anything", root=tmp_path, home=tmp_path) == (
+        None, "watch path is not usable", 400)
+
+
+def test_a_parent_that_is_a_file_is_named_in_the_refusal(tmp_path):
+    (tmp_path / "report.txt").write_text("a file", encoding="utf-8")
+    target = tmp_path / "report.txt" / "inside" / "new.bin"
+    assert sandbox._writable_shape_error(target, action="upload") == (
+        "upload path is not usable: report.txt is not a directory", 400)
+
+
+def test_a_target_whose_shape_cannot_be_read_is_a_400_that_names_the_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox, "_target_shape_error", _raises(PermissionError("denied")))
+    assert sandbox._writable_shape_error(tmp_path / "new.bin", action="upload") == (
+        "upload path is not usable (PermissionError)", 400)
