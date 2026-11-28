@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from arena.desktop.availability import MissingTool, unavailable_result
 from arena.desktop.frame_compare import Frame, compared_as, read_frame
-from arena.desktop.wait import CannotLook, Look, Looker
+from arena.desktop.wait import CannotLook, Look, Looker, WaitError
 from arena.desktop.window_catalog import window_candidates
 
 # Each maker takes what the plan wants and the producers it may ask, and
@@ -65,14 +65,30 @@ def _listed(listing: Mapping[str, Any]) -> list[dict[str, Any]]:
     return list(listing.get("windows") or [])
 
 
+_SIDES = ("x", "y", "width", "height")
+
+
+def _sides(box: Mapping[str, Any]) -> str:
+    return ", ".join(f"{name} {box.get(name)}" for name in _SIDES)
+
+
 def _cut_to(region: Mapping[str, int] | None, result: Mapping[str, Any]) -> None:
-    """Refuse a capture that shows more than the region asked for."""
+    """Refuse a capture that shows anything but the region asked for."""
+    if not region:
+        return
+    shown = result.get("captured_region")
     # Where the capture tool takes the whole desktop, Pillow cuts the region
     # out of it; without Pillow the whole picture comes back, with nothing in
     # `captured_region`. Watching that instead would answer for a place the
     # caller did not ask about.
-    if region and not result.get("captured_region"):
+    if not shown:
         raise CannotLook(unavailable_result(_NO_CROP))
+    # The cut moves a negative corner to 0 and stops at the far edges, so a
+    # region that is not wholly on the picture comes back smaller, or from
+    # somewhere else. That is the caller's region being wrong: a 400.
+    if any(shown.get(name) != region[name] for name in _SIDES):
+        raise WaitError(f"'region' is not wholly on the desktop: asked for {_sides(region)}; "
+                        f"the capture shows {_sides(shown)}")
 
 
 def _present(hits: list[dict[str, Any]]) -> Look:

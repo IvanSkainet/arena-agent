@@ -53,6 +53,8 @@ def make_desktop_wait_handler(ctx: DesktopHandlerContext):
         try:
             result = await wait_for(plan, looker_for(ctx, plan))
         except CannotLook as exc:
+            # Noted as well: looks may have been made before the one that failed.
+            ctx.audit({"type": "desktop.wait", "for": plan.kind, "failed": str(exc)})
             return failure_response(ctx, exc.result, "the desktop could not be looked at")
         # The name the audit digest files under "read" (`audit_enhanced`), as the MCP tool is called.
         ctx.audit({"type": "desktop.wait", "for": plan.kind, "happened": result["happened"],

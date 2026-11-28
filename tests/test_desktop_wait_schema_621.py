@@ -150,4 +150,4 @@ def test_the_route_and_the_tool_both_use_it():
 def test_the_wording_changes_only_on_purpose():
     """The descriptions are read by a model deciding what to send. After a deliberate change, record the new digest."""
     written = json.dumps(SCHEMA, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    assert hashlib.sha256(written).hexdigest() == "d02d925e90a5a1d70e4bc83308abcea8492b5c494b744b6e41af59ba9ba89539"
+    assert hashlib.sha256(written).hexdigest() == "adb322fdabfcb3ee61ced69f71217f44e15491f1c43c4b53f3869632697f740c"

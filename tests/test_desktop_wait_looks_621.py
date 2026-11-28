@@ -9,7 +9,7 @@ import zlib
 import pytest
 
 from arena.desktop.frame_compare import Frame, compared_as, read_frame
-from arena.desktop.wait import CannotLook, Look
+from arena.desktop.wait import CannotLook, Look, WaitError
 from arena.desktop.wait_looks import screen_look, text_look, window_look
 
 GAME = {"id": "7", "title": "Abyssal Ascent - Minecraft", "class": "GLFW30", "geometry": {"width": 800, "height": 600}}
@@ -348,6 +348,36 @@ def test_a_reader_with_no_word_count_reports_none_read():
     find_text, _ = _reader({"ok": True, "matches": None})
     want = {"text": "x", "state": "present", "region": None, "min_confidence": 40}
     assert _look(text_look(want, find_text)) == Look(False, {"matches": 0, "word_count": 0})
+
+
+@pytest.mark.parametrize(("region", "shown", "says"), [
+    # A corner left of the picture: the cut starts at 0 and shows a place that was not asked about.
+    ({"x": -64, "y": 0, "width": 64, "height": 64}, {"x": 0, "y": 0, "width": 64, "height": 64},
+     "asked for x -64, y 0, width 64, height 64; the capture shows x 0, y 0, width 64, height 64"),
+    ({"x": 0, "y": -5, "width": 64, "height": 64}, {"x": 0, "y": 0, "width": 64, "height": 64},
+     "asked for x 0, y -5, width 64, height 64; the capture shows x 0, y 0, width 64, height 64"),
+    # Past the far edges: the cut stops there and the picture is smaller.
+    ({"x": 0, "y": 0, "width": 64, "height": 64}, {"x": 0, "y": 0, "width": 40, "height": 64},
+     "asked for x 0, y 0, width 64, height 64; the capture shows x 0, y 0, width 40, height 64"),
+    ({"x": 0, "y": 0, "width": 64, "height": 64}, {"x": 0, "y": 0, "width": 64, "height": 9},
+     "asked for x 0, y 0, width 64, height 64; the capture shows x 0, y 0, width 64, height 9"),
+    ({"x": 0, "y": 0, "width": 64, "height": 64}, {"x": 0, "y": 0, "width": 64},
+     "asked for x 0, y 0, width 64, height 64; the capture shows x 0, y 0, width 64, height None"),
+])
+def test_a_capture_of_another_rectangle_than_the_region_is_the_callers_region_being_wrong(region, shown, says):
+    async def capture(_region):
+        return {"ok": True, "bytes": b"BM picture", "captured_region": shown}
+
+    async def read(_want):
+        return {"ok": True, "matches": [MATCH], "word_count": 2, "captured_region": shown}
+
+    looks = [screen_look({"until": "change", "stable_ms": 1000, "region": region}, capture),
+             screen_look({"until": "stable", "stable_ms": 1000, "region": region}, capture),
+             text_look({"text": "x", "state": "present", "region": region, "min_confidence": 40}, read)]
+    for look in looks:
+        with pytest.raises(WaitError) as failed:
+            _look(look)
+        assert str(failed.value) == "'region' is not wholly on the desktop: " + says
 
 
 def test_words_read_from_the_whole_desktop_do_not_answer_for_a_region():

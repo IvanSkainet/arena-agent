@@ -218,9 +218,10 @@ def test_a_host_that_cannot_look_answers_503_with_what_is_missing(desk, body, br
     assert status == 503
     assert (answer["ok"], answer["unavailable"]) == (False, needs)
     assert answer["error"]
-    # A missing tool is not this bridge failing: it is not counted as an error, and no wait is noted.
+    # A missing tool is not this bridge failing: it is not counted as an error. The wait is noted, as failed.
     assert desk.recorded == [{}]
-    assert desk.audited == []
+    assert desk.audited == [{"type": "desktop.wait", "for": body["for"], "failed": answer["error"]}]
+    assert enrich_event(desk.audited[0])["action_category"] == "read"
 
 
 @pytest.mark.parametrize(("body", "broken"), [
@@ -443,7 +444,8 @@ def test_a_listing_that_hangs_is_given_up_on_and_answered_as_a_failure_of_the_lo
     assert body["ok"] is False
     assert "still running 40 ms after the time to wait was up" in body["error"]
     assert "unavailable" not in body
-    assert desk.audited == []
+    # One record for the wait that failed, as for one that was answered; none for its looks.
+    assert desk.audited == [{"type": "desktop.wait", "for": "window", "failed": body["error"]}]
 
 
 def test_a_class_asked_of_a_window_list_without_classes_is_a_failure_and_not_a_wrong_answer(desk):
@@ -452,3 +454,18 @@ def test_a_class_asked_of_a_window_list_without_classes_is_a_failure_and_not_a_w
     assert status == 500
     assert "'class' cannot be matched here" in body["error"]
     assert post(desk, {"for": "window", "title": "minecraft", "timeout_ms": 1})[1]["happened"] is True
+
+
+@pytest.mark.parametrize("body", [
+    {"for": "screen", "timeout_ms": 1, "region": {"x": -64, "y": 0, "width": 64, "height": 64}},
+    {"for": "text", "text": "x", "timeout_ms": 1, "region": {"x": -64, "y": 0, "width": 64, "height": 64}},
+])
+def test_a_region_the_capture_could_not_show_as_asked_is_a_400_and_no_wait_is_noted(desk, monkeypatch, body):
+    """The capture clamps: a region left of the desktop comes back as one at its left edge."""
+    monkeypatch.setattr(Desk, "_region", staticmethod(lambda _asked: {"x": 0, "y": 0, "width": 64, "height": 64}))
+    status, answer = post(desk, body)
+    assert status == 400
+    assert answer == {"ok": False, "error": (
+        "'region' is not wholly on the desktop: asked for x -64, y 0, width 64, height 64; "
+        "the capture shows x 0, y 0, width 64, height 64")}
+    assert desk.audited == []

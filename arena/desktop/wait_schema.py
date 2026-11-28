@@ -48,7 +48,9 @@ def wait_request_schema() -> dict[str, Any]:
                 "window: words from the window class. Refused with a 500 where the host's window list "
                 "has no classes (wmctrl, xdotool).")},
             "state": {"type": "string", "enum": ["present", "absent", "active"], "default": "present",
-                      "description": "window: present, absent or active (in front). text: present or absent."},
+                      "description": (
+                          "window: present, absent or active (in front). text: present or absent. Where the "
+                          "host cannot tell which window is in front, `active` answers `happened: false`.")},
             "until": {"type": "string", "enum": ["change", "stable"], "default": "change",
                       "description": "screen: a change since the first look, or no change for `stable_ms`."},
             "stable_ms": {"type": "integer", "minimum": MIN_POLL_MS, "maximum": MAX_TIMEOUT_MS,

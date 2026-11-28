@@ -59,7 +59,7 @@ def wait_path_item() -> dict:
             # malformed number (`field`, `received`) and a body that is not an object (`received`) -- and
             # the builder writes the one envelope in which `field` and `received` are both optional.
             "400": {"description": "A field is missing, malformed, out of range or does not belong to this "
-                                   "kind of wait"},
+                                   "kind of wait, or `region` is not wholly on the desktop"},
             "500": _refusal("The desktop could not be looked at: listing windows, capturing the screen or "
                             "reading it failed; a look was still running "
                             f"{LOOK_GRACE_MS} ms after the time was up; or `class` was asked for where the "

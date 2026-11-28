@@ -321,8 +321,9 @@ def test_a_look_still_running_when_the_grace_is_over_is_abandoned_and_is_not_a_t
         return Look(True)
 
     async def waits() -> None:
+        plan = _plan(timeout_ms=1)
         with pytest.raises(CannotLook) as failed:
-            await wait_for(_plan(timeout_ms=1), look)
+            await wait_for(plan, look)
         assert failed.value.result == ABANDONED
         await asyncio.sleep(0)
         assert stopped == ["cancelled"]
@@ -345,8 +346,9 @@ def test_the_answer_does_not_wait_for_an_abandoned_look_to_tidy_up(monkeypatch):
         return Look(True)
 
     async def waits() -> None:
+        plan = _plan(timeout_ms=1)
         with pytest.raises(CannotLook) as failed:
-            await wait_for(_plan(timeout_ms=1), look)
+            await wait_for(plan, look)
         assert failed.value.result == ABANDONED
         # Answered, and the look has not finished tidying up: no clock in this, only the order of things.
         assert tidied == []
@@ -423,8 +425,9 @@ def test_a_tool_started_by_an_abandoned_look_is_killed_by_the_real_runner(monkey
 
     async def waits() -> list[bool]:
         seen = []
+        plan = _plan(timeout_ms=2500)
         with pytest.raises(CannotLook):
-            await wait_for(_plan(timeout_ms=2500), look)
+            await wait_for(plan, look)
         seen.append(alive())
         for _ in range(100):
             if not alive():
