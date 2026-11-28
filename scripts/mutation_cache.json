@@ -202,18 +202,18 @@
    "total": 201
   },
   "arena/desktop/wait_handler.py": {
-   "fingerprint": "8823ced84aeceead28b4690efae6d3a549450aac43e2e9751d7ab6eeedbe6dec",
-   "reason": "#621 after review round 4; 0/35 survivors",
+   "fingerprint": "8502f0f50f0c373d48bd04faf66a365cafc470f0f988ff8feff9f24b3b972a2a",
+   "reason": "#621 after review round 5; 0/30 survivors",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_route_621.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 35
+   "total": 30
   },
   "arena/desktop/wait_looks.py": {
-   "fingerprint": "c3305b2530e2c957ab6511fd2a7b9e0e5fcfa720dd2e5e0e0bfc44ddd0a695d6",
-   "reason": "#621 after review round 4; 0/130 survivors",
+   "fingerprint": "8d75ed2ff8580087030efd067b80e984e7507ca7d0e875bcb31c9ba040101d67",
+   "reason": "#621 after review round 5; 0/130 survivors",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
