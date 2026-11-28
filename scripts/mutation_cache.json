@@ -192,8 +192,8 @@
    "total": 69
   },
   "arena/desktop/wait.py": {
-   "fingerprint": "c5cd9b097f2871317dae01f2f12bd2d5a34421052d2299a74be8c9001e348564",
-   "reason": "#621 after review round 3; 0/201 survivors",
+   "fingerprint": "c03eb2e7446a95fd4ee86bdcb0dcfb04749418c438235589b1edb6f521ae0ac9",
+   "reason": "#621 after review round 6; 0/201 survivors",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_621.py"
