@@ -11,7 +11,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from arena.desktop import ocr, wait, wait_handler
+from arena.desktop import ocr, wait, wait_handler, wait_looks
 from arena.mcp import tool_desktop_wait
 from arena.mcp.tool_desktop_app import handle_desktop_app_tool
 from arena.mcp.tool_registry import MCP_TOOLS
@@ -76,6 +76,11 @@ class Desk:
         """The region a producer was asked for, as it reports the one it captured."""
         edges = {name[len("region_"):]: value for name, value in asked.items() if name.startswith("region_")}
         return edges or None
+
+
+@pytest.fixture(autouse=True)
+def _a_host_without_pillow(monkeypatch):
+    monkeypatch.setattr(wait_looks, "_has_pillow", lambda: False)
 
 
 @pytest.fixture(name="desk")
@@ -468,4 +473,16 @@ def test_a_region_the_capture_could_not_show_as_asked_is_a_400_and_no_wait_is_no
     assert answer == {"ok": False, "error": (
         "'region' is not wholly on the desktop: asked for x -64, y 0, width 64, height 64; "
         "the capture shows x 0, y 0, width 64, height 64")}
+    assert desk.audited == []
+
+
+def test_with_pillow_a_capture_that_came_back_whole_is_a_400_for_the_region(desk, monkeypatch):
+    monkeypatch.setattr(wait_looks, "_has_pillow", lambda: True)
+    desk.shot = {"ok": True, "bytes": PICTURE, "captured_region": None}
+    status, answer = post(desk, {"for": "screen", "timeout_ms": 1,
+                                 "region": {"x": 5000, "y": 5000, "width": 64, "height": 64}})
+    assert status == 400
+    assert answer == {"ok": False, "error": (
+        "'region' is not on the desktop: asked for x 5000, y 5000, width 64, height 64; "
+        "the capture could not be cut to it")}
     assert desk.audited == []

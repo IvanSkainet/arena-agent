@@ -10,7 +10,48 @@ import pytest
 
 from arena.desktop.frame_compare import Frame, compared_as, read_frame
 from arena.desktop.wait import CannotLook, Look, WaitError
+from arena.desktop import wait_looks
 from arena.desktop.wait_looks import screen_look, text_look, window_look
+
+HAS_PILLOW = wait_looks._has_pillow
+
+
+@pytest.fixture(autouse=True, name="pillow")
+def _a_host_without_pillow(monkeypatch):
+    """Whether Pillow is installed is the host's business; a test says which it wants."""
+    there = {"is": False}
+    monkeypatch.setattr(wait_looks, "_has_pillow", lambda: there["is"])
+    return there
+
+
+@pytest.mark.parametrize(("found", "says"), [(object(), True), (None, False)])
+def test_pillow_is_looked_for_by_its_import_name(monkeypatch, found, says):
+    asked = []
+    monkeypatch.setattr(wait_looks.importlib.util, "find_spec", lambda name: asked.append(name) or found)
+    assert HAS_PILLOW() is says
+    assert asked == ["PIL"]
+
+
+def test_with_pillow_a_capture_that_was_not_cut_means_the_region_is_off_the_desktop(pillow):
+    """The cut fails when nothing of the region is on the picture, and the whole desktop comes back."""
+    pillow["is"] = True
+    region = {"x": 5000, "y": 5000, "width": 64, "height": 64}
+
+    async def capture(_region):
+        return {"ok": True, "bytes": b"BM whole desktop", "captured_region": None}
+
+    async def read(_want):
+        return {"ok": True, "matches": [MATCH], "word_count": 9}
+
+    looks = [screen_look({"until": "change", "stable_ms": 1000, "region": region}, capture),
+             text_look({"text": "x", "state": "present", "region": region, "min_confidence": 40}, read)]
+    for look in looks:
+        with pytest.raises(WaitError) as failed:
+            _look(look)
+        assert str(failed.value) == ("'region' is not on the desktop: asked for x 5000, y 5000, width 64, height 64; "
+                                     "the capture could not be cut to it")
+    # No region asked for: the whole desktop is the answer, with Pillow or without.
+    assert _look(screen_look({"until": "change", "stable_ms": 1000, "region": None}, capture)).done is False
 
 GAME = {"id": "7", "title": "Abyssal Ascent - Minecraft", "class": "GLFW30", "geometry": {"width": 800, "height": 600}}
 NOTES = {"id": "8", "title": "Notes", "class": "Editor", "geometry": {"width": 400, "height": 300}}

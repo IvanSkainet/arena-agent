@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Protocol
@@ -72,6 +73,10 @@ def _sides(box: Mapping[str, Any]) -> str:
     return ", ".join(f"{name} {box.get(name)}" for name in _SIDES)
 
 
+def _has_pillow() -> bool:
+    return importlib.util.find_spec("PIL") is not None
+
+
 def _cut_to(region: Mapping[str, int] | None, result: Mapping[str, Any]) -> None:
     """Refuse a capture that shows anything but the region asked for."""
     if not region:
@@ -81,8 +86,12 @@ def _cut_to(region: Mapping[str, int] | None, result: Mapping[str, Any]) -> None
     # out of it; without Pillow the whole picture comes back, with nothing in
     # `captured_region`. Watching that instead would answer for a place the
     # caller did not ask about.
-    if not shown:
+    if not shown and not _has_pillow():
         raise CannotLook(unavailable_result(_NO_CROP))
+    # With Pillow the cut fails when nothing of the region is on the picture.
+    if not shown:
+        raise WaitError(f"'region' is not on the desktop: asked for {_sides(region)}; "
+                        "the capture could not be cut to it")
     # The cut moves a negative corner to 0 and stops at the far edges, so a
     # region that is not wholly on the picture comes back smaller, or from
     # somewhere else. That is the caller's region being wrong: a 400.
