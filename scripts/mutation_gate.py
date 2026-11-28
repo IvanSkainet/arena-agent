@@ -97,6 +97,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_bore_wiring.py",
         "tests/test_bore_route_registration.py",
         "tests/test_bore_parity_v4_169_35.py",
+        "tests/test_gate_survivors_630.py",
     ),
     # v4.169.35: agent-side filesystem helpers, 84/99 survivors before parity suite.
     # Pinned: now_iso format, safe_write atomic replacement & mode, backup_file timestamp
@@ -139,9 +140,11 @@ TARGETS: dict[str, tuple[str, ...]] = {
     "arena/exec/interpreters.py": (
         "tests/test_exec_script_path_quoting.py",
         "tests/test_exec_interpreters_parity_v4_169_37.py",
+        "tests/test_gate_survivors_630.py",
     ),
     "arena/exec/client_lifecycle.py": (
         "tests/test_exec_client_disconnect_v4_169_47.py",
+        "tests/test_gate_survivors_630.py",
     ),
     "arena/exec/control_gate.py": (
         "tests/test_exec_control_gate.py",
@@ -188,6 +191,8 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_auto_update_diagnostics_v4_60_14.py",
         "tests/test_update_consent_binds_the_source.py",
         "tests/test_post_update_smoke_and_autostart.py",
+        "tests/test_update_repo_override_is_request_scoped_361.py",
+        "tests/test_gate_survivors_630.py",
     ),
     "arena/admin/deployment_provenance.py": (
         "tests/test_deployment_provenance.py",
@@ -254,6 +259,8 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_auto_update_digest_required.py",
         "tests/test_auto_update.py",
         "tests/test_auto_update_fetch_parity_v4_169_36.py",
+        "tests/test_staging_dirs_are_reclaimed_160.py",
+        "tests/test_gate_survivors_630.py",
     ),
     "arena/browser/cdp_client/tabs_http.py": (
         "tests/test_cdp_websocket_url_is_loopback.py",

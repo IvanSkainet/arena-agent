@@ -23,6 +23,17 @@ async def _run(ctx, fn, *args, **kwargs):
     return await loop.run_in_executor(ctx.executor, functools.partial(fn, *args, **kwargs))
 
 
+async def _repo_override(request: web.Request) -> str | None:
+    """The `repo` a check was asked to look at, or None: the body is optional and may be anything."""
+    try:
+        body = await request.json()
+    except Exception:
+        return None
+    if not isinstance(body, dict):
+        return None
+    return str(body.get("repo") or "").strip() or None
+
+
 def make_update_handlers(ctx):
     """Return the 4 update handler coroutines keyed by short name."""
 
@@ -77,19 +88,12 @@ def make_update_handlers(ctx):
         """POST /v1/admin/update/check -- talk to GitHub, return the
         latest release + whether we need updating. Body is optional
         `{repo?: str}` to override the default repo (test-friendly)."""
-        repo = ""
-        try:
-            body = await request.json()
-            if isinstance(body, dict):
-                repo = str(body.get("repo") or "").strip()
-        except Exception:
-            pass
         # Passed as an argument, not written to `os.environ`. The write
         # outlived the request: one call carrying `repo` repointed the
         # update source for the whole process, for every later caller,
         # and the status endpoint then reported the override as if it
         # were configuration (#361).
-        res = await _run(ctx, _upd.check_updates, repo=repo or None)
+        res = await _run(ctx, _upd.check_updates, repo=await _repo_override(request))
         ctx.audit({
             "type": "admin.update.check",
             "current": res.get("current"),
