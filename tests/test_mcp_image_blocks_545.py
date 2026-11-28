@@ -504,3 +504,45 @@ def test_the_rest_answer_carries_both_the_asked_and_the_captured_region():
 
 def test_other_tools_are_not_claimed_by_the_screenshot_handler():
     assert shot_tool.handle_desktop_screenshot_tool("desktop.displays", {}, ctx=object()) is None
+
+
+@pytest.mark.parametrize("ends", ["cancelled", "failed", "no file", "captured"])
+def test_a_capture_leaves_no_directory_behind_however_it_ends(ends):
+    """A wait that gives up on a look cancels the capture while its tool is still running (#621)."""
+    import asyncio
+    import os
+
+    from arena.desktop.screenshot import capture_desktop_screenshot
+
+    seen = {}
+
+    async def scrot(cmd, timeout):
+        target = cmd.rsplit(" -o ", 1)[1]
+        seen["directory"] = os.path.dirname(target)
+        if ends != "no file":
+            with open(target, "wb") as picture:
+                picture.write(b"raw-bytes")
+        if ends == "cancelled":
+            seen["running"].set()
+            await asyncio.Event().wait()
+        return {"ok": ends != "failed", "stdout": "", "stderr": "no display"}
+
+    async def run():
+        seen["running"] = asyncio.Event()
+        capture = asyncio.ensure_future(capture_desktop_screenshot(
+            fmt="png", desktop_exec=scrot, detect_env=lambda: {"has_scrot": True, "x11": True}))
+        if ends != "cancelled":
+            return await capture
+        await seen["running"].wait()
+        assert os.path.isdir(seen["directory"])
+        capture.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await capture
+        return None
+
+    shot = asyncio.run(run())
+    assert not os.path.exists(seen["directory"])
+    if ends in ("failed", "no file"):
+        assert shot == {"ok": False, "error": "Screenshot failed: no display"}
+    if ends == "captured":
+        assert (shot["ok"], shot["bytes"]) == (True, b"raw-bytes")

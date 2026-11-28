@@ -32,4 +32,11 @@ def crop_kept(im: Any, region: dict[str, int] | None) -> tuple[Any, dict[str, in
     return im.crop((left, top, right, bottom)), {"x": left, "y": top, "width": right - left, "height": bottom - top}
 
 
-__all__ = ["RegionOffPicture", "crop_kept", "kept_box"]
+def transform_failed(exc: Exception, audit_fn: Any) -> bool:
+    """Note a transform that failed, and say whether nothing of the region asked for was on the picture (#621)."""
+    if audit_fn:
+        audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
+    return isinstance(exc, RegionOffPicture)
+
+
+__all__ = ["RegionOffPicture", "crop_kept", "kept_box", "transform_failed"]

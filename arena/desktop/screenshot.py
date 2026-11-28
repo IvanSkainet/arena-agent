@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from arena.desktop.availability import unavailable_result
-from arena.desktop.screenshot_crop import RegionOffPicture, crop_kept
+from arena.desktop.screenshot_crop import crop_kept, transform_failed
 from arena.desktop.screenshot_tools import missing_screenshot_tool
 
 
@@ -40,13 +40,6 @@ def _crop_region(
     if x is None or y is None or width is None or height is None:
         return None
     return {"x": int(x), "y": int(y), "width": int(width), "height": int(height)}
-
-
-def _transform_failed(exc: Exception, audit_fn: Any) -> bool:
-    """Note a transform that failed, and say whether nothing of the region asked for was on the picture (#621)."""
-    if audit_fn:
-        audit_fn({"type": "screenshot_transform_failed", "error": str(exc)})
-    return isinstance(exc, RegionOffPicture)
 
 
 def _rm_tmp_dir(path: str) -> None:
@@ -162,12 +155,12 @@ async def capture_desktop_screenshot(
     else:
         return _refuse_for_want_of_a_tool(env, tmp_dir)
 
-    result = await desktop_exec(cmd, timeout=15)
-    if not result.get("ok") or not os.path.exists(tmp_path):
-        _rm_tmp_dir(tmp_dir)
-        return {"ok": False, "error": f"Screenshot failed: {result.get('stderr', result.get('error', 'unknown'))}"}
-
+    # One `finally` for the tool and the read: a capture that is cancelled while the tool runs (a wait
+    # that gave up on it, #621) must not leave its directory, and the picture in it, behind.
     try:
+        result = await desktop_exec(cmd, timeout=15)
+        if not result.get("ok") or not os.path.exists(tmp_path):
+            return {"ok": False, "error": f"Screenshot failed: {result.get('stderr', result.get('error', 'unknown'))}"}
         with open(tmp_path, "rb") as f:
             img_bytes = f.read()
     finally:
@@ -214,7 +207,7 @@ async def capture_desktop_screenshot(
             captured = cropped
             transformed = True
         except Exception as exc:
-            off_desktop = _transform_failed(exc, audit_fn)
+            off_desktop = transform_failed(exc, audit_fn)
             out_format = "png"
 
     return {
@@ -300,7 +293,7 @@ def _finalize_screenshot(
             img_bytes = buf.getvalue()
             captured = captured or cropped
         except Exception as exc:
-            off_desktop = _transform_failed(exc, audit_fn)
+            off_desktop = transform_failed(exc, audit_fn)
             out_format = "png"
 
     return {
