@@ -286,7 +286,8 @@ def test_the_real_clock_and_sleep_are_the_defaults():
 
     result = asyncio.run(wait_for(_plan(timeout_ms=2000, poll_ms=100), look))
     assert (result["happened"], result["polls"]) == (True, 2)
-    assert 90 <= result["waited_ms"] < 1500
+    # One real sleep of 100 ms between the two looks; a Windows timer may count it as 94.
+    assert 80 <= result["waited_ms"] < 1500
 
 
 def test_each_look_is_given_the_time_left_and_a_fixed_grace_after_it(monkeypatch):
@@ -442,11 +443,15 @@ def test_a_tool_started_by_an_abandoned_look_is_killed_by_the_real_runner(monkey
 
 
 def test_a_look_that_ends_inside_the_grace_is_answered_as_it_was_seen(monkeypatch):
+    # The clock the wait reads is the test's own: a real 50 ms sleep is 47 ms on a Windows timer.
+    now = [100.0]
+
     async def look() -> Look:
-        await asyncio.sleep(0.05)
+        now[0] += 0.05
         return Look(True, {"matches": 1})
 
     monkeypatch.setattr(wait, "LOOK_GRACE_MS", 5000)
-    result = asyncio.run(wait_for(_plan(timeout_ms=1), look))
+    result = asyncio.run(wait_for(_plan(timeout_ms=1), look, clock=lambda: now[0]))
     assert (result["happened"], result["polls"], result["matches"]) == (True, 1, 1)
-    assert result["waited_ms"] >= 50
+    # Fifty times the 1 ms asked for, and still an answer: the look ended inside the grace.
+    assert result["waited_ms"] == 50
