@@ -376,6 +376,17 @@
    "tool": "mutmut 2.5.1",
    "total": 31
   },
+  "arena/mcp/tool_desktop_wait.py": {
+   "fingerprint": "c6dc532a29e24a1b6ec0f0c1494f227a5360bc4b56f9727b7c65ee27cad05f41",
+   "reason": "#636 gate run with the runner that exits 1 for every failure (0/23)",
+   "survived": 0,
+   "tests": [
+    "tests/test_desktop_wait_route_621.py",
+    "tests/test_desktop_wait_tool_636.py"
+   ],
+   "tool": "mutmut 2.5.1",
+   "total": 23
+  },
   "arena/mcp_client/client.py": {
    "fingerprint": "5d4949e575c30c9f0e78766621343c4a7a4044609bfc453a5578680ffb13b7fd",
    "reason": "#630 gate run after the clock test stopped reading the real clock (0/306)",

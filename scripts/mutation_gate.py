@@ -52,6 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mutation_cache  # noqa: E402 -- needs the path line above
+from mutation_runner import COMMAND as RUNNER  # noqa: E402 -- same
 from mutation_targets import TARGETS  # noqa: E402 -- same
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,7 +68,7 @@ def _run_one(source: str, tests: tuple[str, ...]) -> tuple[int, int]:
         raise SystemExit(f"FAIL-CLOSED: guarding tests missing for {source}: {missing}")
 
     CACHE.unlink(missing_ok=True)
-    runner = "python3 -m pytest -x -q -o addopts=\"\" -p no:randomly " + " ".join(existing)
+    runner = f"{RUNNER} -x -q -o addopts=\"\" -p no:randomly " + " ".join(existing)
     proc = subprocess.run(  # nosec B603,B607 -- fixed argv, no shell
         ["mutmut", "run", "--paths-to-mutate", source,
          "--runner", runner, "--no-progress"],

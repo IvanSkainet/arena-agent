@@ -132,6 +132,12 @@ Keep the same source tree, dependencies and seed for sequential comparisons.
     its tests therefore needs `python scripts/mutation_gate.py` run and the
     updated cache committed in the same pull request. Before this check, 20
     recorded results described files that had since changed (#630).
+- The gate and the sweep both run the tests through `scripts/mutation_runner.py`,
+    which exits 1 for every way of not passing. mutmut 2.5.1 counts a mutant as
+    caught only on exit code 1, and pytest exits 2 when a test module cannot be
+    collected; with a bare `pytest` as the runner the sweep reported 6 survivors
+    of 223 in a file where the gate reported none (#636). A run killed from
+    outside, by the memory reaper for one, is still read as a survivor.
 
 ## Measured result and limits
 
