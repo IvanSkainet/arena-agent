@@ -9,6 +9,14 @@ python -m pip install --require-hashes -r requirements-ci.txt
 python -m pip install --no-deps --no-build-isolation -e .
 ```
 
+Preflight also needs mutmut, at the version the recorded mutation results were
+made with; without it the `mutation cache` line fails with `missing tool: mutmut`.
+mutmut and glob2 are published as source only, hence the exception:
+
+```sh
+python -m pip install --only-binary :all: --no-binary glob2,mutmut --require-hashes -r requirements-mutation.lock
+```
+
 During an edit, run the affected test family and its guards first. A focused run
 is feedback, not full acceptance. Assemble related review fixes locally rather
 than publishing a new candidate for every line.
@@ -112,6 +120,18 @@ Keep the same source tree, dependencies and seed for sequential comparisons.
     (`tests/_post_update_marker.py`). The marker tells the next bridge that
     starts to run the ship smoke; left behind, it made that smoke run on an
     executor thread under unrelated tests (#518, #534, #555, #587).
+- The recorded mutation results are checked, not trusted. `scripts/mutation_cache.json`
+    holds, for each file in `scripts/mutation_targets.py`, the survivor count of
+    the last mutmut run and a fingerprint of the file, its guarding tests and the
+    mutmut version. `python scripts/mutation_cache.py --check` fails when a
+    fingerprint no longer matches, when a recorded count is above
+    `scripts/mutation_baseline.json`, or when mutmut is not installed (its
+    version is part of the fingerprint). It runs as the `mutation cache` line of
+    preflight and as a blocking step of the `lint` job, and takes under a second:
+    it compares hashes and runs no mutants. A change to a gated file or to one of
+    its tests therefore needs `python scripts/mutation_gate.py` run and the
+    updated cache committed in the same pull request. Before this check, 20
+    recorded results described files that had since changed (#630).
 
 ## Measured result and limits
 

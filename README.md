@@ -27,9 +27,9 @@ One process · One port · REST + MCP + browser extension · Windows / Linux / m
 
 | Metric | Value |
 | --- | --- |
-| Runtime code | **122,192** lines across 866 files |
-| Test code | **136,071** lines across 697 files |
-| Test-to-code ratio | **1.11×** |
+| Runtime code | **124,601** lines across 881 files |
+| Test code | **143,380** lines across 718 files |
+| Test-to-code ratio | **1.15×** |
 | CI workflows | **18** |
 | Quality gates (ratchets) | **20** |
 

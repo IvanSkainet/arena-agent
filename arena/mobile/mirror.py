@@ -337,10 +337,9 @@ async def _pump_pipeline(session: MirrorSession) -> None:
                     except ProcessLookupError:
                         pass
 
-            if session.stop_event.is_set() or not session.has_subscribers():
-                break
             # Small pause between segment restarts.
-            await asyncio.sleep(0.3)
+            if not session.stop_event.is_set() and session.has_subscribers():
+                await asyncio.sleep(0.3)
     except Exception:
         log.exception("mirror[%s]: pipeline crashed", session.serial)
     finally:

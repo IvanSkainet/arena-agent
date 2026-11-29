@@ -442,6 +442,12 @@ def test_handle_mirror_ws_full_flow():
             self.sent_str.append(s)
 
         async def send_bytes(self, b):
+            # As a real socket does, refuse what is not bytes. A pump that
+            # stopped reading its queue sent None here for ever, and the list
+            # grew until the run was killed for memory instead of failing (#630).
+            if not isinstance(b, bytes):
+                self.done_event.set()
+                raise TypeError(f"data argument must be byte-ish ({type(b)!r})")
             self.sent_bytes.append(b)
             self.done_event.set()
 

@@ -71,6 +71,13 @@ def _command_allowed(command: str) -> bool:
     return base in ALLOWED_COMMANDS or re.fullmatch(r"python\d+(?:\.\d+)?", base) is not None
 
 _PROTOCOL_VERSION = "2025-03-26"
+
+
+def _now() -> float:
+    """Wall-clock seconds seam for deterministic request deadline tests."""
+    return time.time()
+
+
 _CLIENT_INFO = {"name": "arena-bridge", "version": "1.0"}
 
 
@@ -243,9 +250,9 @@ class McpStdioClient:
                 self.proc.stdin.flush()
             except (BrokenPipeError, OSError) as e:
                 raise McpError(f"server pipe broken: {e}") from e
-            deadline = time.time() + timeout
+            deadline = _now() + timeout
             while True:
-                remaining = deadline - time.time()
+                remaining = deadline - _now()
                 if remaining <= 0:
                     self.stop()
                     raise McpError(f"MCP '{method}' timed out after {timeout}s; server stopped")
@@ -343,7 +350,7 @@ class McpClientManager:
                 "name": name,
                 "pid": int(pid),
                 "bridge_pid": int(os.getpid()),
-                "started": time.time(),
+                "started": _now(),
                 "command": client.command,
             }
             self._pidfile(name).write_text(json.dumps(rec), encoding="utf-8")

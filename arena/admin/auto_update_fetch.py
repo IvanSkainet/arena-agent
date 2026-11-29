@@ -119,13 +119,12 @@ def download_release(*, asset_url: str, asset_name: str,
     owned = not dest_dir
     dest = Path(dest_dir) if dest_dir else Path(tempfile.mkdtemp(prefix="arena-update-"))
     dest.mkdir(parents=True, exist_ok=True)
-    # try/finally is the guarantee. Cleaning up at each `return _err` covered
+    # One place decides the cleanup. Cleaning up at each `return _err` covered
     # only the paths someone remembered: an exception out of _sha256_of -- a
     # disk read error after the bytes landed -- still leaked, and any early
-    # return added later would leak again. Reclaiming is now the default and
+    # return added later would leak again. Reclaiming is the default and
     # success is the single explicit opt-out. Both gaps were reproduced before
     # fixing; raised by sourcery, codacy and qodo on #170.
-    result = _err("download did not run")
     try:
         result = _download_into(
             dest=dest,
@@ -134,10 +133,12 @@ def download_release(*, asset_url: str, asset_name: str,
             expected_sha256=expected_sha256,
             allow_unverified=allow_unverified,
         )
-        return result
-    finally:
-        if not result.get("ok"):
-            _discard_staging(dest, owned)
+    except BaseException:
+        _discard_staging(dest, owned)
+        raise
+    if not result.get("ok"):
+        _discard_staging(dest, owned)
+    return result
 
 
 def _download_into(*, dest: Path, asset_url: str, asset_name: str,

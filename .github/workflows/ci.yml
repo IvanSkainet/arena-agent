@@ -710,6 +710,14 @@ jobs:
       - name: Install ruff
         run: "python -m pip install --only-binary=:all: --require-hashes -r requirements-lint.lock"
 
+      # Hash-locked alongside ruff; mutmut's installed version is part of
+      # the cache fingerprint, and glob2/mutmut publish source tarballs only.
+      - name: Install mutmut (its version is part of the cache key)
+        run: "python -m pip install --only-binary :all: --no-binary glob2,mutmut --require-hashes -r requirements-mutation.lock"
+
+      - name: Mutation cache is fresh (blocking)
+        run: python scripts/mutation_cache.py --check
+
       - name: Critical lint (blocking)
         run: ruff check . --select F821,F811
 
