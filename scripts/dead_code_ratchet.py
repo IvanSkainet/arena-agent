@@ -42,10 +42,13 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import fnmatch
 import json
+import os
 import pathlib
 import re
 import sys
+from collections.abc import Iterator
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / ".dead-code-baseline.json"
@@ -60,7 +63,7 @@ REFERENCE_GLOBS = ("*.py", "*.js", "*.json", "*.md", "*.html", "*.sh",
                    "*.yml", "*.yaml", "*.cmd", "*.bat")
 
 SKIP_DIR_PARTS = ("/.git/", "node_modules", "/.serena/", "/__pycache__/",
-                  "/.ruff_cache/", "/.pytest_cache/")
+                  "/.ruff_cache/", "/.pytest_cache/", "/.hypothesis/")
 
 # Names that are entry points by convention: called by frameworks, shells
 # or the interpreter, never by a sibling function.
@@ -108,19 +111,38 @@ def public_functions() -> dict[str, tuple[str, int]]:
     return found
 
 
+def _skipped(text: str) -> bool:
+    return any(part in text for part in SKIP_DIR_PARTS)
+
+
+def reference_files() -> Iterator[pathlib.Path]:
+    """Every file that can mention a function, outside the skipped directories.
+
+    Other processes create and remove directories in the checkout while this
+    runs: a parallel test run does, under `.hypothesis/tmp`. `Path.rglob` on
+    Python 3.11 and older raises when a directory it has listed is gone by
+    the time it opens it. `os.walk` passes over it, and a skipped directory
+    is not entered at all.
+    """
+    for folder, subfolders, names in os.walk(ROOT):
+        here = folder.replace("\\", "/") + "/"
+        subfolders[:] = [name for name in subfolders if not _skipped(here + name + "/")]
+        for name in names:
+            if _skipped(here + name):
+                continue
+            if any(fnmatch.fnmatch(name, pattern) for pattern in REFERENCE_GLOBS):
+                yield pathlib.Path(folder, name)
+
+
 def identifier_counts() -> collections.Counter:
     """How often every identifier-shaped token appears repo-wide."""
     counts: collections.Counter = collections.Counter()
-    for pattern in REFERENCE_GLOBS:
-        for path in ROOT.rglob(pattern):
-            text = str(path).replace("\\", "/")
-            if any(part in text for part in SKIP_DIR_PARTS):
-                continue
-            try:
-                counts.update(IDENTIFIER.findall(
-                    path.read_text(encoding="utf-8", errors="ignore")))
-            except OSError:
-                continue
+    for path in reference_files():
+        try:
+            counts.update(IDENTIFIER.findall(
+                path.read_text(encoding="utf-8", errors="ignore")))
+        except OSError:
+            continue
     return counts
 
 

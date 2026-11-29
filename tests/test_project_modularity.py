@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests._tree_walk import files_under
+
 ROOT = Path(__file__).resolve().parents[1]
 # v4.50.5: raised from 700 to 900 at operator's request. Priority is
 # readability with full comments over aggressive line-compression --
@@ -68,7 +70,7 @@ def _line_count(path: Path) -> int:
 
 def _product_files() -> list[Path]:
     files: list[Path] = []
-    for path in ROOT.rglob("*"):
+    for path in files_under(ROOT):
         if not path.is_file():
             continue
         rel = path.relative_to(ROOT)
