@@ -6,15 +6,21 @@ from collections.abc import Iterator
 from pathlib import Path
 
 
-def files_under(root: Path, skip: frozenset[str] = frozenset({".git"})) -> Iterator[Path]:
-    """Every path under `root` that is not a directory, without entering a directory named in `skip`.
+def gone_or_raise(error: OSError) -> None:
+    """For `os.walk(onerror=...)`: pass over a directory that is gone, raise anything else."""
+    # Without a handler os.walk passes over every error, and a directory that
+    # cannot be read would look the same as one that is not there.
+    if not isinstance(error, FileNotFoundError):
+        raise error
 
-    `Path.rglob` on Python 3.11 and older raises FileNotFoundError when a
-    directory it has listed is gone by the time it opens it. In a parallel
-    run that happens: Hypothesis creates and removes directories under
-    `.hypothesis/tmp` in the checkout. `os.walk` passes over such a directory.
-    """
-    for folder, subfolders, names in os.walk(root):
+
+def files_under(root: Path, skip: frozenset[str] = frozenset({".git", ".hypothesis"})) -> Iterator[Path]:
+    """Every path under `root` that is not a directory, without entering a directory named in `skip`."""
+    # `Path.rglob` on Python 3.11 and older raises FileNotFoundError when a
+    # directory it has listed is gone by the time it opens it. In a parallel
+    # run that happens: Hypothesis creates and removes directories under
+    # `.hypothesis/tmp` in the checkout. `os.walk` passes over such a directory.
+    for folder, subfolders, names in os.walk(root, onerror=gone_or_raise):
         subfolders[:] = [name for name in subfolders if name not in skip]
         here = Path(folder)
         for name in names:

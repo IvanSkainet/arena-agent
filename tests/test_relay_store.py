@@ -624,14 +624,14 @@ def test_lifecycle_update_lock_keeps_replied_terminal(root, monkeypatch):
 
     monkeypatch.setattr(S, "_write_atomic", paused_write)
     busy_thread = threading.Thread(
-        target=lambda: L.mark_busy(root, sent.id, claimed_by="old-session")
+        target=lambda: L.mark_busy(root, sent.id, claimed_by="old-session"), daemon=True
     )
 
     def reply_update():
         L.mark_replied(root, sent.id, replied_at=123.0, reply_id="f" * 12)
         replied_done.set()
 
-    reply_thread = threading.Thread(target=reply_update)
+    reply_thread = threading.Thread(target=reply_update, daemon=True)
     busy_thread.start()
     assert busy_write_entered.wait(THREAD_BUDGET_S)
     reply_thread.start()
@@ -668,7 +668,7 @@ def test_replied_is_sticky_when_busy_read_precedes_reply_write(root, monkeypatch
         except Exception as exc:  # noqa: BLE001 - asserted across thread boundary
             busy_errors.append(exc)
 
-    busy_thread = threading.Thread(target=stale_busy_update)
+    busy_thread = threading.Thread(target=stale_busy_update, daemon=True)
     busy_thread.start()
     assert busy_ready.wait(THREAD_BUDGET_S)
     L.mark_replied(root, sent.id, replied_at=456.0, reply_id="e" * 12)

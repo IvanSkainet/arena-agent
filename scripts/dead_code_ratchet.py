@@ -62,8 +62,10 @@ SCAN_ROOT = ROOT / "arena"
 REFERENCE_GLOBS = ("*.py", "*.js", "*.json", "*.md", "*.html", "*.sh",
                    "*.yml", "*.yaml", "*.cmd", "*.bat")
 
-SKIP_DIR_PARTS = ("/.git/", "node_modules", "/.serena/", "/__pycache__/",
-                  "/.ruff_cache/", "/.pytest_cache/", "/.hypothesis/")
+SKIP_DIR_PARTS = (
+    "/.git/", "node_modules", "/.serena/", "/__pycache__/",
+    "/.ruff_cache/", "/.pytest_cache/", "/.hypothesis/",
+)
 
 # Names that are entry points by convention: called by frameworks, shells
 # or the interpreter, never by a sibling function.
@@ -115,16 +117,23 @@ def _skipped(text: str) -> bool:
     return any(part in text for part in SKIP_DIR_PARTS)
 
 
-def reference_files() -> Iterator[pathlib.Path]:
-    """Every file that can mention a function, outside the skipped directories.
+def _gone_or_raise(error: OSError) -> None:
+    """For `os.walk(onerror=...)`: pass over a directory that is gone, raise anything else."""
+    # Without a handler os.walk passes over every error. A directory that
+    # cannot be read would then lower the counts without a word, and a
+    # function used only there would be reported as dead.
+    if not isinstance(error, FileNotFoundError):
+        raise error
 
-    Other processes create and remove directories in the checkout while this
-    runs: a parallel test run does, under `.hypothesis/tmp`. `Path.rglob` on
-    Python 3.11 and older raises when a directory it has listed is gone by
-    the time it opens it. `os.walk` passes over it, and a skipped directory
-    is not entered at all.
-    """
-    for folder, subfolders, names in os.walk(ROOT):
+
+def reference_files() -> Iterator[pathlib.Path]:
+    """Every file that can mention a function, outside the skipped directories."""
+    # Other processes create and remove directories in the checkout while this
+    # runs: a parallel test run does, under `.hypothesis/tmp`. `Path.rglob` on
+    # Python 3.11 and older raises when a directory it has listed is gone by
+    # the time it opens it. `os.walk` passes over it, and a skipped directory
+    # is not entered at all.
+    for folder, subfolders, names in os.walk(ROOT, onerror=_gone_or_raise):
         here = folder.replace("\\", "/") + "/"
         subfolders[:] = [name for name in subfolders if not _skipped(here + name + "/")]
         for name in names:
