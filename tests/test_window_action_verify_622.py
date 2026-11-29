@@ -105,6 +105,47 @@ def test_without_the_outer_rectangle_the_listing_is_what_is_compared(windows):
     assert (result["ok"], result["verified"], result["window_rect"]) == (False, False, None)
 
 
+def test_the_whole_answer_of_a_move(windows):
+    """Every field, by name: the answer was reflowed in this change and a renamed key would be silent."""
+    windows(_User32({"x": 300, "y": 200, "width": 800, "height": 600}))
+    listed = {"id": str(HWND), "title": "game", "geometry": VISIBLE}
+
+    assert _move(**ASKED) == {
+        "ok": True, "action": "move_resize", "effective_action": "move_resize",
+        "target_id": str(HWND), "title_contains": "", "target_title": "", "tool": "windows_user32",
+        "before": listed, "after": listed, "verified": True, "window_rect": ASKED,
+        "backend_detail": {"ok": True, "exit_code": 0, "stdout": "", "stderr": ""},
+        "planned_geometry": None, "source_display": None, "target_display": None,
+    }
+
+
+def test_a_move_that_is_not_verified_reads_no_rectangle(windows):
+    windows(_User32({"x": 300, "y": 200, "width": 800, "height": 600}))
+    result = _move(verify=False, **ASKED)
+
+    assert (result["ok"], result["verified"], result["after"]) == (True, None, None)
+    assert result["window_rect"] is None
+
+
+def test_a_planned_action_reports_its_plan(windows, monkeypatch):
+    """`center` and its kind compute the rectangle; the answer carries it and the two displays."""
+    windows(_User32({"x": 300, "y": 200, "width": 800, "height": 600}))
+    planned = {"x": 100, "y": 50, "width": 800, "height": 600}
+    plan = {"ok": True, **planned, "source_display": {"name": "left"}, "target_display": {"name": "right"}}
+    monkeypatch.setattr(window_action, "plan_window_action_geometry", lambda action, **_kwargs: plan)
+
+    result = asyncio.run(window_action.perform_window_action(
+        "center", target_id=str(HWND), verify_timeout_ms=0, desktop_exec=_no_tools,
+        detect_env=lambda: {"has_win32_windows": True}, kwin_windows_via_script=None))
+
+    assert (result["action"], result["effective_action"]) == ("center", "move_resize")
+    assert (result["ok"], result["verified"]) == (True, True)
+    assert result["window_rect"] == planned
+    assert result["planned_geometry"] == planned
+    assert result["source_display"] == {"name": "left"}
+    assert result["target_display"] == {"name": "right"}
+
+
 def test_other_backends_are_compared_with_their_listing():
     assert window_action._rect_the_backend_set("wmctrl", str(HWND)) is None
     assert window_action._rect_the_backend_set("kwin_window_action", "{editor}") is None
