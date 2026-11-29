@@ -66,9 +66,12 @@ an unprivileged account.
 """
 from __future__ import annotations
 
+import errno
+import os
 from pathlib import Path
 
 from arena.home import agent_home
+from arena.resources.mission_identifier import NAME_MAX_UNITS, _component_units
 
 
 def jail_roots(home: Path, root: Path, extra_roots: tuple[Path, ...] | None = None) -> tuple[Path, ...]:
@@ -117,6 +120,36 @@ def _validate_target(target: str, root: Path) -> tuple[Path, None] | tuple[None,
     return (target_path if target_path.is_absolute() else root / target_path), None
 
 
+TOO_LONG_ERROR = "path is not a usable path (a name in it, or the whole path, is too long)"
+
+
+# `Path.exists()` and `Path.is_file()` answer False for a path that is not
+# there and raise `OSError: [Errno 36] File name too long` for one that cannot
+# be there, so every validator below that asks them turned such a request into
+# a 500 (#650). Two lengths are refused, and each was measured:
+#
+# * one component over the limit of a file name. The filesystem only says so
+#   when it reaches that component; under a parent that does not exist yet it
+#   answers "not found", and the refusal then arrives from `mkdir` or the
+#   write. So the components are measured here, in the unit the local
+#   filesystem counts in, as mission names are since #286.
+# * the whole path over the limit of a path, with every component short. That
+#   limit differs by platform, so the filesystem is asked.
+#
+# Any other answer of `lstat` is not this function's: a path that is not there,
+# or one that may not be looked at, goes on to the checks that already decide
+# about it.
+def _too_long_for_the_filesystem(target_path: Path) -> bool:
+    """Whether the filesystem refuses this path for its length."""
+    if any(_component_units(part) > NAME_MAX_UNITS for part in target_path.parts):
+        return True
+    try:
+        os.lstat(target_path)
+    except OSError as exc:
+        return exc.errno == errno.ENAMETOOLONG
+    return False
+
+
 def resolve_home_path(
     target: str, *, root: Path, home: Path,
     extra_roots: tuple[Path, ...] | None = None,
@@ -146,6 +179,8 @@ def resolve_home_path(
         return None, f"path is not a usable path ({type(exc).__name__})", 400
     if not inside:
         return None, OUTSIDE_ROOTS_ERROR, 403
+    if _too_long_for_the_filesystem(target_path):
+        return None, TOO_LONG_ERROR, 400
     return target_path, None, 200
 
 
