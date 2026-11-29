@@ -208,14 +208,14 @@ def test_the_gate_still_compares_cached_results_to_the_baseline():
 
 @pytest.fixture(name="gate_sandbox")
 def _gate_sandbox(sandbox, monkeypatch):
-    import mutation_gate
+    import mutation_targets
 
     root, source, tests = sandbox
     (root / "scripts").mkdir(exist_ok=True)
     (root / "scripts" / "mutation_baseline.json").write_text(
         json.dumps({source: 0}), encoding="utf-8"
     )
-    monkeypatch.setattr(mutation_gate, "TARGETS", {source: tests})
+    monkeypatch.setattr(mutation_targets, "TARGETS", {source: tests})
     return root, source, tests
 
 

@@ -221,7 +221,7 @@ def check_freshness(targets: dict[str, tuple[str, ...]]) -> int:
     return 0
 
 
-def _prune_entries(targets: dict[str, tuple[str, ...]]) -> int:
+def _prune_entries(targets: dict[str, tuple[str, ...]]) -> None:
     data = load()
     dropped = [k for k in data["entries"] if k not in targets]
     for k in dropped:
@@ -229,24 +229,22 @@ def _prune_entries(targets: dict[str, tuple[str, ...]]) -> int:
     save(data)
     suffix = "entry" if len(dropped) == 1 else "entries"
     print(f"pruned {len(dropped)} {suffix}")
-    return 0
 
 
-def _report_status(targets: dict[str, tuple[str, ...]], *, list_only: bool) -> int:
+def _report_status(targets: dict[str, tuple[str, ...]], *, list_only: bool) -> None:
     needs = stale(targets)
     if list_only:
         for src in needs:
             print(src)
-        return 0
+        return
     cached = len(targets) - len(needs)
     print(f"{cached}/{len(targets)} target(s) cached, {len(needs)} need a run")
     for src in needs:
         print(f"  stale: {src}")
-    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    from mutation_gate import TARGETS  # noqa: PLC0415 - avoids a cycle
+    from mutation_targets import TARGETS  # noqa: PLC0415 - the list is only needed by the command line
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--key", help="print the fingerprint for one source")
@@ -258,14 +256,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="exit 1 if any target is stale or exceeds baseline")
     args = ap.parse_args(argv)
 
-    if args.key:
-        print(fingerprint(args.key, TARGETS.get(args.key, ())))
-        return 0
-    if args.prune:
-        return _prune_entries(TARGETS)
     if args.check:
         return check_freshness(TARGETS)
-    return _report_status(TARGETS, list_only=args.stale)
+    if args.key:
+        print(fingerprint(args.key, TARGETS.get(args.key, ())))
+    elif args.prune:
+        _prune_entries(TARGETS)
+    else:
+        _report_status(TARGETS, list_only=args.stale)
+    return 0
 
 
 if __name__ == "__main__":
