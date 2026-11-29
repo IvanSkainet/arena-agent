@@ -122,7 +122,16 @@ async def perform_window_action(
         after = find_window_by_id(list(after_listing.get("windows") or []), target_id)
         window_rect = _rect_the_backend_set(backend, target_id)
         verified = _verify_action(action, before, _with_geometry(after, window_rect), x=x, y=y, width=width, height=height)
-    return {"ok": bool(backend) and (verified is not False), "action": action, "effective_action": effective_action, "target_id": target_id, "title_contains": title_contains, "target_title": target_title, "tool": backend, "before": before, "after": after, "verified": verified, "window_rect": window_rect, "backend_detail": backend_detail, "planned_geometry": None if not plan else {"x": x, "y": y, "width": width, "height": height}, "source_display": None if not plan else plan.get("source_display"), "target_display": None if not plan else plan.get("target_display")}
+    planned = plan is not None
+    return {
+        "ok": bool(backend) and (verified is not False), "action": action, "effective_action": effective_action,
+        "target_id": target_id, "title_contains": title_contains, "target_title": target_title, "tool": backend,
+        "before": before, "after": after, "verified": verified, "window_rect": window_rect,
+        "backend_detail": backend_detail,
+        "planned_geometry": {"x": x, "y": y, "width": width, "height": height} if planned else None,
+        "source_display": plan.get("source_display") if planned else None,
+        "target_display": plan.get("target_display") if planned else None,
+    }
 
 
 

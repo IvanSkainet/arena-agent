@@ -98,12 +98,10 @@ def _window_rect_geometry_or_none(hwnd: int) -> dict[str, int] | None:
 
 
 def outer_window_geometry(hwnd: int) -> dict[str, int] | None:
-    """The rectangle `SetWindowPos` sets, as it is now; None off Windows or when it cannot be read.
-
-    Not the rectangle a window is listed with. A listing prefers the DWM
-    frame bounds, which leave out the invisible resize border of a
-    top-level window (#622).
-    """
+    """The rectangle `SetWindowPos` sets, as it is now; None off Windows or when it cannot be read."""
+    # Not the rectangle a window is listed with. A listing prefers the DWM
+    # frame bounds, which leave out the invisible resize border of a
+    # top-level window (#622).
     if not _IS_WINDOWS:
         return None
     return _window_rect_geometry_or_none(hwnd)
