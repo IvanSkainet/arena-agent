@@ -9,6 +9,14 @@ python -m pip install --require-hashes -r requirements-ci.txt
 python -m pip install --no-deps --no-build-isolation -e .
 ```
 
+Preflight also needs mutmut, at the version the recorded mutation results were
+made with; without it the `mutation cache` line fails with `missing tool: mutmut`.
+mutmut and glob2 are published as source only, hence the exception:
+
+```sh
+python -m pip install --only-binary :all: --no-binary glob2,mutmut --require-hashes -r requirements-mutation.lock
+```
+
 During an edit, run the affected test family and its guards first. A focused run
 is feedback, not full acceptance. Assemble related review fixes locally rather
 than publishing a new candidate for every line.
