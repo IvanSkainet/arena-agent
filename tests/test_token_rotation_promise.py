@@ -33,6 +33,7 @@ import tempfile
 import pytest
 
 from arena.admin.token import token_regenerate
+from tests._tree_walk import files_under
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 DASHBOARD_JS = REPO / "dashboard" / "assets" / "17b-settings-token-export.js"
@@ -148,7 +149,7 @@ def test_no_source_file_repeats_the_false_promise():
     Two places said it; the third copy is the one that gets missed.
     """
     offenders: list[str] = []
-    for path in REPO.rglob("*"):
+    for path in files_under(REPO):
         if path.is_dir() or ".git" in path.parts:
             continue
         if path.suffix not in {".py", ".js", ".md", ".html", ".ts"}:
