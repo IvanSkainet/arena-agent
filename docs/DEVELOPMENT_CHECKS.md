@@ -138,6 +138,12 @@ Keep the same source tree, dependencies and seed for sequential comparisons.
     collected; with a bare `pytest` as the runner the sweep reported 6 survivors
     of 223 in a file where the gate reported none (#636). A run killed from
     outside, by the memory reaper for one, is still read as a survivor.
+    Because every failure now counts as caught, the tests have to pass on the
+    unchanged file first: mutmut checks that before the first mutant, and the
+    gate stops with `FAIL-CLOSED` when they do not. The runner script is part of
+    every cached result's fingerprint, so a change to it, or to the pytest
+    arguments it holds, makes all recorded results stale. If the gate is
+    interrupted, it puts the original source file back.
 
 ## Measured result and limits
 

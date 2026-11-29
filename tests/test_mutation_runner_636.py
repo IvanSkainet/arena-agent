@@ -54,22 +54,29 @@ def test_a_failing_test_exits_one_and_a_passing_one_zero(tmp_path):
 
 
 def test_the_working_directory_comes_first_on_the_path_as_with_dash_m(tmp_path):
-    """Otherwise the tests could import an installed package instead of the mutated checkout."""
+    """Otherwise the tests could import an installed package instead of the mutated checkout.
+
+    The test module sits in a subdirectory, because pytest puts the directory
+    of a test module on the path itself; the probe is only in the working directory.
+    """
     (tmp_path / "probe_636.py").write_text("WHERE = 'working directory'\n", encoding="utf-8")
-    (tmp_path / "test_probe.py").write_text(
+    (tmp_path / "below").mkdir()
+    (tmp_path / "below" / "test_probe.py").write_text(
         "import os\nimport sys\n\nimport probe_636\n\n\n"
         "def test_it():\n"
-        "    assert sys.path[0] == os.getcwd()\n"
+        "    assert os.getcwd() in sys.path\n"
         "    assert probe_636.WHERE == 'working directory'\n",
         encoding="utf-8",
     )
-    assert _run([str(RUNNER), "test_probe.py"], tmp_path) == 0
+    (tmp_path / "elsewhere").mkdir()
+    bare = tmp_path / "elsewhere" / "bare_runner.py"
+    bare.write_text("import sys\n\nimport pytest\n\nraise SystemExit(pytest.main(sys.argv[1:]))\n", encoding="utf-8")
+
+    assert _run([str(bare), "below/test_probe.py"], tmp_path) == 2, "a script that leaves the path alone cannot import the probe"
+    assert _run([str(RUNNER), "below/test_probe.py"], tmp_path) == 0
 
 
-@pytest.mark.parametrize("script", ["mutation_gate.py", "mutation_sweep.py"])
-def test_gate_and_sweep_both_hand_mutmut_this_runner(script):
-    text = (ROOT / "scripts" / script).read_text(encoding="utf-8")
-    assert "from mutation_runner import COMMAND as RUNNER" in text
-    assert 'runner = f"{RUNNER} ' in text or 'runner = (f"{RUNNER} ' in text
-    assert "python3 -m pytest" not in text
+def test_the_command_is_this_script_run_from_the_checkout():
     assert mutation_runner.COMMAND == "python3 scripts/mutation_runner.py"
+    assert mutation_runner.GATE == 'python3 scripts/mutation_runner.py -x -q -o addopts="" -p no:randomly'
+    assert mutation_runner.SWEEP == "python3 scripts/mutation_runner.py -x -q --no-cov -p no:randomly"
