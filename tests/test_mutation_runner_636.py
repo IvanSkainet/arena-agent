@@ -1,7 +1,7 @@
 """mutmut's runner reports every way of not passing as exit code 1 (#636)."""
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404 -- fixed argv, no shell; running the runner as a process is the test
 import sys
 from pathlib import Path
 
