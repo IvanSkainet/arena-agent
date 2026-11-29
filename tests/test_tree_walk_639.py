@@ -6,11 +6,13 @@ import os
 import re
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
-from tests._tree_walk import files_under, gone_or_raise
+from tests._threads import THREAD_BUDGET_S
+from tests._tree_walk import files_under, gone_or_raise, gone_soon
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -77,11 +79,45 @@ def test_a_directory_that_cannot_be_read_stops_the_ratchet(ratchet, tree, monkey
         ratchet.identifier_counts()
 
 
-def test_only_a_missing_directory_is_passed_over():
-    assert gone_or_raise(FileNotFoundError("gone")) is None
-    for error in (PermissionError("denied"), NotADirectoryError("a file now"), OSError("input/output error")):
-        with pytest.raises(type(error)):
-            gone_or_raise(error)
+def _handlers(ratchet) -> list:
+    """The walk's handler and the ratchet's copy of it: a script cannot import from tests."""
+    return [gone_or_raise, ratchet._gone_or_raise]
+
+
+def test_only_a_missing_directory_is_passed_over(ratchet):
+    for handler in _handlers(ratchet):
+        assert handler(FileNotFoundError("gone")) is None
+        for error in (PermissionError("denied"), NotADirectoryError("a file now"), OSError("input/output error")):
+            with pytest.raises(type(error)):
+                handler(error)
+
+
+def test_access_denied_for_a_directory_that_is_gone_is_passed_over(ratchet, tmp_path):
+    """What Windows can answer for a directory another process is removing."""
+    for handler in _handlers(ratchet):
+        assert handler(PermissionError(13, "Access is denied", str(tmp_path / "removed"))) is None
+
+
+def test_access_denied_for_a_directory_that_stays_stops_the_walk(ratchet, tmp_path):
+    for handler in _handlers(ratchet):
+        with pytest.raises(PermissionError):
+            handler(PermissionError(13, "Access is denied", str(tmp_path)))
+
+
+def test_a_directory_on_its_way_out_is_waited_for(tmp_path):
+    leaving = tmp_path / "leaving"
+    leaving.mkdir()
+    removal = threading.Timer(0.1, leaving.rmdir)
+    removal.start()
+    try:
+        assert gone_soon(str(leaving), patience=THREAD_BUDGET_S) is True
+    finally:
+        removal.join(THREAD_BUDGET_S)
+
+
+def test_a_directory_that_stays_is_not_reported_gone(tmp_path):
+    assert gone_soon(str(tmp_path), patience=0.05) is False
+    assert gone_soon(None) is False
 
 
 def test_a_directory_removed_during_the_walk_is_passed_over(tree):

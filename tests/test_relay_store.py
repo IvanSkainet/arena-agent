@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from arena.relay import lifecycle as L, store as S
-from tests._threads import THREAD_BUDGET_S, join_or_show_where
+from tests._threads import THREAD_BUDGET_S, join_or_show_where, wait_or_show_where
 
 
 @pytest.fixture
@@ -633,7 +633,7 @@ def test_lifecycle_update_lock_keeps_replied_terminal(root, monkeypatch):
 
     reply_thread = threading.Thread(target=reply_update, daemon=True)
     busy_thread.start()
-    assert busy_write_entered.wait(THREAD_BUDGET_S)
+    wait_or_show_where(busy_write_entered, "the busy update reaches its write")
     reply_thread.start()
     assert not replied_done.wait(0.05), "reply update bypassed the lifecycle lock"
     release_busy_write.set()
@@ -670,7 +670,7 @@ def test_replied_is_sticky_when_busy_read_precedes_reply_write(root, monkeypatch
 
     busy_thread = threading.Thread(target=stale_busy_update, daemon=True)
     busy_thread.start()
-    assert busy_ready.wait(THREAD_BUDGET_S)
+    wait_or_show_where(busy_ready, "the busy update reaches its lifecycle change")
     L.mark_replied(root, sent.id, replied_at=456.0, reply_id="e" * 12)
     release_busy.set()
     join_or_show_where(busy_thread)

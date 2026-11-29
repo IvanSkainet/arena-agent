@@ -48,6 +48,7 @@ import os
 import pathlib
 import re
 import sys
+import time
 from collections.abc import Iterator
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -121,13 +122,31 @@ def public_functions() -> dict[str, tuple[str, int]]:
     return found
 
 
+def _gone_soon(path: str | None, patience: float = 1.0) -> bool:
+    """True when `path` is not there, now or within `patience` seconds."""
+    if not path:
+        return False
+    deadline = time.monotonic() + patience
+    while os.path.lexists(path):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def _gone_or_raise(error: OSError) -> None:
     """For `os.walk(onerror=...)`: pass over a directory that is gone, raise anything else."""
     # Without a handler os.walk passes over every error. A directory that
     # cannot be read would then lower the counts without a word, and a
     # function used only there would be reported as dead.
-    if not isinstance(error, FileNotFoundError):
-        raise error
+    if isinstance(error, FileNotFoundError):
+        return
+    # Windows can answer "access denied" for a directory that is being
+    # removed. That is passed over once the directory is gone; a directory
+    # that stays and cannot be read still stops the walk.
+    if isinstance(error, PermissionError) and _gone_soon(error.filename):
+        return
+    raise error
 
 
 def _can_mention_a_function(name: str) -> bool:
