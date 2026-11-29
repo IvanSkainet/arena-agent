@@ -252,3 +252,4 @@ def open_public_url(
         _PublicHTTPRedirectHandler(),
     )
     return opener.open(url, timeout=timeout)
+# sabotage: a gated file changed and no new mutation result recorded (#630 acceptance check)
