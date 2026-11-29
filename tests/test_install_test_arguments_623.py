@@ -13,11 +13,11 @@ from arena.mcp.tool_mcp_server_foundry import handle_mcp_server_foundry_tool
 # arguments, `say` takes `word`. Anything else is answered as an error.
 STRICT_SERVER = r'''
 import json, sys
+NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
+ONE_WORD = {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"], "additionalProperties": False}
 TOOLS = [
-    {"name": "state", "description": "Report the state.",
-     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
-    {"name": "say", "description": "Say a word.",
-     "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"], "additionalProperties": False}},
+    {"name": "state", "description": "Report the state.", "inputSchema": NO_ARGUMENTS},
+    {"name": "say", "description": "Say a word.", "inputSchema": ONE_WORD},
 ]
 ALLOWED = {"state": set(), "say": {"word"}}
 
