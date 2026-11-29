@@ -61,6 +61,8 @@ CACHE = ROOT / ".mutmut-cache"
 # tests that do not touch the file produces a meaningless 100% survival rate;
 # that mistake was made once while building this and is why the check below
 # refuses a run where nothing dies.
+_GATE_630_TESTS = "tests/test_gate_survivors_630.py"
+
 TARGETS: dict[str, tuple[str, ...]] = {
     "arena/files/sandbox.py": (
         "tests/test_write_is_not_code_execution.py",
@@ -76,7 +78,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_upload_target_shape_258.py",
         "tests/test_multiple_root_security.py",
         "tests/test_sandbox_symlink_security.py",
-        "tests/test_gate_survivors_630.py",
+        _GATE_630_TESTS,
     ),
     # v4.169.34: BrowserAct discovery helpers, 155/196 survivors before the
     # parity file existed -- every probe was env-dependent and nearly no
@@ -104,7 +106,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_bore_wiring.py",
         "tests/test_bore_route_registration.py",
         "tests/test_bore_parity_v4_169_35.py",
-        "tests/test_gate_survivors_630.py",
+        _GATE_630_TESTS,
     ),
     # v4.169.35: agent-side filesystem helpers, 84/99 survivors before parity suite.
     # Pinned: now_iso format, safe_write atomic replacement & mode, backup_file timestamp
@@ -147,11 +149,11 @@ TARGETS: dict[str, tuple[str, ...]] = {
     "arena/exec/interpreters.py": (
         "tests/test_exec_script_path_quoting.py",
         "tests/test_exec_interpreters_parity_v4_169_37.py",
-        "tests/test_gate_survivors_630.py",
+        _GATE_630_TESTS,
     ),
     "arena/exec/client_lifecycle.py": (
         "tests/test_exec_client_disconnect_v4_169_47.py",
-        "tests/test_gate_survivors_630.py",
+        _GATE_630_TESTS,
     ),
     "arena/exec/control_gate.py": (
         "tests/test_exec_control_gate.py",
@@ -199,7 +201,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_update_consent_binds_the_source.py",
         "tests/test_post_update_smoke_and_autostart.py",
         "tests/test_update_repo_override_is_request_scoped_361.py",
-        "tests/test_gate_survivors_630.py",
+        _GATE_630_TESTS,
     ),
     "arena/admin/deployment_provenance.py": (
         "tests/test_deployment_provenance.py",
@@ -271,7 +273,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_auto_update.py",
         "tests/test_auto_update_fetch_parity_v4_169_36.py",
         "tests/test_staging_dirs_are_reclaimed_160.py",
-        "tests/test_gate_survivors_630.py",
+        _GATE_630_TESTS,
     ),
     "arena/browser/cdp_client/tabs_http.py": (
         "tests/test_cdp_websocket_url_is_loopback.py",

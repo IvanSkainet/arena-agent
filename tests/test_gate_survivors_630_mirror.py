@@ -32,11 +32,10 @@ def _cors(data, status: int = 200) -> web.Response:
 
 
 class _FakeSubprocess:
-    def __init__(self, stdout_steps, stderr_lines, read_sizes: list[int], orig_sleep):
+    def __init__(self, stdout_steps, stderr_lines, io_state):
         self._stdout_steps = list(stdout_steps)
         self._stderr_lines = list(stderr_lines)
-        self._read_sizes = read_sizes
-        self._orig_sleep = orig_sleep
+        self._read_sizes, self._orig_sleep = io_state
         self.stdout = SimpleNamespace(read=self._read)
         self.stderr = SimpleNamespace(readline=self._readline)
 
@@ -129,16 +128,16 @@ def test_constants_annotations_and_session_defaults():
     assert mirror.DEFAULT_SIZE == "720x1600"
     assert mirror.DEFAULT_BIT_RATE == 4_000_000
     assert mirror._SEGMENT_SECONDS == 170
-    assert mirror._FIRST_SUBSCRIBER_TIMEOUT == 10.0
-    assert mirror._READ_POLL_SECONDS == 0.5
+    assert mirror._FIRST_SUBSCRIBER_TIMEOUT == pytest.approx(10.0, abs=1e-9)
+    assert mirror._READ_POLL_SECONDS == pytest.approx(0.5, abs=1e-9)
     assert mirror._MIN_BITRATE == 100_000
     assert mirror._MAX_BITRATE == 100_000_000
     assert mirror._INIT_MARKER == b"__ARENA_INIT__"
 
     s = mirror.MirrorSession(serial="dev", size="720x1600", bit_rate=4_000_000)
     assert s.reader_task is None
-    assert s.started_at == 0.0
     assert isinstance(s.started_at, float)
+    assert s.started_at == pytest.approx(0.0, abs=1e-9)
     assert s.last_init is None
     assert s.last_keyframe is None
     assert s.segments_started == 0
@@ -159,7 +158,8 @@ def test_constants_annotations_and_session_defaults():
     for node in ann_nodes:
         assert isinstance(node.annotation, ast.BinOp)
         assert isinstance(node.annotation.op, ast.BitOr)
-        assert isinstance(node.value, ast.Constant) and node.value.value is None
+        assert isinstance(node.value, ast.Constant)
+        assert node.value.value is None
 
 
 def test_validate_stream_params_exact_bounds_and_messages():
@@ -207,24 +207,40 @@ def test_stats_exact_keys():
     }
 
 
-def test_pump_pipeline_timeout_logging_and_stop_before_loop(monkeypatch, caplog):
-    """Pin started_at, start/timeout logs, exact 10.0s wait_for timeout, and stop_event loop guard."""
-    s1 = mirror.MirrorSession(serial="s1", size="720x1600", bit_rate=4_000_000)
-    with mirror._SESSIONS_LOCK:
-        mirror._SESSIONS["s1"] = s1
-
+def _install_timeout_wait_for(monkeypatch, seen_timeouts: list[float | None]) -> None:
     orig_wait_for = asyncio.wait_for
-    seen_timeouts: list[float | None] = []
 
     async def _spy_wait_for(aw, timeout=None):
         seen_timeouts.append(timeout)
         return await orig_wait_for(aw, timeout=0.01)
 
     monkeypatch.setattr(asyncio, "wait_for", _spy_wait_for)
+
+
+def _install_never_spawn(monkeypatch) -> list[int]:
+    spawn_calls = [0]
+
+    async def _never_spawn(*_a, **_kw):
+        spawn_calls[0] += 1
+        raise AssertionError("should not spawn")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _never_spawn)
+    return spawn_calls
+
+
+def test_pump_pipeline_timeout_logging_and_stop_before_loop(monkeypatch, caplog):
+    """Pin started_at, start/timeout logs, exact 10.0s wait_for timeout, and stop_event loop guard."""
+    s1 = mirror.MirrorSession(serial="s1", size="720x1600", bit_rate=4_000_000)
+    with mirror._SESSIONS_LOCK:
+        mirror._SESSIONS["s1"] = s1
+
+    seen_timeouts: list[float | None] = []
+    _install_timeout_wait_for(monkeypatch, seen_timeouts)
     with caplog.at_level(logging.INFO, logger=mirror.log.name):
         asyncio.run(mirror._pump_pipeline(s1))
 
-    assert isinstance(s1.started_at, float) and s1.started_at > 0.0
+    assert isinstance(s1.started_at, float)
+    assert s1.started_at > 0.0
     assert seen_timeouts == [10.0]
     msgs = [r.getMessage() for r in caplog.records]
     assert "mirror[s1]: pipeline started (python-native muxer)" in msgs
@@ -233,18 +249,11 @@ def test_pump_pipeline_timeout_logging_and_stop_before_loop(monkeypatch, caplog)
     s2 = mirror.MirrorSession(serial="s2", size="720x1600", bit_rate=4_000_000)
     s2.add_subscriber()
     s2.stop_event.set()
-    spawn_calls = 0
-
-    async def _never_spawn(*_a, **_kw):
-        nonlocal spawn_calls
-        spawn_calls += 1
-        raise AssertionError("should not spawn")
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _never_spawn)
+    spawn_calls = _install_never_spawn(monkeypatch)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=mirror.log.name):
         asyncio.run(mirror._pump_pipeline(s2))
-    assert spawn_calls == 0
+    assert spawn_calls == [0]
     assert "mirror[s2]: pipeline stopped after 0 frags / 0 bytes / 0 keyframes" in [
         r.getMessage() for r in caplog.records
     ]
@@ -270,12 +279,7 @@ def test_pump_pipeline_crash_logs_exception(monkeypatch, caplog):
     assert "mirror[s-crash]: pipeline stopped after 0 frags / 0 bytes / 0 keyframes" in msgs
 
 
-def test_pump_pipeline_spawn_retry_segments_and_stderr(monkeypatch, caplog):
-    """Cover spawn retry sleep(1.0), 2 segments, stderr utf-8/replace, and read size."""
-    monkeypatch.setattr(mirror, "find_adb", lambda: "/bin/adb")
-    s = mirror.MirrorSession(serial="s-run", size="720x1600", bit_rate=4_000_000)
-    s.add_subscriber()
-
+def _install_segment_mux_and_spawner(monkeypatch, session, read_sizes, orig_sleep):
     fed_chunks: list[bytes] = []
     callbacks: dict = {}
 
@@ -285,27 +289,39 @@ def test_pump_pipeline_spawn_retry_segments_and_stderr(monkeypatch, caplog):
         return SimpleNamespace(reset=lambda: None, feed=fed_chunks.append, flush=lambda: None)
 
     monkeypatch.setattr(mirror, "H264ToFMP4", _mux_factory)
-    orig_sleep, sleep_calls, wait_for_timeouts = _spy_sleep_and_wait_for(monkeypatch)
-    read_sizes: list[int] = []
 
     def _stop_and_chunk():
-        s.stop_event.set()
+        session.stop_event.set()
         return b"seg2-last"
 
+    io_state = (read_sizes, orig_sleep)
     procs = [
-        _FakeSubprocess([asyncio.TimeoutError(), b"seg1-a", b""], [b"hdr \xff line\n", b""], read_sizes, orig_sleep),
-        _FakeSubprocess([_stop_and_chunk], [b""], read_sizes, orig_sleep),
+        _FakeSubprocess([asyncio.TimeoutError(), b"seg1-a", b""], [b"hdr \xff line\n", b""], io_state),
+        _FakeSubprocess([_stop_and_chunk], [b""], io_state),
     ]
-    spawn_attempt = 0
+    spawn_attempt = [0]
 
     async def _fake_spawn(*_a, **_kw):
-        nonlocal spawn_attempt
-        spawn_attempt += 1
-        if spawn_attempt == 1:
+        spawn_attempt[0] += 1
+        if spawn_attempt[0] == 1:
             raise OSError("temporary adb error")
         return procs.pop(0)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_spawn)
+    return fed_chunks, callbacks, spawn_attempt
+
+
+def test_pump_pipeline_spawn_retry_segments_and_stderr(monkeypatch, caplog):
+    """Cover spawn retry sleep(1.0), 2 segments, stderr utf-8/replace, and read size."""
+    monkeypatch.setattr(mirror, "find_adb", lambda: "/bin/adb")
+    s = mirror.MirrorSession(serial="s-run", size="720x1600", bit_rate=4_000_000)
+    s.add_subscriber()
+
+    orig_sleep, sleep_calls, wait_for_timeouts = _spy_sleep_and_wait_for(monkeypatch)
+    read_sizes: list[int] = []
+    fed_chunks, callbacks, spawn_attempt = _install_segment_mux_and_spawner(
+        monkeypatch, s, read_sizes, orig_sleep
+    )
 
     with caplog.at_level(logging.INFO, logger=mirror.log.name):
         asyncio.run(mirror._pump_pipeline(s))
@@ -313,7 +329,7 @@ def test_pump_pipeline_spawn_retry_segments_and_stderr(monkeypatch, caplog):
     callbacks["on_fragment"](b"k1", True)
     callbacks["on_fragment"](b"k2", True)
     assert s.keyframes_sent == 2
-    assert spawn_attempt == 3
+    assert spawn_attempt == [3]
     assert s.segments_started == 2
     assert fed_chunks == [b"seg1-a", b"seg2-last"]
     assert read_sizes == [65536, 65536, 65536, 65536]
@@ -335,11 +351,12 @@ def test_pump_pipeline_read_loop_break_conditions(monkeypatch, caplog):
     )
     orig_sleep, sleep_calls, _ = _spy_sleep_and_wait_for(monkeypatch)
     read_sizes: list[int] = []
+    io_state = (read_sizes, orig_sleep)
 
     def _run_case(serial: str, steps_fn):
         s = mirror.MirrorSession(serial=serial, size="720x1600", bit_rate=4_000_000)
         q = s.add_subscriber()
-        proc = _FakeSubprocess(steps_fn(s, q), [b""], read_sizes, orig_sleep)
+        proc = _FakeSubprocess(steps_fn(s, q), [b""], io_state)
         before = len(read_sizes)
         sleep_calls.clear()
         caplog.clear()
@@ -394,15 +411,13 @@ def test_mirror_handlers_adb_missing_and_bad_params(monkeypatch):
     }
 
 
-def _drive_ws_case(monkeypatch, query: str, feeder, *, fail_init: bool = False, fail_bytes: bool = False, timeout_first: bool = False):
-    ctx = _AuthContext()
-    handlers = mirror.make_mirror_handlers(ctx, cors=_cors)
-    monkeypatch.setattr(mirror, "find_adb", lambda: "/bin/adb")
-
+def _install_ws_test_hooks(monkeypatch, ws, timeout_first: bool):
     seen_starts: list[tuple[str, str, int]] = []
     created_sessions: list[mirror.MirrorSession] = []
     seen_ws_kwargs: list[dict] = []
-    ws = _FakeWS(fail_init=fail_init, fail_bytes=fail_bytes)
+    pump_timeouts: list[float | None] = []
+    orig_wait_for = asyncio.wait_for
+    timed_out_once = False
 
     def _cap_get_or_start(serial, *, size=mirror.DEFAULT_SIZE, bit_rate=mirror.DEFAULT_BIT_RATE):
         seen_starts.append((serial, size, bit_rate))
@@ -413,10 +428,6 @@ def _drive_ws_case(monkeypatch, query: str, feeder, *, fail_init: bool = False, 
     def _ws_factory(**kwargs):
         seen_ws_kwargs.append(kwargs)
         return ws
-
-    orig_wait_for = asyncio.wait_for
-    pump_timeouts: list[float | None] = []
-    timed_out_once = False
 
     async def _wait_for_hook(aw, timeout=None):
         nonlocal timed_out_once
@@ -429,15 +440,28 @@ def _drive_ws_case(monkeypatch, query: str, feeder, *, fail_init: bool = False, 
     monkeypatch.setattr(mirror, "get_or_start", _cap_get_or_start)
     monkeypatch.setattr(web, "WebSocketResponse", _ws_factory)
     monkeypatch.setattr(asyncio, "wait_for", _wait_for_hook)
+    return seen_starts, created_sessions, seen_ws_kwargs, pump_timeouts
+
+
+def _drive_ws_case(monkeypatch, query: str, feeder, options: dict | None = None):
+    opts = options or {}
+    handlers = mirror.make_mirror_handlers(_AuthContext(), cors=_cors)
+    monkeypatch.setattr(mirror, "find_adb", lambda: "/bin/adb")
+    ws = _FakeWS(
+        fail_init=bool(opts.get("fail_init", False)),
+        fail_bytes=bool(opts.get("fail_bytes", False)),
+    )
+    seen_starts, created_sessions, seen_ws_kwargs, pump_timeouts = _install_ws_test_hooks(
+        monkeypatch, ws, bool(opts.get("timeout_first", False))
+    )
+
+    async def _feed():
+        while not created_sessions or not created_sessions[-1].has_subscribers():
+            await asyncio.sleep(0.005)
+        await feeder(created_sessions[-1])
 
     async def _run():
         req = make_mocked_request("GET", f"/ws{query}", match_info={"serial": "dev1"})
-
-        async def _feed():
-            while not created_sessions or not created_sessions[-1].has_subscribers():
-                await asyncio.sleep(0.005)
-            await feeder(created_sessions[-1])
-
         t_feed = asyncio.create_task(_feed())
         await handlers["mirror_ws"](req)
         await t_feed
@@ -455,7 +479,7 @@ def test_mirror_ws_bitrate_kwargs_logs_and_queue_timeout(monkeypatch, caplog):
 
     with caplog.at_level(logging.INFO, logger=mirror.log.name):
         ws, started, kwargs, timeouts = _drive_ws_case(
-            monkeypatch, "?bit_rate=250000", _feed, timeout_first=True
+            monkeypatch, "?bit_rate=250000", _feed, {"timeout_first": True}
         )
     assert started == ("dev1", mirror.DEFAULT_SIZE, 250000)
     assert kwargs == {"max_msg_size": 0, "autoping": True, "heartbeat": 15.0}
@@ -473,7 +497,7 @@ def test_mirror_ws_invalid_bitrate_and_send_error_breaks(monkeypatch):
         sess.broadcast(b"must_not_send")
 
     ws_init, started_init, _, _ = _drive_ws_case(
-        monkeypatch, "?bit_rate=bad", _feed_init, fail_init=True
+        monkeypatch, "?bit_rate=bad", _feed_init, {"fail_init": True}
     )
     assert started_init == ("dev1", mirror.DEFAULT_SIZE, 4_000_000)
     assert ws_init.sent_str == ["__init__"]
@@ -483,5 +507,5 @@ def test_mirror_ws_invalid_bitrate_and_send_error_breaks(monkeypatch):
         sess.broadcast(b"first_boom")
         sess.broadcast(b"second_must_not_send")
 
-    ws_bytes, _, _, _ = _drive_ws_case(monkeypatch, "", _feed_bytes, fail_bytes=True)
+    ws_bytes, _, _, _ = _drive_ws_case(monkeypatch, "", _feed_bytes, {"fail_bytes": True})
     assert ws_bytes.sent_bytes == [b"first_boom"]

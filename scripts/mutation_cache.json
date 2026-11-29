@@ -1,7 +1,7 @@
 {
  "entries": {
   "arena/admin/auto_update_fetch.py": {
-   "fingerprint": "e78b6751438753c73b5194da290ecb83f0ba3108288f653ff6b3671af905a2c5",
+   "fingerprint": "6b56a1942020addd6a77771ce44bf87b24c0c421bb6e3ea2b1666a72f7f98541",
    "reason": "#630 verified mutmut 2.5.1 run (0/77)",
    "survived": 0,
    "tests": [
@@ -15,7 +15,7 @@
    "total": 77
   },
   "arena/admin/bore.py": {
-   "fingerprint": "559ac3c5db6a89509c04939780357d01bc7087813390c9390f2dd65e33e9d9ae",
+   "fingerprint": "994f9553edc1f749be11fe21eb2afb54fe030ed10fc897d8aedc0018e9b50ee1",
    "reason": "#630 verified mutmut 2.5.1 run (0/316)",
    "survived": 0,
    "tests": [
@@ -65,7 +65,7 @@
    "total": 12
   },
   "arena/admin/handlers_update.py": {
-   "fingerprint": "f814289c967e69fd3345fe9b277be9f124bb696d9f5df42c6f8197bfd83fcca3",
+   "fingerprint": "b78fd7fa87d00994049b9d192e2eea7826690bec2d72f5fafb68cf59f2c4ef37",
    "reason": "#630 verified mutmut 2.5.1 run (0/223)",
    "survived": 0,
    "tests": [
@@ -247,7 +247,7 @@
    "total": 102
   },
   "arena/exec/client_lifecycle.py": {
-   "fingerprint": "5a86e8859170c6b07fc10b716d6033974be4127865254c79839f55d37a1f67dc",
+   "fingerprint": "7e91ff93c4c71b8d7054fdcfa9c21f28ac0c94c2dde48319e77cb8261c2edce2",
    "reason": "#630 verified mutmut 2.5.1 run (0/58)",
    "survived": 0,
    "tests": [
@@ -278,7 +278,7 @@
    "total": 48
   },
   "arena/exec/interpreters.py": {
-   "fingerprint": "b4327c59529dc2f1d99f9b354aee00d95cffe890fa0f67819d1acd53daf6f513",
+   "fingerprint": "3da8873609bdeef20c04be8462ad5ed03034f04f0f5c53fedb5c083c04f01d89",
    "reason": "#630 verified mutmut 2.5.1 run (0/92)",
    "survived": 0,
    "tests": [
@@ -290,7 +290,7 @@
    "total": 92
   },
   "arena/files/sandbox.py": {
-   "fingerprint": "5bfbd6aa769e874a3cc22fb1854d834cbb115d3a4868bdf0c30a7a943eb1c11d",
+   "fingerprint": "e9d76d54ef727d59bb76b4350958de0c99a7659463757739b6b4da744cdca17f",
    "reason": "#630 verified mutmut 2.5.1 run (0/244)",
    "survived": 0,
    "tests": [
@@ -377,7 +377,7 @@
    "total": 31
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "68ae54d6bee582b63a84d7646e5aeb2130f7c68c606ea408ff9d16b8fe8efe1b",
+   "fingerprint": "0d339cfb95bc5a68704c7c94bfd3915ee155d01cddd1981b109c773a86d34a98",
    "reason": "#630 verified mutmut 2.5.1 run (0/306)",
    "survived": 0,
    "tests": [
@@ -412,7 +412,7 @@
    "total": 150
   },
   "arena/mobile/mirror.py": {
-   "fingerprint": "0b2c9fa4ea705b082a6343805eb73af2b55048addbfe101f899f81f3ab8ed5ba",
+   "fingerprint": "bd171e08555afb96aa913aae6a25306ce52bff7d1be32f2fb3c6c74a69755b70",
    "reason": "#630 verified mutmut 2.5.1 run (0/219)",
    "survived": 0,
    "tests": [
@@ -425,7 +425,7 @@
    "total": 219
   },
   "arena/observability/live_metrics.py": {
-   "fingerprint": "1662e77aa976ba06881081280d82f9791d44d3c4563343edd4a000f1f3010cd2",
+   "fingerprint": "0abd91bf54644f57f52f6c02429be2977cb47e8d9876c75ffb753020ad9edb38",
    "reason": "#630 verified mutmut 2.5.1 run (0/407)",
    "survived": 0,
    "tests": [

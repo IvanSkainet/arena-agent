@@ -147,7 +147,7 @@ def test_a_path_that_cannot_be_a_path_is_refused_by_name(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("error", "answer"), [
     (ValueError("different drives"), (None, "path outside allowed filesystem roots", 403)),
-    (OSError(36, "File name too long"), (None, "path is not a usable path (OSError)", 400)),
+    (OSError("cannot stat"), (None, "path is not a usable path (OSError)", 400)),
     (RuntimeError("symlink loop"), (None, "path is not a usable path (RuntimeError)", 400)),
 ])
 def test_a_path_whose_place_cannot_be_decided_is_refused_with_its_own_status(tmp_path, monkeypatch, error, answer):

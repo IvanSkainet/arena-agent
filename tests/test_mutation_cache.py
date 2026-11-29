@@ -37,8 +37,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import mutation_cache  # noqa: E402 -- needs the path line above
 
 
-@pytest.fixture()
-def sandbox(tmp_path, monkeypatch):
+@pytest.fixture(name="sandbox")
+def _make_sandbox(tmp_path, monkeypatch):
     """A cache rooted in a throwaway tree with two real files."""
     root = tmp_path
     (root / "arena").mkdir()

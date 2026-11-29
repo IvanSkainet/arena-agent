@@ -47,6 +47,21 @@ ROOT = Path(__file__).resolve().parent.parent
 CACHE_FILE = ROOT / "scripts" / "mutation_cache.json"
 
 
+def _cli_tool_version() -> str | None:
+    try:
+        out = subprocess.run(  # nosec B603,B607 -- fixed argv, no shell
+            [sys.executable, "-m", "mutmut", "version"],
+            capture_output=True, text=True, timeout=60,
+        )
+    except Exception:
+        return None
+    if out.returncode != 0:
+        return None
+    lines = (out.stdout or out.stderr or "").strip().splitlines()
+    first = lines[0][:80] if lines else ""
+    return first if first and "Usage:" not in first else None
+
+
 def tool_version() -> str:
     """mutmut's version, or a marker that keeps everything stale.
 
@@ -63,18 +78,20 @@ def tool_version() -> str:
         return f"mutmut {version('mutmut')}"
     except Exception:
         pass
-    try:
-        out = subprocess.run(  # nosec B603,B607 -- fixed argv, no shell
-            [sys.executable, "-m", "mutmut", "version"],
-            capture_output=True, text=True, timeout=60,
-        )
-        text = (out.stdout or out.stderr or "").strip().splitlines()
-        first = text[0][:80] if text else ""
-        if out.returncode == 0 and first and "Usage:" not in first:
-            return first
-    except Exception:
-        pass
-    return "unavailable"
+    return _cli_tool_version() or "unavailable"
+
+
+def _hash_input(h, rel: str) -> None:
+    path = ROOT / rel
+    h.update(rel.encode())
+    h.update(b"\0")
+    if path.exists():
+        h.update(hashlib.sha256(path.read_bytes()).digest())
+    else:
+        # A missing guard test must not hash the same as an empty
+        # one; it should force a run (which then fails closed).
+        h.update(b"MISSING")
+    h.update(b"\0")
 
 
 def fingerprint(source: str, tests: tuple[str, ...] | list[str],
@@ -83,16 +100,7 @@ def fingerprint(source: str, tests: tuple[str, ...] | list[str],
     h = hashlib.sha256()
     h.update((tool if tool is not None else tool_version()).encode())
     for rel in [source, *sorted(tests)]:
-        path = ROOT / rel
-        h.update(rel.encode())
-        h.update(b"\0")
-        if path.exists():
-            h.update(hashlib.sha256(path.read_bytes()).digest())
-        else:
-            # A missing guard test must not hash the same as an empty
-            # one; it should force a run (which then fails closed).
-            h.update(b"MISSING")
-        h.update(b"\0")
+        _hash_input(h, rel)
     return h.hexdigest()
 
 
@@ -144,31 +152,54 @@ def stale(targets: dict[str, tuple[str, ...]]) -> list[str]:
             if lookup(src, tests) is None]
 
 
-def _baseline_violations(targets: dict[str, tuple[str, ...]]) -> list[str]:
-    """Return cached entries that violate the committed survivor baseline."""
+def _load_baseline() -> tuple[dict | None, str | None]:
     baseline_path = ROOT / "scripts" / "mutation_baseline.json"
     if not baseline_path.is_file():
-        return [f"missing baseline: {baseline_path.relative_to(ROOT)}"]
+        return None, f"missing baseline: {baseline_path.relative_to(ROOT)}"
     try:
         floor = json.loads(baseline_path.read_text(encoding="utf-8"))
     except Exception:
-        return [f"unreadable baseline: {baseline_path.relative_to(ROOT)}"]
+        return None, f"unreadable baseline: {baseline_path.relative_to(ROOT)}"
     if not isinstance(floor, dict):
-        return [f"invalid baseline shape: {baseline_path.relative_to(ROOT)}"]
+        return None, f"invalid baseline shape: {baseline_path.relative_to(ROOT)}"
+    return floor, None
 
-    problems: list[str] = []
+
+def _entry_violation(src: str, entry: object, limit: object) -> str | None:
+    if not isinstance(entry, dict):
+        return None
+    survived = entry.get("survived")
+    if isinstance(survived, bool) or not isinstance(survived, int):
+        return f"  invalid survivor count for {src}: {survived!r}"
+    if survived < 0:
+        return f"  invalid survivor count for {src}: {survived!r}"
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        return f"  {src}: cached {survived} > baseline {limit}"
+    if survived > limit:
+        return f"  {src}: cached {survived} > baseline {limit}"
+    return None
+
+
+def _baseline_violations(targets: dict[str, tuple[str, ...]]) -> list[str]:
+    """Return cached entries that violate the committed survivor baseline."""
+    floor, load_err = _load_baseline()
+    if load_err or floor is None:
+        return [load_err or "invalid baseline"]
     entries = load()["entries"]
-    for src in sorted(targets):
-        entry = entries.get(src)
-        if not isinstance(entry, dict):
-            continue
-        survived = entry.get("survived")
-        limit = floor.get(src, 0)
-        if isinstance(survived, bool) or not isinstance(survived, int) or survived < 0:
-            problems.append(f"  invalid survivor count for {src}: {survived!r}")
-        elif not isinstance(limit, int) or isinstance(limit, bool) or survived > limit:
-            problems.append(f"  {src}: cached {survived} > baseline {limit}")
-    return problems
+    problems = [
+        _entry_violation(src, entries.get(src), floor.get(src, 0))
+        for src in sorted(targets)
+    ]
+    return [msg for msg in problems if msg is not None]
+
+
+def _print_lines(header: str, items: list[str], footer: str = "") -> int:
+    print(header)
+    for line in items:
+        print(line)
+    if footer:
+        print(footer)
+    return 1
 
 
 def check_freshness(targets: dict[str, tuple[str, ...]]) -> int:
@@ -178,18 +209,39 @@ def check_freshness(targets: dict[str, tuple[str, ...]]) -> int:
         return 1
     needs = stale(targets)
     if needs:
-        print(f"FAIL: {len(needs)} of {len(targets)} gate target(s) need a run:")
-        for src in needs:
-            print(f"  stale: {src}")
-        print("Run `python scripts/mutation_gate.py` and commit scripts/mutation_cache.json.")
-        return 1
+        return _print_lines(
+            f"FAIL: {len(needs)} of {len(targets)} gate target(s) need a run:",
+            [f"  stale: {src}" for src in needs],
+            "Run `python scripts/mutation_gate.py` and commit scripts/mutation_cache.json.",
+        )
     violations = _baseline_violations(targets)
     if violations:
-        print("FAIL: cached mutation results exceed baseline:")
-        for line in violations:
-            print(line)
-        return 1
+        return _print_lines("FAIL: cached mutation results exceed baseline:", violations)
     print(f"mutation cache fresh: {len(targets)}/{len(targets)} targets")
+    return 0
+
+
+def _prune_entries(targets: dict[str, tuple[str, ...]]) -> int:
+    data = load()
+    dropped = [k for k in data["entries"] if k not in targets]
+    for k in dropped:
+        del data["entries"][k]
+    save(data)
+    suffix = "entry" if len(dropped) == 1 else "entries"
+    print(f"pruned {len(dropped)} {suffix}")
+    return 0
+
+
+def _report_status(targets: dict[str, tuple[str, ...]], *, list_only: bool) -> int:
+    needs = stale(targets)
+    if list_only:
+        for src in needs:
+            print(src)
+        return 0
+    cached = len(targets) - len(needs)
+    print(f"{cached}/{len(targets)} target(s) cached, {len(needs)} need a run")
+    for src in needs:
+        print(f"  stale: {src}")
     return 0
 
 
@@ -207,33 +259,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.key:
-        tests = TARGETS.get(args.key, ())
-        print(fingerprint(args.key, tests))
+        print(fingerprint(args.key, TARGETS.get(args.key, ())))
         return 0
-
     if args.prune:
-        data = load()
-        dropped = [k for k in data["entries"] if k not in TARGETS]
-        for k in dropped:
-            del data["entries"][k]
-        save(data)
-        print(f"pruned {len(dropped)} entr{'y' if len(dropped) == 1 else 'ies'}")
-        return 0
-
+        return _prune_entries(TARGETS)
     if args.check:
         return check_freshness(TARGETS)
-
-    needs = stale(TARGETS)
-    if args.stale:
-        for src in needs:
-            print(src)
-        return 0
-
-    cached = len(TARGETS) - len(needs)
-    print(f"{cached}/{len(TARGETS)} target(s) cached, {len(needs)} need a run")
-    for src in needs:
-        print(f"  stale: {src}")
-    return 0
+    return _report_status(TARGETS, list_only=args.stale)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import types
 from pathlib import Path
 
 import psutil as real_psutil
+import pytest
 
 from arena.observability import live_metrics as lm
 
@@ -19,14 +20,15 @@ def _load_isolated_live_metrics(monkeypatch, *, fail_psutil: bool):
     """Execute live_metrics.py in a throwaway module without disturbing sys.modules."""
     orig_import = builtins.__import__
 
-    def _custom_import(name, globals=None, locals=None, fromlist=(), level=0):
+    def _custom_import(name, *args, **kwargs):
         if fail_psutil and name == "psutil":
             raise ImportError("no psutil in sandbox")
-        return orig_import(name, globals, locals, fromlist, level)
+        return orig_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", _custom_import)
     spec = importlib.util.spec_from_file_location("_lm_isolated", Path(lm.__file__))
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -47,14 +49,20 @@ def test_import_time_psutil_flag_and_fallback(monkeypatch):
     assert mod_no.psutil is None
 
 
-def test_initial_sample_and_cpu_stat_dicts_in_source():
-    """Pin exact initial keys and zero values on _LAST_SAMPLE and _CPU_STAT_LAST."""
-    tree = ast.parse(Path(lm.__file__).read_text(encoding="utf-8"))
+def _module_ann_literals(path: Path) -> dict[str, object]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     assigns: dict[str, object] = {}
     for node in tree.body:
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-            if node.target.id in {"_LAST_SAMPLE", "_CPU_STAT_LAST"}:
-                assigns[node.target.id] = ast.literal_eval(node.value)
+        if isinstance(node, ast.AnnAssign) and node.value is not None:
+            name = getattr(node.target, "id", None)
+            if name in {"_LAST_SAMPLE", "_CPU_STAT_LAST"}:
+                assigns[name] = ast.literal_eval(node.value)
+    return assigns
+
+
+def test_initial_sample_and_cpu_stat_dicts_in_source():
+    """Pin exact initial keys and zero values on _LAST_SAMPLE and _CPU_STAT_LAST."""
+    assigns = _module_ann_literals(Path(lm.__file__))
 
     assert assigns["_LAST_SAMPLE"] == {
         "timestamp": None,
@@ -104,10 +112,10 @@ def test_cpu_percent_fallback_exact_boundaries_and_rounding(monkeypatch):
     ])
     monkeypatch.setattr(lm, "_proc_cpu_stat", lambda: next(samples))
 
-    assert lm._cpu_percent_fallback() == 90.0
-    assert lm._cpu_percent_fallback() == 0.0
-    assert lm._cpu_percent_fallback() == 100.0
-    assert lm._cpu_percent_fallback() == 66.7
+    assert lm._cpu_percent_fallback() == pytest.approx(90.0, abs=1e-9)
+    assert lm._cpu_percent_fallback() == pytest.approx(0.0, abs=1e-9)
+    assert lm._cpu_percent_fallback() == pytest.approx(100.0, abs=1e-9)
+    assert lm._cpu_percent_fallback() == pytest.approx(66.7, abs=1e-9)
 
 
 def test_collect_cpu_rounding_loadavg_and_count_fallback(monkeypatch):
@@ -123,11 +131,11 @@ def test_collect_cpu_rounding_loadavg_and_count_fallback(monkeypatch):
         ),
     )
     res_ps = lm._collect_cpu()
-    assert res_ps["percent"] == 15.1
-    assert res_ps["per_core"] == [10.1, 20.1]
-    assert res_ps["load_avg_1m"] == 0.13
-    assert res_ps["load_avg_5m"] == 0.46
-    assert res_ps["load_avg_15m"] == 0.79
+    assert res_ps["percent"] == pytest.approx(15.1, abs=1e-9)
+    assert res_ps["per_core"] == pytest.approx([10.1, 20.1], abs=1e-9)
+    assert res_ps["load_avg_1m"] == pytest.approx(0.13, abs=1e-9)
+    assert res_ps["load_avg_5m"] == pytest.approx(0.46, abs=1e-9)
+    assert res_ps["load_avg_15m"] == pytest.approx(0.79, abs=1e-9)
 
     def _boom_cpus():
         raise RuntimeError("broken")
@@ -140,7 +148,7 @@ def test_collect_cpu_rounding_loadavg_and_count_fallback(monkeypatch):
     monkeypatch.setattr(lm, "_cpu_count_fallback", lambda: 4)
     monkeypatch.setattr(os, "getloadavg", lambda: (1.236, 2.345, 3.456), raising=False)
     res_fb = lm._collect_cpu()
-    assert res_fb["load_avg_1m"] == 1.24
+    assert res_fb["load_avg_1m"] == pytest.approx(1.24, abs=1e-9)
 
     def _boom_load():
         raise OSError("unsupported")
@@ -161,7 +169,7 @@ def test_collect_memory_and_swap_fallback_edge_cases(monkeypatch):
             swap_memory=lambda: types.SimpleNamespace(percent=12.34, used=100, total=1000),
         ),
     )
-    assert lm._collect_swap()["percent"] == 12.3
+    assert lm._collect_swap()["percent"] == pytest.approx(12.3, abs=1e-9)
 
     monkeypatch.setattr(lm, "_HAS_PSUTIL", False)
 
@@ -174,33 +182,31 @@ def test_collect_memory_and_swap_fallback_edge_cases(monkeypatch):
     monkeypatch.setattr(
         lm, "_read_meminfo_kb", lambda k: 300 if k == "MemTotal" else 100
     )
-    assert lm._collect_memory()["percent"] == 66.7
+    assert lm._collect_memory()["percent"] == pytest.approx(66.7, abs=1e-9)
 
     # SwapTotal=300, SwapFree=None -> used_kb = 300 (kills free_kb or 1)
     monkeypatch.setattr(lm, "_read_meminfo_kb", lambda k: 300 if k == "SwapTotal" else None)
-    assert lm._collect_swap() == {
-        "available": True,
-        "percent": 100.0,
-        "used_bytes": 300 * 1024,
-        "total_bytes": 300 * 1024,
-    }
+    swap_none = lm._collect_swap()
+    assert swap_none["available"] is True
+    assert swap_none["percent"] == pytest.approx(100.0, abs=1e-9)
+    assert swap_none["used_bytes"] == 300 * 1024
+    assert swap_none["total_bytes"] == 300 * 1024
 
     # SwapTotal=0, SwapFree=100 -> used_bytes=0, percent=0.0
     monkeypatch.setattr(
         lm, "_read_meminfo_kb", lambda k: 0 if k == "SwapTotal" else 100
     )
-    assert lm._collect_swap() == {
-        "available": True,
-        "percent": 0.0,
-        "used_bytes": 0,
-        "total_bytes": 0,
-    }
+    swap_zero = lm._collect_swap()
+    assert swap_zero["available"] is True
+    assert swap_zero["percent"] == pytest.approx(0.0, abs=1e-9)
+    assert swap_zero["used_bytes"] == 0
+    assert swap_zero["total_bytes"] == 0
 
     # SwapTotal=300, SwapFree=200 -> percent=33.3 (kills round(..., 2))
     monkeypatch.setattr(
         lm, "_read_meminfo_kb", lambda k: 300 if k == "SwapTotal" else 200
     )
-    assert lm._collect_swap()["percent"] == 33.3
+    assert lm._collect_swap()["percent"] == pytest.approx(33.3, abs=1e-9)
 
 
 def test_collect_net_and_disk_first_sample_positive_dt_and_zero_dt_and_wrap(monkeypatch):
@@ -236,8 +242,11 @@ def test_collect_net_and_disk_first_sample_positive_dt_and_zero_dt_and_wrap(monk
     # First call with dt=1.0 while prev is None -> must return 0 (kills `prev is None and dt <= 0`)
     n1 = lm._collect_net(100.0, 1.0)
     d1 = lm._collect_disk(100.0, 1.0)
-    assert n1["available"] is True and n1["bytes_sent_per_sec"] == 0
-    assert d1["available"] is True and d1["read_bytes_per_sec"] == 0 and d1["write_bytes_total"] == 2000
+    assert n1["available"] is True
+    assert n1["bytes_sent_per_sec"] == 0
+    assert d1["available"] is True
+    assert d1["read_bytes_per_sec"] == 0
+    assert d1["write_bytes_total"] == 2000
 
     # dt == 0.0 with prev present -> must return 0, not ZeroDivisionError (kills dt < 0)
     n2 = lm._collect_net(100.0, 0.0)
@@ -255,7 +264,8 @@ def test_collect_net_and_disk_first_sample_positive_dt_and_zero_dt_and_wrap(monk
     n4 = lm._collect_net(103.0, 2.0)
     d4 = lm._collect_disk(103.0, 2.0)
     assert n4["bytes_sent_per_sec"] == 200
-    assert d4["read_bytes_per_sec"] == 400 and d4["write_bytes_total"] == 1800
+    assert d4["read_bytes_per_sec"] == 400
+    assert d4["write_bytes_total"] == 1800
 
 
 def test_collect_gpu_missing_ts_and_exact_2s_boundary(monkeypatch):
@@ -281,8 +291,8 @@ def test_collect_gpu_missing_ts_and_exact_2s_boundary(monkeypatch):
     assert calls == 2
 
 
-def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
-    """Pin _refresh_totals updates, None disk handling, prev_ts=None dt=0.0, dt==0.25, and exact stale_reason."""
+def test_refresh_totals_updates_and_handles_none_disk(monkeypatch):
+    """Pin _refresh_totals updates and None disk counter handling."""
     snap = {
         "net": {"available": True, "bytes_sent_total": 1, "bytes_recv_total": 2},
         "disk": {"available": True, "read_bytes_total": 3, "write_bytes_total": 4},
@@ -315,8 +325,9 @@ def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
     assert snap["disk"]["read_bytes_total"] == 30
     assert snap["disk"]["write_bytes_total"] == 40
 
-    # Full snapshot lifecycle tests:
-    # 1. Pre-populate net_bytes_sent=100 while timestamp=None -> dt must be 0.0 (not 1.0!), so rate=0.
+
+def _setup_snapshot_psutil(monkeypatch):
+    monkeypatch.setattr(lm, "_HAS_PSUTIL", True)
     monkeypatch.setattr(lm, "_LAST_SAMPLE", {"timestamp": None, "net_bytes_sent": 100}, raising=False)
     monkeypatch.setattr(lm, "_CPU_STAT_LAST", {"idle": 0, "total": 0}, raising=False)
     monkeypatch.setattr(
@@ -338,6 +349,10 @@ def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
     )
     monkeypatch.setattr(lm, "_query_gpu_devices", lambda: {"available": False})
 
+
+def test_snapshot_stale_exact_boundaries(monkeypatch):
+    """Pin prev_ts=None dt=0.0, dt==0.25 non-stale edge, backwards clock, and exact stale_reason."""
+    _setup_snapshot_psutil(monkeypatch)
     times = iter([100.0, 100.0, 100.1, 95.0, 100.25])
     monkeypatch.setattr(lm, "_now", lambda: next(times))
 
@@ -345,7 +360,6 @@ def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
     assert s0["stale"] is False
     assert s0["net"]["bytes_sent_per_sec"] == 0
 
-    # dt == 0.0 -> stale is True with forward/zero-gap reason (kills dt <= 0 backwards-clock branch)
     s_zero = lm.live_metrics_snapshot()
     assert s_zero["stale"] is True
     assert s_zero["stale_reason"] == (
@@ -354,7 +368,6 @@ def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
         "(totals are live, rates are the previous sample's)"
     )
 
-    # dt == 0.1 -> exact forward stale_reason
     s_short = lm.live_metrics_snapshot()
     assert s_short["stale"] is True
     assert s_short["stale_reason"] == (
@@ -363,7 +376,6 @@ def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
         "(totals are live, rates are the previous sample's)"
     )
 
-    # dt == -5.0 -> exact backwards stale_reason
     s_back = lm.live_metrics_snapshot()
     assert s_back["stale"] is True
     assert s_back["stale_reason"] == (
@@ -372,13 +384,17 @@ def test_refresh_totals_and_snapshot_stale_exact_boundaries(monkeypatch):
         "(totals are live, rates are the previous sample's)"
     )
 
-    # dt == 0.25 exactly -> NOT stale (kills dt <= _MIN_SAMPLE_INTERVAL)
     s_edge = lm.live_metrics_snapshot()
     assert s_edge["stale"] is False
 
-    # Kill `* 1000 -> * 1001` formatting mutant: 0.8 * 1000 = 800 whereas 0.8 * 1001 = 800.8 -> 801.
+
+def test_snapshot_stale_threshold_ms_formatting(monkeypatch):
+    """Pin `* 1000` (not `* 1001`) ms rounding in stale_reason message."""
+    _setup_snapshot_psutil(monkeypatch)
+    times = iter([100.0, 100.1])
+    monkeypatch.setattr(lm, "_now", lambda: next(times))
+    lm.live_metrics_snapshot()
     monkeypatch.setattr(lm, "_MIN_SAMPLE_INTERVAL", 0.8)
-    monkeypatch.setattr(lm, "_now", lambda: 100.35)
     s_scale = lm.live_metrics_snapshot()
     assert s_scale["stale"] is True
     assert "rates need at least 800ms to mean anything" in s_scale["stale_reason"]

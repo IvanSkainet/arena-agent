@@ -96,22 +96,25 @@ def test_default_arguments_and_now_seam():
     assert before <= sample <= after
 
 
+def _extract_bitor_target(node: ast.AST) -> str | None:
+    if not isinstance(node, ast.AnnAssign):
+        return None
+    ann = node.annotation
+    if isinstance(ann, ast.BinOp):
+        assert isinstance(ann.op, ast.BitOr), ast.dump(node)
+        assert isinstance(node.value, ast.Constant)
+        assert node.value.value is None, ast.dump(node)
+        return ast.unparse(node.target)
+    if isinstance(ann, ast.Subscript) and isinstance(ann.slice, ast.BinOp):
+        assert isinstance(ann.slice.op, ast.BitOr), ast.dump(node)
+        return ast.unparse(node.target)
+    return None
+
+
 def test_optional_none_type_annotations_preserved_for_pyright():
     """Annotations with `from __future__ import annotations` are type-only; pin `| None` in AST."""
     tree = ast.parse(Path(mcp_mod.__file__).read_text(encoding="utf-8"))
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.AnnAssign) and isinstance(node.annotation, ast.BinOp):
-            assert isinstance(node.annotation.op, ast.BitOr), ast.dump(node)
-            assert isinstance(node.value, ast.Constant) and node.value.value is None, ast.dump(node)
-            found.append(ast.unparse(node.target))
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.annotation, ast.Subscript)
-            and isinstance(node.annotation.slice, ast.BinOp)
-        ):
-            assert isinstance(node.annotation.slice.op, ast.BitOr), ast.dump(node)
-            found.append(ast.unparse(node.target))
+    found = [name for node in ast.walk(tree) if (name := _extract_bitor_target(node))]
     assert "self.proc" in found
     assert "self._stdout_q" in found
     assert "self._reader_thread" in found
@@ -239,8 +242,8 @@ def test_stop_checks_poll_and_wait_timeout():
     assert running.wait_timeouts == [5]
 
 
-def test_request_broken_pipe_deadlines_poll_interval_and_bad_json(monkeypatch):
-    """Pin pipe-broken message, exact deadline<=0 vs 0.5, min(remaining, 0.5), and bad-JSON continue."""
+def test_request_broken_pipe_and_zero_deadline(monkeypatch):
+    """Pin pipe-broken message and exact deadline<=0 timeout message."""
     c_pipe = mcp_mod.McpStdioClient("python", [])
     proc_pipe = _fake_proc()
 
@@ -263,22 +266,29 @@ def test_request_broken_pipe_deadlines_poll_interval_and_bad_json(monkeypatch):
         c_zero.request("m", timeout=10)
     assert str(exc_to.value) == "MCP 'm' timed out after 10s; server stopped"
 
-    # remaining == 0.5 must NOT time out; poll timeout uses min(remaining, 0.5); invalid JSON continues.
+
+def _spy_queue_for(client):
+    seen_timeouts: list[float | None] = []
+    real_q = client._stdout_q
+
+    class _SpyQueue:
+        def get(self, timeout=None):
+            seen_timeouts.append(timeout)
+            return real_q.get(timeout=timeout)
+
+    client._stdout_q = _SpyQueue()  # type: ignore[assignment]
+    return real_q, seen_timeouts
+
+
+def test_request_half_deadline_poll_cap_and_bad_json(monkeypatch):
+    """Pin remaining==0.5 non-timeout, min(remaining, 0.5) poll cap, and bad-JSON continue."""
     ticks_half = iter([200.0, 200.5, 200.5])
     monkeypatch.setattr(mcp_mod, "_now", lambda: next(ticks_half))
     c_half = mcp_mod.McpStdioClient("python", [])
     c_half.proc = _fake_proc()
-    seen_get_timeouts: list[float | None] = []
-    real_q = c_half._stdout_q
+    real_q, seen_get_timeouts = _spy_queue_for(c_half)
     real_q.put_nowait("{not-valid-json\n")
     real_q.put_nowait('{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n')
-
-    class _SpyQueue:
-        def get(self, timeout=None):
-            seen_get_timeouts.append(timeout)
-            return real_q.get(timeout=timeout)
-
-    c_half._stdout_q = _SpyQueue()  # type: ignore[assignment]
     assert c_half.request("m", timeout=1.0)["result"] == {"ok": True}
     assert seen_get_timeouts == [0.5, 0.5]
 
@@ -287,16 +297,8 @@ def test_request_broken_pipe_deadlines_poll_interval_and_bad_json(monkeypatch):
     monkeypatch.setattr(mcp_mod, "_now", lambda: next(ticks_cap))
     c_cap = mcp_mod.McpStdioClient("python", [])
     c_cap.proc = _fake_proc()
-    cap_timeouts: list[float | None] = []
-    cap_q = c_cap._stdout_q
+    cap_q, cap_timeouts = _spy_queue_for(c_cap)
     cap_q.put_nowait('{"jsonrpc":"2.0","id":1,"result":{}}\n')
-
-    class _CapQueue:
-        def get(self, timeout=None):
-            cap_timeouts.append(timeout)
-            return cap_q.get(timeout=timeout)
-
-    c_cap._stdout_q = _CapQueue()  # type: ignore[assignment]
     c_cap.request("m", timeout=2.0)
     assert cap_timeouts == [0.5]
 
@@ -336,7 +338,7 @@ def test_manager_default_paths_run_dir_and_load_config(tmp_path, monkeypatch):
         def mkdir(self, *, parents: bool = False, exist_ok: bool = False) -> None:
             seen_mkdir.append((parents, exist_ok))
 
-    monkeypatch.setattr(nested, "_run_path", lambda: _SpyPath())
+    monkeypatch.setattr(nested, "_run_path", _SpyPath)
     nested._run_dir()
     assert seen_mkdir == [(True, True)]
 
@@ -383,11 +385,10 @@ class _FakeNoSuchProcess(Exception):
 
 
 class _FakeReapProc:
-    def __init__(self, pid: int, create_t: float, terminated: list[int], wait_calls: list[tuple[int, float | None]]):
+    def __init__(self, pid: int, create_t: float, recorders: tuple[list[int], list[tuple[int, float | None]]]):
         self.pid = pid
         self._create_t = create_t
-        self._terminated = terminated
-        self._wait_calls = wait_calls
+        self._terminated, self._wait_calls = recorders
 
     def create_time(self) -> float:
         return self._create_t
@@ -403,6 +404,7 @@ class _FakeReapProc:
 def _fake_psutil_for_reap():
     wait_calls: list[tuple[int, float | None]] = []
     terminated: list[int] = []
+    recorders = (terminated, wait_calls)
     create_times = {
         1006: 100_000,
         1007: 100_000,
@@ -411,7 +413,7 @@ def _fake_psutil_for_reap():
         1010: 186_400,  # |186400 - 100000| = 86400 -> exact boundary -> reap!
         1011: 100_100,  # |100100 - 100000| = 100 -> reap!
     }
-    proc_map = {pid: _FakeReapProc(pid, ts, terminated, wait_calls) for pid, ts in create_times.items()}
+    proc_map = {pid: _FakeReapProc(pid, ts, recorders) for pid, ts in create_times.items()}
 
     def fake_process(pid: int):
         if pid in (1003, 1004):
@@ -487,7 +489,8 @@ def test_get_client_forwarding_and_unregistered_message(tmp_path, monkeypatch):
     seen_init: list[tuple[str, list[str] | None, dict[str, str] | None, str | None]] = []
 
     class _FakeClient:
-        def __init__(self, command, args=None, env=None, cwd=None):
+        def __init__(self, *init_args):
+            command, args, env, cwd = init_args
             seen_init.append((command, args, env, cwd))
             self.command = command
             self.proc = SimpleNamespace(pid=2026)
