@@ -81,6 +81,12 @@ class _FakeWS:
             raise ConnectionResetError("closed")
 
     async def send_bytes(self, b: bytes) -> None:
+        # As a real socket does, refuse what is not bytes. A pump that stopped
+        # reading its queue sent None here for ever, and the list grew until
+        # the run was killed for memory instead of failing.
+        if not isinstance(b, bytes):
+            self._done.set()
+            raise TypeError(f"data argument must be byte-ish ({type(b)!r})")
         self.sent_bytes.append(b)
         self._done.set()
         if self._fail_bytes:

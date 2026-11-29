@@ -104,14 +104,14 @@
   },
   "arena/agentctl_cli/agentctl_memory.py": {
    "fingerprint": "8e54216456af386e4213e3eccfffac68578415838f0cf916fd2d3fd8f0df8b44",
-   "reason": "fresh run",
+   "reason": "#630 sweep run 46270653864 on ubuntu-latest (0/116); the entry said 0/150",
    "survived": 0,
    "tests": [
     "tests/test_agentctl_memory.py",
     "tests/test_agentctl_memory_parity_v4_169_35.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 150
+   "total": 116
   },
   "arena/agentic/handlers.py": {
    "fingerprint": "38cbfe3e7ea745eac46a8b57453bbfcd2e8683dadf968a91c1758561bdccddb7",
@@ -377,8 +377,8 @@
    "total": 31
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "0d339cfb95bc5a68704c7c94bfd3915ee155d01cddd1981b109c773a86d34a98",
-   "reason": "#630 verified mutmut 2.5.1 run (0/306)",
+   "fingerprint": "5d4949e575c30c9f0e78766621343c4a7a4044609bfc453a5578680ffb13b7fd",
+   "reason": "#630 gate run after the clock test stopped reading the real clock (0/306)",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
@@ -401,7 +401,7 @@
   },
   "arena/mobile/apk_paths.py": {
    "fingerprint": "60f4dce33931304c911c2a87311811b4d389df08c65c7045df625032b89f5cee",
-   "reason": "fresh run",
+   "reason": "#630 sweep run 46270653864 on ubuntu-latest (0/63); the entry said 0/150",
    "survived": 0,
    "tests": [
     "tests/test_mobile_apk_paths_parity_v4_169_37.py",
@@ -409,11 +409,11 @@
     "tests/test_mobile_staging_root_failure.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 150
+   "total": 63
   },
   "arena/mobile/mirror.py": {
-   "fingerprint": "bd171e08555afb96aa913aae6a25306ce52bff7d1be32f2fb3c6c74a69755b70",
-   "reason": "#630 verified mutmut 2.5.1 run (0/219)",
+   "fingerprint": "f0a1e13c4b3f11b534c8da0ab6c6e33e06359bcbc7dca965831129a0898cd868",
+   "reason": "#630 gate run after the fake sockets refuse non-bytes (0/219; 16 killed by timeout)",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mirror.py",
@@ -489,14 +489,14 @@
   },
   "arena/workbench/runtime_fetch.py": {
    "fingerprint": "903feb6cc9f2f3de56481c98754954be3dcf73903a7027c91d3ca5ffca24cd96",
-   "reason": "fresh run",
+   "reason": "#630 sweep run 46270653864 on ubuntu-latest (0/49); the entry said 0/150",
    "survived": 0,
    "tests": [
     "tests/test_workbench_runtime_downloads.py",
     "tests/test_workbench_runtime_fetch_parity_v4_169_37.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 150
+   "total": 49
   },
   "scripts/release_version_contract.py": {
    "fingerprint": "6e712e252102bee9a7a87cb5f3960ff3501cceebc03a1aacab7d6518e4c91560",

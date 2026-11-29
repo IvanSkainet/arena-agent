@@ -10,7 +10,6 @@ import os
 import queue
 import sys
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -72,7 +71,7 @@ def test_logger_name_and_command_extension_strip_once():
     assert mcp_mod._command_allowed("python.cmd.exe") is False
 
 
-def test_default_arguments_and_now_seam():
+def test_default_arguments_and_now_seam(monkeypatch):
     """Pin documented defaults on client/manager methods and the _now() seam."""
     s_start = inspect.signature(mcp_mod.McpStdioClient.start)
     s_req = inspect.signature(mcp_mod.McpStdioClient.request)
@@ -90,10 +89,9 @@ def test_default_arguments_and_now_seam():
     assert m_lt.parameters["timeout"].default == 30
     assert m_ct.parameters["timeout"].default == 180
 
-    before = time.time()
-    sample = mcp_mod._now()
-    after = time.time()
-    assert before <= sample <= after
+    # The module's own `time` is replaced, so the test reads no real clock.
+    monkeypatch.setattr(mcp_mod, "time", SimpleNamespace(time=lambda: 1_700_000_000))
+    assert mcp_mod._now() == 1_700_000_000
 
 
 def _extract_bitor_target(node: ast.AST) -> str | None:

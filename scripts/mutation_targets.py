@@ -1,10 +1,8 @@
-"""The files the mutation gate guards, and the tests that guard each one.
-
-Kept apart from ``mutation_gate.py`` and ``mutation_cache.py`` so that both can
-read the list without importing each other: the gate needs the cache to skip
-what has not changed, and the cache's own command line needs the list to say
-what is stale.
-"""
+"""The files the mutation gate guards, and the tests that guard each one."""
+# Kept apart from mutation_gate.py and mutation_cache.py so that both can read
+# the list without importing each other: the gate needs the cache to skip what
+# has not changed, and the cache's own command line needs the list to say what
+# is stale.
 from __future__ import annotations
 
 # source file -> tests that actually import and exercise it. Pointing this at
