@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
-import subprocess
+import subprocess  # nosec B404 -- fixed argv, no shell: the process that owns the test's window
 import sys
 import types
 
@@ -63,8 +63,8 @@ def _windows(monkeypatch):
             return _listed(VISIBLE)
 
         monkeypatch.setattr(window_action, "list_desktop_windows", listing)
-        monkeypatch.setattr(_win32_windows, "outer_window_geometry",
-                            lambda hwnd: dict(user32.outer) if outer_readable else None)
+        outer = (lambda hwnd: dict(user32.outer)) if outer_readable else (lambda hwnd: None)
+        monkeypatch.setattr(_win32_windows, "outer_window_geometry", outer)
         return user32
     return install
 
@@ -151,14 +151,14 @@ LIVE_ASKED = {"x": 40, "y": 60, "width": 700, "height": 400}
 WINDOW_OWNER = """
 import ctypes, ctypes.wintypes as wt
 user32 = ctypes.WinDLL("user32", use_last_error=True)
-user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
-                                   ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+INT = ctypes.c_int
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, INT, INT, INT, INT, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
 user32.CreateWindowExW.restype = wt.HWND
 user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
 user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
 # WS_OVERLAPPEDWINDOW | WS_VISIBLE: a top-level window with a resize border.
-hwnd = user32.CreateWindowExW(0, "STATIC", "arena-agent test 622", 0x00CF0000 | 0x10000000,
-                              120, 120, 500, 300, None, None, None, None)
+STYLE = 0x00CF0000 | 0x10000000
+hwnd = user32.CreateWindowExW(0, "STATIC", "arena-agent test 622", STYLE, 120, 120, 500, 300, None, None, None, None)
 print(int(hwnd or 0), ctypes.get_last_error(), flush=True)
 message = wt.MSG()
 while hwnd and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
@@ -169,17 +169,15 @@ while hwnd and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
 @pytest.fixture(name="real_window")
 def _real_window():
     """A top-level window with a resize border, in a process that answers its messages."""
-    owner = subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
-        [sys.executable, "-c", WINDOW_OWNER], stdout=subprocess.PIPE, text=True)
-    try:
-        hwnd, error = (int(word) for word in owner.stdout.readline().split())
-        if not hwnd:
-            pytest.skip(f"this session cannot create a window (error {error})")
-        yield hwnd
-    finally:
-        owner.kill()
-        owner.wait(30)
-        owner.stdout.close()
+    command = [sys.executable, "-c", WINDOW_OWNER]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as owner:  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
+        try:
+            hwnd, error = (int(word) for word in owner.stdout.readline().split())
+            if not hwnd:
+                pytest.skip(f"this session cannot create a window (error {error})")
+            yield hwnd
+        finally:
+            owner.kill()
 
 
 def _live_move(hwnd: int) -> dict:
