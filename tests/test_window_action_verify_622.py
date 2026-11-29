@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import subprocess
 import sys
 import types
 
@@ -140,29 +141,45 @@ def test_there_is_no_outer_rectangle_off_windows():
 
 # --- a real window, on Windows only ---------------------------------------
 
-WS_OVERLAPPEDWINDOW = 0x00CF0000
-WS_VISIBLE = 0x10000000
 LIVE_ASKED = {"x": 40, "y": 60, "width": 700, "height": 400}
+
+# The window lives in a process of its own, which answers its messages. A
+# window made by the test's own thread hangs the listing: `GetWindowText` for
+# a window of the same process sends it a message, and the thread that would
+# answer is the one waiting for the listing (the first version of this test
+# did that, and the test worker was killed by the time limit).
+WINDOW_OWNER = """
+import ctypes, ctypes.wintypes as wt
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+user32.CreateWindowExW.restype = wt.HWND
+user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+# WS_OVERLAPPEDWINDOW | WS_VISIBLE: a top-level window with a resize border.
+hwnd = user32.CreateWindowExW(0, "STATIC", "arena-agent test 622", 0x00CF0000 | 0x10000000,
+                              120, 120, 500, 300, None, None, None, None)
+print(int(hwnd or 0), ctypes.get_last_error(), flush=True)
+message = wt.MSG()
+while hwnd and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+    user32.DispatchMessageW(ctypes.byref(message))
+"""
 
 
 @pytest.fixture(name="real_window")
 def _real_window():
-    """A top-level window with a resize border, owned by this thread."""
-    import ctypes.wintypes as wt
-
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
-                                       ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
-    user32.CreateWindowExW.restype = wt.HWND
-    user32.DestroyWindow.argtypes = [wt.HWND]
-    hwnd = user32.CreateWindowExW(0, "STATIC", "arena-agent test 622", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                                  120, 120, 500, 300, None, None, None, None)
-    if not hwnd:
-        pytest.skip(f"this session cannot create a window (error {ctypes.get_last_error()})")
+    """A top-level window with a resize border, in a process that answers its messages."""
+    owner = subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
+        [sys.executable, "-c", WINDOW_OWNER], stdout=subprocess.PIPE, text=True)
     try:
-        yield int(hwnd)
+        hwnd, error = (int(word) for word in owner.stdout.readline().split())
+        if not hwnd:
+            pytest.skip(f"this session cannot create a window (error {error})")
+        yield hwnd
     finally:
-        user32.DestroyWindow(hwnd)
+        owner.kill()
+        owner.wait(30)
+        owner.stdout.close()
 
 
 def _live_move(hwnd: int) -> dict:
@@ -172,6 +189,7 @@ def _live_move(hwnd: int) -> dict:
 
 
 @_WIN_ONLY
+@pytest.mark.timeout(60)
 def test_live_a_real_window_that_was_moved_is_reported_as_moved(real_window):
     result = _live_move(real_window)
     assert result["tool"] == "windows_user32"
@@ -181,6 +199,7 @@ def test_live_a_real_window_that_was_moved_is_reported_as_moved(real_window):
 
 
 @_WIN_ONLY
+@pytest.mark.timeout(60)
 def test_live_the_listing_of_that_window_is_not_what_was_asked_for(real_window):
     """The defect, on a host that draws an invisible border: the old comparison says "not moved"."""
     result = _live_move(real_window)
