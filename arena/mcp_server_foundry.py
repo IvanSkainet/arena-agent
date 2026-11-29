@@ -188,7 +188,10 @@ def _save_mcp_config(cfg: dict[str, Any]) -> None:
 
 def install(name: str, *, force: bool = False, test_tool: str | None = None,
             test_arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-    checked = test(name, tool=test_tool, arguments=test_arguments or ({"text": "install-proof"} if test_tool else None))
+    # The arguments go to the test tool as the caller gave them, and none when
+    # none were given. A sample argument made up here is rejected by a server
+    # that checks its input (#623).
+    checked = test(name, tool=test_tool, arguments=test_arguments)
     if not checked.get("ok"):
         return {"ok": False, "error": "server test failed; not installed", "test": checked}
     meta, err = _load_meta(name)
