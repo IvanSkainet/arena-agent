@@ -41,8 +41,8 @@ class _Mutmut:
         return command[command.index("--runner") + 1]
 
 
-@pytest.fixture
-def checkout(tmp_path, monkeypatch):
+@pytest.fixture(name="checkout")
+def _checkout(tmp_path, monkeypatch):
     """A stand-in checkout with one source file and one test; both scripts are pointed at it."""
     (tmp_path / SOURCE).write_text(ORIGINAL, encoding="utf-8")
     (tmp_path / TESTS[0]).write_text("def test_it():\n    assert True\n", encoding="utf-8")
@@ -52,10 +52,10 @@ def checkout(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _results(checkout: Path, **statuses: int):
+def _results(root: Path, **statuses: int):
     """What mutmut leaves behind: one row per mutant with its status."""
     def write():
-        con = sqlite3.connect(checkout / ".mutmut-cache")
+        con = sqlite3.connect(root / ".mutmut-cache")
         con.execute("create table Mutant (status text)")
         for status, count in statuses.items():
             con.executemany("insert into Mutant values (?)", [(status,)] * count)

@@ -1,8 +1,8 @@
 {
  "entries": {
   "arena/admin/auto_update_fetch.py": {
-   "fingerprint": "6b56a1942020addd6a77771ce44bf87b24c0c421bb6e3ea2b1666a72f7f98541",
-   "reason": "#630 verified mutmut 2.5.1 run (0/77)",
+   "fingerprint": "ee758e09a8914e6316bd17982e0c6b411a8a82f588485982c5d610fbd83339f5",
+   "reason": "sweep run 46293759480 on 7207d2d6: 75 killed, 2 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_auto_update.py",
@@ -15,8 +15,8 @@
    "total": 77
   },
   "arena/admin/bore.py": {
-   "fingerprint": "994f9553edc1f749be11fe21eb2afb54fe030ed10fc897d8aedc0018e9b50ee1",
-   "reason": "#630 verified mutmut 2.5.1 run (0/316)",
+   "fingerprint": "01d6aa82f2c341bc714d75c0a3d1bc95c5a6336e8e2f322767ea6602d1b8a0e2",
+   "reason": "gate on 7207d2d6, local: 310 killed, 6 ended by timeout",
    "survived": 0,
    "tests": [
     "tests/test_bore.py",
@@ -29,8 +29,8 @@
    "total": 316
   },
   "arena/admin/browseract.py": {
-   "fingerprint": "d34b749de437ca0028b1f0b82542262d5e88f09652723134e1722f8724b8b005",
-   "reason": "#630 verified mutmut 2.5.1 run (0/193)",
+   "fingerprint": "5b92bcf23810a52e924028e297cbf1ee77b5a65e807522893275c894040583bc",
+   "reason": "sweep run 46293759480 on 7207d2d6: 193 killed",
    "survived": 0,
    "tests": [
     "tests/test_browser_browse_handlers.py",
@@ -45,8 +45,8 @@
    "total": 193
   },
   "arena/admin/deployment_provenance.py": {
-   "fingerprint": "c7adc228130092828d43cfb6543d599397851cb9a68186a5572125455da502d3",
-   "reason": "fresh run",
+   "fingerprint": "94200620988152b211df0515914efbff7917b6436738ccfacd998103a5e50fe1",
+   "reason": "sweep run 46293759480 on 7207d2d6: 312 killed",
    "survived": 0,
    "tests": [
     "tests/test_deployment_provenance.py"
@@ -55,8 +55,8 @@
    "total": 312
   },
   "arena/admin/deployment_tombstones.py": {
-   "fingerprint": "75f3ea260806ab9e52c53fd6f11a6332d8af5b7fb5e25d64e1821e17532339f9",
-   "reason": "fresh run",
+   "fingerprint": "621857d2c7d15403bb21100b05631283df6437b7bc9f863a0288f2d3c901fdc6",
+   "reason": "sweep run 46293759480 on 7207d2d6: 12 killed",
    "survived": 0,
    "tests": [
     "tests/test_update_release_tombstones.py"
@@ -65,8 +65,8 @@
    "total": 12
   },
   "arena/admin/handlers_update.py": {
-   "fingerprint": "b78fd7fa87d00994049b9d192e2eea7826690bec2d72f5fafb68cf59f2c4ef37",
-   "reason": "#630 verified mutmut 2.5.1 run (0/223)",
+   "fingerprint": "248e569eb3911a4452d27731ffc04134e35200f353fdfbc6a1de03b0f94398bc",
+   "reason": "gate on 7207d2d6, local: 223 killed",
    "survived": 0,
    "tests": [
     "tests/test_auto_update_diagnostics_v4_60_14.py",
@@ -82,8 +82,8 @@
    "total": 223
   },
   "arena/admin/tunnel_exposure_policy.py": {
-   "fingerprint": "5db588f8d9ea72ebd00178055058abca6d06f4c21a9d1e901029cb086511af19",
-   "reason": "#630 verified mutmut 2.5.1 run (0/36)",
+   "fingerprint": "189ff8c90f55e48aeb690b4458bec08ffe14f1784054584481b77fc38fb8f580",
+   "reason": "sweep run 46293759480 on 7207d2d6: 36 killed",
    "survived": 0,
    "tests": [
     "tests/test_tunnel_exposure_policy.py"
@@ -92,8 +92,8 @@
    "total": 36
   },
   "arena/agent_helpers/files.py": {
-   "fingerprint": "0eaecafc103e057dc2c90ffc196cc1a8a36647bb6c4f58114d3bf09d17d5192e",
-   "reason": "#630 verified mutmut 2.5.1 run (0/96)",
+   "fingerprint": "422d165a917b79d40e84767506ba11e541402e7a18ef5115b7cc452998dd0c2d",
+   "reason": "gate on 7207d2d6, local: 96 killed",
    "survived": 0,
    "tests": [
     "tests/test_agent_helpers_files_parity_v4_169_35.py",
@@ -103,8 +103,8 @@
    "total": 96
   },
   "arena/agentctl_cli/agentctl_memory.py": {
-   "fingerprint": "8e54216456af386e4213e3eccfffac68578415838f0cf916fd2d3fd8f0df8b44",
-   "reason": "#630 sweep run 46270653864 on ubuntu-latest (0/116); the entry said 0/150",
+   "fingerprint": "e16be5709b3ff22b56450af860483fdefbcd55a2ff7d4c206edc9e819a4bab93",
+   "reason": "sweep run 46293759480 on 7207d2d6: 116 killed",
    "survived": 0,
    "tests": [
     "tests/test_agentctl_memory.py",
@@ -114,8 +114,8 @@
    "total": 116
   },
   "arena/agentic/handlers.py": {
-   "fingerprint": "38cbfe3e7ea745eac46a8b57453bbfcd2e8683dadf968a91c1758561bdccddb7",
-   "reason": "#630 verified mutmut 2.5.1 run (0/56)",
+   "fingerprint": "4cddf5a1795b301efb2bf7859724e8bdc873eec0b43056d95d8aa22f25708abf",
+   "reason": "gate on 7207d2d6, local: 56 killed",
    "survived": 0,
    "tests": [
     "tests/test_agentic.py",
@@ -126,8 +126,8 @@
    "total": 56
   },
   "arena/async_lifecycle.py": {
-   "fingerprint": "5911e2fcfd3f17298a280c980510f4ffa36e52d275287f58f9e4cde55d7e64b1",
-   "reason": "T67 reviewer follow-up: required error sink and cleanup cancellation; 0 survivors",
+   "fingerprint": "43314d3f80cc8a1963a99fa51d88204b38de6177781a3df416cf18c8a664f990",
+   "reason": "sweep run 46293759480 on 7207d2d6: 9 killed",
    "survived": 0,
    "tests": [
     "tests/test_async_lifecycle.py"
@@ -136,8 +136,8 @@
    "total": 9
   },
   "arena/autonomy/posture_identity.py": {
-   "fingerprint": "237c96a691dc82613bd745e421a5fa39bc86646dd11f5b1a34ef919ff402f0c4",
-   "reason": "T53 exact target run; 0 survivors",
+   "fingerprint": "10fcda299fc0e44e44d21ed388c75b583a852f8e05196a04a29616d1ea9383a3",
+   "reason": "sweep run 46293759480 on 7207d2d6: 6 killed",
    "survived": 0,
    "tests": [
     "tests/test_autonomy_posture.py"
@@ -146,8 +146,8 @@
    "total": 6
   },
   "arena/browser/cdp_client/tabs_http.py": {
-   "fingerprint": "7e6ba347a6f4d01468a8a8df773b6312f6858b514e7fc559215356b8f1b0975d",
-   "reason": "fresh run",
+   "fingerprint": "f6de779db47446e1c48607fcb5c8ac6c931cb524c9b13689a8a85021bc9e32f6",
+   "reason": "sweep run 46293759480 on 7207d2d6: 49 killed",
    "survived": 0,
    "tests": [
     "tests/test_cdp_tabs_http_parity_v4_169_36.py",
@@ -157,8 +157,8 @@
    "total": 49
   },
   "arena/browser/navigation_policy.py": {
-   "fingerprint": "7b092aa6e4d18e68bf793da650f8100d3a4253cdc03cfe86075a17237afa408b",
-   "reason": "#630 verified mutmut 2.5.1 run (0/48)",
+   "fingerprint": "4b6dfbf5e92cc149311ff98c08aebeba62ad0ddec03b8db9962838dba4b939af",
+   "reason": "sweep run 46293759480 on 7207d2d6: 48 killed",
    "survived": 0,
    "tests": [
     "tests/test_cdp_navigation_policy.py"
@@ -167,8 +167,8 @@
    "total": 48
   },
   "arena/cognitive_input.py": {
-   "fingerprint": "b814dc984921414856b22f4743b9c326276b87a1abc5447f0bd77f3d70c2359b",
-   "reason": "#630 verified mutmut 2.5.1 run (0/36)",
+   "fingerprint": "54aba12f1065061bcafb3a5f594eacb2502277071c0c006986d88de326dbde44",
+   "reason": "sweep run 46293759480 on 7207d2d6: 36 killed",
    "survived": 0,
    "tests": [
     "tests/test_cognitive_input_contract.py"
@@ -177,8 +177,8 @@
    "total": 36
   },
   "arena/desktop/capability.py": {
-   "fingerprint": "f0f5350939a7fc93a09c4207d97e7a123700961aa061f33d1af6c54baa6b73e4",
-   "reason": "fresh run",
+   "fingerprint": "a1f605454f29fdb2878703f510679a3d5fbcff23222d90c882896ff5cfecf2f1",
+   "reason": "sweep run 46293759480 on 7207d2d6: 24 killed",
    "survived": 0,
    "tests": [
     "tests/test_windows_desktop_capability.py"
@@ -187,8 +187,8 @@
    "total": 24
   },
   "arena/desktop/frame_compare.py": {
-   "fingerprint": "20db2f6bf70d364472c34bc3f699a969b863f2b3bd3f42a052711c7edb3c1550",
-   "reason": "#621 after review round 4; 0/49 survivors",
+   "fingerprint": "5868c17f586d36f8951479a3d58f17f33cff3591001c1edb14c2610637467d10",
+   "reason": "sweep run 46293759480 on 7207d2d6: 49 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
@@ -197,8 +197,8 @@
    "total": 49
   },
   "arena/desktop/tesseract.py": {
-   "fingerprint": "2acb1284115f89d325a6c704ac152a411bb449d0992c9481bdcb30a6a6c09958",
-   "reason": "PR #629: fallback candidates must be executable; measured with mutmut 2.5.1",
+   "fingerprint": "1024bc661274f8e9050daec3363ce0b2a693ba05204e288dec73f3a74b2380d1",
+   "reason": "sweep run 46293759480 on 7207d2d6: 69 killed",
    "survived": 0,
    "tests": [
     "tests/test_tesseract_lookup_619.py"
@@ -207,8 +207,8 @@
    "total": 69
   },
   "arena/desktop/wait.py": {
-   "fingerprint": "c03eb2e7446a95fd4ee86bdcb0dcfb04749418c438235589b1edb6f521ae0ac9",
-   "reason": "#621 after review round 6; 0/201 survivors",
+   "fingerprint": "88d4c9966e2ab5c30c54d8120416459b5c6764cbf9991bedd945b5360b402013",
+   "reason": "sweep run 46293759480 on 7207d2d6: 199 killed, 2 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_621.py"
@@ -217,8 +217,8 @@
    "total": 201
   },
   "arena/desktop/wait_handler.py": {
-   "fingerprint": "8502f0f50f0c373d48bd04faf66a365cafc470f0f988ff8feff9f24b3b972a2a",
-   "reason": "#621 after review round 5; 0/30 survivors",
+   "fingerprint": "eb1d1a6a840f981387e231cde6d309a406a128114413cb902e0fb8a810bdf92c",
+   "reason": "gate on 7207d2d6, local: 30 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_route_621.py"
@@ -227,8 +227,8 @@
    "total": 30
   },
   "arena/desktop/wait_looks.py": {
-   "fingerprint": "8d75ed2ff8580087030efd067b80e984e7507ca7d0e875bcb31c9ba040101d67",
-   "reason": "#621 after review round 5; 0/130 survivors",
+   "fingerprint": "0f6a62e08851c2e642c879f733832630f7ef24ea341de53112e94c130f2afd9b",
+   "reason": "sweep run 46293759480 on 7207d2d6: 130 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
@@ -237,8 +237,8 @@
    "total": 130
   },
   "arena/desktop/wait_schema.py": {
-   "fingerprint": "5a7f732dc68f5db5a23a5b4c24dcea804aff2861c6e15d687ecf95374a0c701a",
-   "reason": "#621 after review round 3; 0/102 survivors",
+   "fingerprint": "fac853db54df96b167421011c364ebf4dd4555181d0e1912bcc3af99b63680b7",
+   "reason": "sweep run 46293759480 on 7207d2d6: 102 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_schema_621.py"
@@ -247,8 +247,8 @@
    "total": 102
   },
   "arena/exec/client_lifecycle.py": {
-   "fingerprint": "7e91ff93c4c71b8d7054fdcfa9c21f28ac0c94c2dde48319e77cb8261c2edce2",
-   "reason": "#630 verified mutmut 2.5.1 run (0/58)",
+   "fingerprint": "3a4683e36bac1fd551fd1bd8fc27386b7b74b181c3b807cb6c06e2712187f1c5",
+   "reason": "sweep run 46293759480 on 7207d2d6: 52 killed, 6 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_exec_client_disconnect_v4_169_47.py",
@@ -258,8 +258,8 @@
    "total": 58
   },
   "arena/exec/control_gate.py": {
-   "fingerprint": "94e7cb2c26112009305106fc017d891a6e473a8bf973987cc40da7af09d394e1",
-   "reason": "fresh run",
+   "fingerprint": "5163129626da4409326b03fc5a2d4f4305f928bf03855e4e004f34535b1a1be7",
+   "reason": "sweep run 46293759480 on 7207d2d6: 33 killed",
    "survived": 0,
    "tests": [
     "tests/test_exec_control_gate.py"
@@ -268,8 +268,8 @@
    "total": 33
   },
   "arena/exec/environment.py": {
-   "fingerprint": "b26f68d081f58e9d272a4f6226210cd06417fa2d05b8d443dbd2017ed462a26c",
-   "reason": "T54 (#64) exact run; 0 survivors",
+   "fingerprint": "a9a937177cf897ddf69b1393a81b1baeaf77c07089209a583b591ea9f0aa3a68",
+   "reason": "sweep run 46293759480 on 7207d2d6: 48 killed",
    "survived": 0,
    "tests": [
     "tests/test_exec_env_gate.py"
@@ -278,8 +278,8 @@
    "total": 48
   },
   "arena/exec/interpreters.py": {
-   "fingerprint": "3da8873609bdeef20c04be8462ad5ed03034f04f0f5c53fedb5c083c04f01d89",
-   "reason": "#630 verified mutmut 2.5.1 run (0/92)",
+   "fingerprint": "939eb8439d8ad7b4bfd0621e8b7cb5397a956e8435a006cbdb9822e2abbfde2b",
+   "reason": "sweep run 46293759480 on 7207d2d6: 92 killed",
    "survived": 0,
    "tests": [
     "tests/test_exec_interpreters_parity_v4_169_37.py",
@@ -290,8 +290,8 @@
    "total": 92
   },
   "arena/files/sandbox.py": {
-   "fingerprint": "e9d76d54ef727d59bb76b4350958de0c99a7659463757739b6b4da744cdca17f",
-   "reason": "#630 verified mutmut 2.5.1 run (0/244)",
+   "fingerprint": "d8f958af80a7a478ef463f3161ab907a3bc9dd0c32bcdd22ab7953959d778ef5",
+   "reason": "sweep run 46293759480 on 7207d2d6: 244 killed",
    "survived": 0,
    "tests": [
     "tests/test_bridge_self_protection.py",
@@ -310,8 +310,8 @@
    "total": 244
   },
   "arena/governance/benchmark_runner.py": {
-   "fingerprint": "09324aae520e742b6fda85067404e8350f461efc5b567b4b1b61f4ae9ca2d395",
-   "reason": "mutmut 2.5.1 census on 2026-11-22 after the private_environment and write_coverage_config changes (#376, PR #495): 475 mutants, 0 survived. 474 are killed by a failing test; 1 (wait_group_grace `and` -> `or`) makes the suite hang and ends in the tool's timeout. Run as `mutmut run <id>` per mutant with the gate's runner, five at a time. The healthy tree ran alongside: 44 of 48 control runs passed, the 4 failures were test_real_sigint_cleans_owned_group and test_real_descendant_cannot_outlive_owned_execution, which are sensitive to machine load. The 50 mutants whose first failing test was in tests/test_benchmark_process.py, or which timed out, were therefore run again two at a time: 49 killed, none by those two tests, the same 1 timed out.",
+   "fingerprint": "fb46d1ec7b7cdfa570cd1500967cbada53821e492fdaa643c088ff51562df37c",
+   "reason": "gate on 7207d2d6, local: 470 killed, 4 killed but slow (mutmut: suspicious), 1 ended by timeout. Run through mutation_gate._run_one with mutmut's limit raised from 1800 s to 9000 s; it took 5402 s.",
    "survived": 0,
    "tests": [
     "tests/_benchmark_support.py",
@@ -327,8 +327,8 @@
    "total": 475
   },
   "arena/governance/firefox_tree_parity.py": {
-   "fingerprint": "16f60e6e39d0ecb4bd58009fb6dd047a51ef987ed87e3269d3f062a661d69d32",
-   "reason": "T66 exact symlink/binary/exclusion reviewer follow-up; 0 survivors",
+   "fingerprint": "8b54ff43cbc7c3bcc545b2aabe38171879ee14615b719d234694a2afc2348892",
+   "reason": "sweep run 46293759480 on 7207d2d6: 57 killed",
    "survived": 0,
    "tests": [
     "tests/test_firefox_extension_parity.py"
@@ -337,8 +337,8 @@
    "total": 57
   },
   "arena/governance/pytest_execution_guard.py": {
-   "fingerprint": "3f0006403b23c356aebf89a861cac004191881772ad7810c6e7c5c1cde8ee025",
-   "reason": "#630 verified mutmut 2.5.1 run (0/31)",
+   "fingerprint": "7ce01041a8f85d26ad76d3eb053000cc0d1b3d362e9e93e42620179203dc3e64",
+   "reason": "sweep run 46293759480 on 7207d2d6: 31 killed",
    "survived": 0,
    "tests": [
     "tests/test_pytest_execution_guard.py"
@@ -347,8 +347,8 @@
    "total": 31
   },
   "arena/governance/reviewer_evidence.py": {
-   "fingerprint": "545cf42272db162c65009da9c3697ecce8bebe05e698ff8d90dbc129e8eeea44",
-   "reason": "T52 exact target run; 0 survivors",
+   "fingerprint": "40af4c314943adc41ffca90ae37ff55f0a05c72bd024628e0d6c7a025b65cbe7",
+   "reason": "sweep run 46293759480 on 7207d2d6: 217 killed",
    "survived": 0,
    "tests": [
     "tests/test_reviewer_evidence.py"
@@ -357,8 +357,8 @@
    "total": 217
   },
   "arena/governance/security_env_inventory.py": {
-   "fingerprint": "3e5a17eb43fca0bf004de93a9b41d548782d960680ca8d5376ad83208337b816",
-   "reason": "#630 verified mutmut 2.5.1 run (0/90)",
+   "fingerprint": "79202ab09f984e6b69253c3844e0dace0970db0f84788beb7218079ca2de3453",
+   "reason": "sweep run 46293759480 on 7207d2d6: 90 killed",
    "survived": 0,
    "tests": [
     "tests/test_security_env_inventory.py"
@@ -367,8 +367,8 @@
    "total": 90
   },
   "arena/mcp/desktop_refusal.py": {
-   "fingerprint": "b993a2edd17ff7984ed84ef4aba919c91d7654c53d7be3f39f424f33825875b6",
-   "reason": "#619/#620 exact run on the PR head; 0 survivors",
+   "fingerprint": "d1a35fa64ae3dd7d194301d5bc5d5d3305d565fabe661f61e1421bcc09b2c7de",
+   "reason": "sweep run 46293759480 on 7207d2d6: 31 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_refusals_620.py"
@@ -377,8 +377,8 @@
    "total": 31
   },
   "arena/mcp/tool_desktop_wait.py": {
-   "fingerprint": "c6dc532a29e24a1b6ec0f0c1494f227a5360bc4b56f9727b7c65ee27cad05f41",
-   "reason": "#636 gate run with the runner that exits 1 for every failure (0/23)",
+   "fingerprint": "3ce2730148e9c6f8774cdf0b9388340c57fdbcdf26b77751b263e1b343589155",
+   "reason": "sweep run 46293759480 on 7207d2d6: 23 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_route_621.py",
@@ -388,8 +388,8 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "5d4949e575c30c9f0e78766621343c4a7a4044609bfc453a5578680ffb13b7fd",
-   "reason": "#630 gate run after the clock test stopped reading the real clock (0/306)",
+   "fingerprint": "8c8bc18cd6525015f7f58ae4c8a3ced78fa1843cae24d23463506bc811217398",
+   "reason": "sweep run 46293759480 on 7207d2d6: 295 killed, 11 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
@@ -400,8 +400,8 @@
    "total": 306
   },
   "arena/memory/recall_relevance.py": {
-   "fingerprint": "d4be3c77803b38cd802166ec7b694115fec161d783efbd6316badb10c643ce9f",
-   "reason": "fresh run",
+   "fingerprint": "b23a9d5b6d0b48a9acd9f279cccdfae07949a1916a50595105c34d167ad08581",
+   "reason": "sweep run 46293759480 on 7207d2d6: 40 killed",
    "survived": 0,
    "tests": [
     "tests/test_memory_recall_relevance.py",
@@ -411,8 +411,8 @@
    "total": 40
   },
   "arena/mobile/apk_paths.py": {
-   "fingerprint": "60f4dce33931304c911c2a87311811b4d389df08c65c7045df625032b89f5cee",
-   "reason": "#630 sweep run 46270653864 on ubuntu-latest (0/63); the entry said 0/150",
+   "fingerprint": "d3364220fb465e02944ee99a444b71eb63dedc0a2dbb96e46081617e47f8be7c",
+   "reason": "sweep run 46293759480 on 7207d2d6: 63 killed",
    "survived": 0,
    "tests": [
     "tests/test_mobile_apk_paths_parity_v4_169_37.py",
@@ -423,8 +423,8 @@
    "total": 63
   },
   "arena/mobile/mirror.py": {
-   "fingerprint": "f0a1e13c4b3f11b534c8da0ab6c6e33e06359bcbc7dca965831129a0898cd868",
-   "reason": "#630 gate run after the fake sockets refuse non-bytes (0/219; 16 killed by timeout)",
+   "fingerprint": "11445b70055836ed3e4cec2c0a52b3ba96446d4080783b134407f481ded30534",
+   "reason": "sweep run 46293759480 on 7207d2d6: 199 killed, 20 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mirror.py",
@@ -436,8 +436,8 @@
    "total": 219
   },
   "arena/observability/live_metrics.py": {
-   "fingerprint": "0abd91bf54644f57f52f6c02429be2977cb47e8d9876c75ffb753020ad9edb38",
-   "reason": "#630 verified mutmut 2.5.1 run (0/407)",
+   "fingerprint": "d790776d4916ab1caa755ab48df4d12260565e53f1c12fbb0a695a8877fe5ad6",
+   "reason": "sweep run 46293759480 on 7207d2d6: 407 killed",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_live_metrics.py",
@@ -449,8 +449,8 @@
    "total": 407
   },
   "arena/observability/redact.py": {
-   "fingerprint": "4df498c79e7d33416f7e3dce9d9fe0a8bc52ea84e20bfcc1aed16f41547b66ad",
-   "reason": "#630 verified mutmut 2.5.1 run (0/95)",
+   "fingerprint": "cffc82934ea2ea56923ae7dbfec41d9b3139393aa507b52433e2bd2d7930fb44",
+   "reason": "sweep run 46293759480 on 7207d2d6: 95 killed",
    "survived": 0,
    "tests": [
     "tests/test_audit_master_token_redaction.py",
@@ -461,8 +461,8 @@
    "total": 95
   },
   "arena/resources/mission_identifier.py": {
-   "fingerprint": "3bc41b3159fb54444ddb01f281a8a971c4bee85a9ac110f437921ef1f378c0bc",
-   "reason": "#630 verified mutmut 2.5.1 run (0/127)",
+   "fingerprint": "90c06b8309a13cb6c846534c8611a0b7b9f417260b261f10caadf972a66813fd",
+   "reason": "sweep run 46293759480 on 7207d2d6: 127 killed",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mission_identifier.py",
@@ -477,8 +477,8 @@
    "total": 127
   },
   "arena/security_http.py": {
-   "fingerprint": "72c9fd7f27dfacbb1c129c011c2459bde54e634783968902b8666f633dbb48af",
-   "reason": "#630 verified mutmut 2.5.1 run (0/92)",
+   "fingerprint": "8695460435d2635f6b004938702cbce4a374b3881ac727e16f68bb1573bac530",
+   "reason": "sweep run 46293759480 on 7207d2d6: 92 killed",
    "survived": 0,
    "tests": [
     "tests/test_security.py",
@@ -489,8 +489,8 @@
    "total": 92
   },
   "arena/skills/git_source.py": {
-   "fingerprint": "f15230d2c01a2cc1a692248e8b88e2817b0cfed75e68f07c95ce1925d147df0b",
-   "reason": "T64 exact direct-pinned Git transport run with proxy isolation; 0 survivors",
+   "fingerprint": "562a6c6c778173e366ad9a68df1b64dc0502f4d10bb977919e517e5d09a355e6",
+   "reason": "sweep run 46293759480 on 7207d2d6: 75 killed",
    "survived": 0,
    "tests": [
     "tests/test_skill_git_source_policy.py"
@@ -499,8 +499,8 @@
    "total": 75
   },
   "arena/workbench/runtime_fetch.py": {
-   "fingerprint": "903feb6cc9f2f3de56481c98754954be3dcf73903a7027c91d3ca5ffca24cd96",
-   "reason": "#630 sweep run 46270653864 on ubuntu-latest (0/49); the entry said 0/150",
+   "fingerprint": "f3fa9a0e34a34fdc1879d30d40745182872f393e41f7ccf7fb7e743c039561b3",
+   "reason": "sweep run 46293759480 on 7207d2d6: 48 killed, 1 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_workbench_runtime_downloads.py",
@@ -510,8 +510,8 @@
    "total": 49
   },
   "scripts/release_version_contract.py": {
-   "fingerprint": "6e712e252102bee9a7a87cb5f3960ff3501cceebc03a1aacab7d6518e4c91560",
-   "reason": "T50 exact target run; 0 survivors",
+   "fingerprint": "d4dff01e1a9ff655104fe7e10faa95709f83a6417c1330bbc1df555261b1ada3",
+   "reason": "sweep run 46293759480 on 7207d2d6: 7 killed",
    "survived": 0,
    "tests": [
     "tests/test_release_version_monotonic.py"
@@ -520,8 +520,8 @@
    "total": 7
   },
   "scripts/test_import_failopen_guard.py": {
-   "fingerprint": "5ec8905007b3e328e14ef3e6e2de301faecec6ed2af46118eee189d3a0dc7ebd",
-   "reason": "T65 alias/dynamic/conftest reviewer follow-up; 0 survivors",
+   "fingerprint": "0a0bf88f3874f0081af1831c8f28b8c0cc6d0a36a0e4eacee6624d58b1c8358c",
+   "reason": "sweep run 46293759480 on 7207d2d6: 94 killed",
    "survived": 0,
    "tests": [
     "tests/test_import_failopen_guard.py"
@@ -530,8 +530,8 @@
    "total": 94
   },
   "scripts/update_log_timestamp.py": {
-   "fingerprint": "599bdd3a0778ae1f24a8c7704d51fda178fc23c7304e1bf3871b91a084691ee9",
-   "reason": "T48 exact target run; 0 survivors",
+   "fingerprint": "0f56486b5799234384ff11bc15660789cbcab606df3a1590dd54694f6cedf8fa",
+   "reason": "sweep run 46293759480 on 7207d2d6: 15 killed",
    "survived": 0,
    "tests": [
     "tests/test_inspect_update_log.py"

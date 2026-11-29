@@ -65,13 +65,11 @@ BASELINE_FAILED = "Tests don't run cleanly without mutations"
 
 
 def _mutmut(source: str, runner: str) -> str:
-    """Run mutmut on one file and return what it printed.
-
-    mutmut changes the file in place and puts it back afterwards. A timeout
-    or an interrupt leaves the mutant on disk, and the next run would then
-    measure, and fingerprint, the mutant. The original bytes go back whatever
-    happens. Not covered: this process being killed outright.
-    """
+    """Run mutmut on one file and return what it printed."""
+    # mutmut changes the file in place and puts it back afterwards. A timeout
+    # or an interrupt leaves the mutant on disk, and the next run would then
+    # measure, and fingerprint, the mutant. The original bytes go back whatever
+    # happens. Not covered: this process being killed outright.
     target = ROOT / source
     original = target.read_bytes()
     try:

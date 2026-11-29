@@ -17,7 +17,7 @@ _QUIET = ["-q", "-o", "addopts=", "-p", "no:cacheprovider", "-p", "no:randomly"]
 
 
 def _run(argv: list[str], cwd: Path) -> int:
-    proc = subprocess.run(  # nosec B603 -- fixed argv, no shell
+    proc = subprocess.run(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
         [sys.executable, *argv, *_QUIET],
         cwd=cwd, capture_output=True, text=True, timeout=120, check=False,
     )
@@ -54,11 +54,9 @@ def test_a_failing_test_exits_one_and_a_passing_one_zero(tmp_path):
 
 
 def test_the_working_directory_comes_first_on_the_path_as_with_dash_m(tmp_path):
-    """Otherwise the tests could import an installed package instead of the mutated checkout.
-
-    The test module sits in a subdirectory, because pytest puts the directory
-    of a test module on the path itself; the probe is only in the working directory.
-    """
+    """Otherwise the tests could import an installed package instead of the mutated checkout."""
+    # The test module sits in a subdirectory, because pytest puts the directory
+    # of a test module on the path itself; the probe is only in the working directory.
     (tmp_path / "probe_636.py").write_text("WHERE = 'working directory'\n", encoding="utf-8")
     (tmp_path / "below").mkdir()
     (tmp_path / "below" / "test_probe.py").write_text(
