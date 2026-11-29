@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from arena.relay import lifecycle as L, store as S
+from tests._threads import THREAD_BUDGET_S, join_or_show_where, wait_or_show_where
 
 
 @pytest.fixture
@@ -618,27 +619,26 @@ def test_lifecycle_update_lock_keeps_replied_terminal(root, monkeypatch):
     def paused_write(path, data):
         if data.get("lifecycle") == "busy" and not busy_write_entered.is_set():
             busy_write_entered.set()
-            assert release_busy_write.wait(2.0)
+            assert release_busy_write.wait(THREAD_BUDGET_S)
         return real_write_atomic(path, data)
 
     monkeypatch.setattr(S, "_write_atomic", paused_write)
     busy_thread = threading.Thread(
-        target=lambda: L.mark_busy(root, sent.id, claimed_by="old-session")
+        target=lambda: L.mark_busy(root, sent.id, claimed_by="old-session"), daemon=True
     )
 
     def reply_update():
         L.mark_replied(root, sent.id, replied_at=123.0, reply_id="f" * 12)
         replied_done.set()
 
-    reply_thread = threading.Thread(target=reply_update)
+    reply_thread = threading.Thread(target=reply_update, daemon=True)
     busy_thread.start()
-    assert busy_write_entered.wait(2.0)
+    wait_or_show_where(busy_write_entered, "the busy update reaches its write")
     reply_thread.start()
     assert not replied_done.wait(0.05), "reply update bypassed the lifecycle lock"
     release_busy_write.set()
-    busy_thread.join(2.0)
-    reply_thread.join(2.0)
-    assert not busy_thread.is_alive() and not reply_thread.is_alive()
+    join_or_show_where(busy_thread)
+    join_or_show_where(reply_thread)
 
     snapshot = L.relay_snapshot(root)
     assert snapshot["replied_depth"] == 1
@@ -657,7 +657,7 @@ def test_replied_is_sticky_when_busy_read_precedes_reply_write(root, monkeypatch
     def delayed_update(update_root, message_id, **changes):
         if changes.get("lifecycle") == "busy":
             busy_ready.set()
-            assert release_busy.wait(2.0)
+            assert release_busy.wait(THREAD_BUDGET_S)
         return real_update(update_root, message_id, **changes)
 
     monkeypatch.setattr(L, "_update_claimed_message", delayed_update)
@@ -668,13 +668,12 @@ def test_replied_is_sticky_when_busy_read_precedes_reply_write(root, monkeypatch
         except Exception as exc:  # noqa: BLE001 - asserted across thread boundary
             busy_errors.append(exc)
 
-    busy_thread = threading.Thread(target=stale_busy_update)
+    busy_thread = threading.Thread(target=stale_busy_update, daemon=True)
     busy_thread.start()
-    assert busy_ready.wait(2.0)
+    wait_or_show_where(busy_ready, "the busy update reaches its lifecycle change")
     L.mark_replied(root, sent.id, replied_at=456.0, reply_id="e" * 12)
     release_busy.set()
-    busy_thread.join(2.0)
-    assert not busy_thread.is_alive()
+    join_or_show_where(busy_thread)
     assert len(busy_errors) == 1
     assert "not resumable" in str(busy_errors[0])
 
