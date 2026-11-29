@@ -7,12 +7,26 @@ from collections.abc import Iterator
 from pathlib import Path
 
 
+def is_there(path: str) -> bool:
+    """False only when the system says `path` does not exist."""
+    # `os.path.lexists` answers False for every error. A path that cannot be
+    # looked at, an ancestor without search permission for one, would then
+    # count as removed, and the walk would pass over a directory that is there.
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def gone_soon(path: str | None, patience: float = 1.0) -> bool:
-    """True when `path` is not there, now or within `patience` seconds."""
+    """True when `path` is shown not to exist, now or within `patience` seconds."""
     if not path:
         return False
     deadline = time.monotonic() + patience
-    while os.path.lexists(path):
+    while is_there(path):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.02)

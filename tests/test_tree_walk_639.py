@@ -104,6 +104,21 @@ def test_access_denied_for_a_directory_that_stays_stops_the_walk(ratchet, tmp_pa
             handler(PermissionError(13, "Access is denied", str(tmp_path)))
 
 
+def test_a_directory_that_cannot_be_looked_at_is_not_taken_for_a_removed_one(ratchet, tmp_path, monkeypatch):
+    """An ancestor without search permission: listing fails, and so does asking whether the path exists."""
+    hidden = str(tmp_path / "behind-a-closed-door")
+
+    def lstat(path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert gone_soon(hidden, patience=0.05) is False
+    assert ratchet._gone_soon(hidden, patience=0.05) is False
+    for handler in _handlers(ratchet):
+        with pytest.raises(PermissionError):
+            handler(PermissionError(13, "Permission denied", hidden))
+
+
 def test_a_directory_on_its_way_out_is_waited_for(tmp_path):
     leaving = tmp_path / "leaving"
     leaving.mkdir()
