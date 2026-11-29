@@ -1,0 +1,190 @@
+"""#622: on Windows a moved window is checked against the rectangle that was set."""
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import sys
+import types
+
+import pytest
+
+from arena.desktop import window_action
+from arena.desktop.backends import _win32_windows
+
+_WIN_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows")
+
+# The numbers of the report: asked for 0,0 1600x940; the listing then showed
+# the visible frame, 10 px inside on the left, the right and the bottom.
+ASKED = {"x": 0, "y": 0, "width": 1600, "height": 940}
+VISIBLE = {"x": 10, "y": 0, "width": 1580, "height": 930}
+HWND = 4242
+
+
+async def _no_tools(cmd, timeout=10):
+    return {"ok": False, "stdout": "", "stderr": "", "exit_code": 127}
+
+
+def _listed(geometry: dict) -> dict:
+    return {"ok": True, "windows": [{"id": str(HWND), "title": "game", "geometry": geometry}], "displays": []}
+
+
+class _User32:
+    """Enough of user32 for the move: the window takes the rectangle it is given, or keeps its own."""
+
+    def __init__(self, outer: dict, obeys: bool = True):
+        self.outer = dict(outer)
+        self.obeys = obeys
+
+    def IsWindow(self, hwnd):
+        return hwnd == HWND
+
+    def GetWindowRect(self, hwnd, ref):
+        rect = ref._obj
+        rect.left, rect.top = self.outer["x"], self.outer["y"]
+        rect.right, rect.bottom = self.outer["x"] + self.outer["width"], self.outer["y"] + self.outer["height"]
+        return 1
+
+    def SetWindowPos(self, hwnd, after, x, y, width, height, flags):
+        if self.obeys:
+            self.outer = {"x": x, "y": y, "width": width, "height": height}
+        return 1
+
+
+@pytest.fixture(name="windows")
+def _windows(monkeypatch):
+    """Windows as the action sees it: user32, a listing with the visible frame, and the outer rectangle."""
+    def install(user32: _User32, outer_readable: bool = True):
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=user32), raising=False)
+
+        async def listing(**_kwargs):
+            return _listed(VISIBLE)
+
+        monkeypatch.setattr(window_action, "list_desktop_windows", listing)
+        monkeypatch.setattr(_win32_windows, "outer_window_geometry",
+                            lambda hwnd: dict(user32.outer) if outer_readable else None)
+        return user32
+    return install
+
+
+def _move(**asked) -> dict:
+    return asyncio.run(window_action.perform_window_action(
+        "move_resize", target_id=str(HWND), verify_timeout_ms=0, desktop_exec=_no_tools,
+        detect_env=lambda: {"has_win32_windows": True}, kwin_windows_via_script=None, **asked))
+
+
+def test_a_window_that_is_where_it_was_put_is_reported_as_moved(windows):
+    windows(_User32({"x": 300, "y": 200, "width": 800, "height": 600}))
+    result = _move(**ASKED)
+    assert (result["ok"], result["verified"], result["tool"]) == (True, True, "windows_user32")
+    assert result["window_rect"] == ASKED
+    assert result["after"]["geometry"] == VISIBLE, "the listing still reports the visible frame"
+
+
+def test_a_window_that_did_not_take_the_rectangle_is_reported_as_not_moved(windows):
+    stayed = {"x": 300, "y": 200, "width": 800, "height": 600}
+    windows(_User32(stayed, obeys=False))
+    result = _move(**ASKED)
+    assert (result["ok"], result["verified"]) == (False, False)
+    assert result["window_rect"] == stayed
+
+
+def test_only_what_was_asked_for_is_compared(windows):
+    windows(_User32({"x": 300, "y": 200, "width": 800, "height": 600}))
+    result = _move(width=1600, height=940)
+    assert (result["ok"], result["verified"]) == (True, True)
+    assert result["window_rect"] == {"x": 300, "y": 200, "width": 1600, "height": 940}
+
+
+def test_without_the_outer_rectangle_the_listing_is_what_is_compared(windows):
+    """As before this change: the visible frame is not what was asked for, and the answer says so."""
+    windows(_User32({"x": 300, "y": 200, "width": 800, "height": 600}), outer_readable=False)
+    result = _move(**ASKED)
+    assert (result["ok"], result["verified"], result["window_rect"]) == (False, False, None)
+
+
+def test_other_backends_are_compared_with_their_listing():
+    assert window_action._rect_the_backend_set("wmctrl", str(HWND)) is None
+    assert window_action._rect_the_backend_set("kwin_window_action", "{editor}") is None
+
+
+def test_a_window_id_that_is_not_a_number_has_no_outer_rectangle():
+    assert window_action._rect_the_backend_set("windows_user32", "{editor}") is None
+
+
+def test_a_listed_window_keeps_everything_but_its_geometry():
+    listed = {"id": "1", "title": "game", "geometry": VISIBLE}
+    assert window_action._with_geometry(listed, ASKED) == {"id": "1", "title": "game", "geometry": ASKED}
+    assert listed["geometry"] == VISIBLE, "the listing itself is not changed"
+    assert window_action._with_geometry(listed, None) is listed
+    assert window_action._with_geometry(None, ASKED) is None
+
+
+def test_the_outer_rectangle_is_read_with_get_window_rect(monkeypatch):
+    monkeypatch.setattr(_win32_windows, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_win32_windows, "user32", _User32(ASKED))
+    assert _win32_windows.outer_window_geometry(HWND) == ASKED
+
+
+def test_the_outer_rectangle_is_none_when_the_call_fails(monkeypatch):
+    monkeypatch.setattr(_win32_windows, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_win32_windows, "user32", types.SimpleNamespace(GetWindowRect=lambda hwnd, ref: 0))
+    assert _win32_windows.outer_window_geometry(HWND) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the answer off Windows")
+def test_there_is_no_outer_rectangle_off_windows():
+    assert _win32_windows.outer_window_geometry(HWND) is None
+
+
+# --- a real window, on Windows only ---------------------------------------
+
+WS_OVERLAPPEDWINDOW = 0x00CF0000
+WS_VISIBLE = 0x10000000
+LIVE_ASKED = {"x": 40, "y": 60, "width": 700, "height": 400}
+
+
+@pytest.fixture(name="real_window")
+def _real_window():
+    """A top-level window with a resize border, owned by this thread."""
+    import ctypes.wintypes as wt
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+    user32.CreateWindowExW.restype = wt.HWND
+    user32.DestroyWindow.argtypes = [wt.HWND]
+    hwnd = user32.CreateWindowExW(0, "STATIC", "arena-agent test 622", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                  120, 120, 500, 300, None, None, None, None)
+    if not hwnd:
+        pytest.skip(f"this session cannot create a window (error {ctypes.get_last_error()})")
+    try:
+        yield int(hwnd)
+    finally:
+        user32.DestroyWindow(hwnd)
+
+
+def _live_move(hwnd: int) -> dict:
+    return asyncio.run(window_action.perform_window_action(
+        "move_resize", target_id=str(hwnd), verify_timeout_ms=300, desktop_exec=_no_tools,
+        detect_env=lambda: {"has_win32_windows": True}, kwin_windows_via_script=None, **LIVE_ASKED))
+
+
+@_WIN_ONLY
+def test_live_a_real_window_that_was_moved_is_reported_as_moved(real_window):
+    result = _live_move(real_window)
+    assert result["tool"] == "windows_user32"
+    assert result["window_rect"] == LIVE_ASKED, "SetWindowPos sets, and GetWindowRect reads, the outer rectangle"
+    assert result["after"] is not None, "the window is in the listing"
+    assert (result["ok"], result["verified"]) == (True, True), result["after"]
+
+
+@_WIN_ONLY
+def test_live_the_listing_of_that_window_is_not_what_was_asked_for(real_window):
+    """The defect, on a host that draws an invisible border: the old comparison says "not moved"."""
+    result = _live_move(real_window)
+    listed = result["after"]["geometry"]
+    if listed == LIVE_ASKED:
+        pytest.skip(f"no invisible border here: the listing reports {listed} ({result['after'].get('geometry_source')})")
+    assert window_action._verify_action("move_resize", result["before"], result["after"], **LIVE_ASKED) is False
+    assert result["ok"] is True
