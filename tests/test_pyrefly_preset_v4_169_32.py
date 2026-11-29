@@ -35,6 +35,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._tree_walk import files_under
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GUARD = REPO_ROOT / "scripts" / "pyrefly_preset_ratchet.py"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -95,7 +97,7 @@ def test_nothing_in_the_tree_actually_invokes_mypy() -> None:
         re.compile(r"-m\s+mypy\b"),
         re.compile(r"^\s*(run:|\$)?\s*mypy\s+(--|check|arena|scripts)", re.M),
     )
-    for path in REPO_ROOT.rglob("*"):
+    for path in files_under(REPO_ROOT):
         if not path.is_file() or ".git" in path.parts:
             continue
         if path.suffix not in {".py", ".yml", ".yaml", ".sh", ".cfg", ".toml"}:
