@@ -183,8 +183,6 @@ def _cpu_percent_fallback() -> float | None:
         return 0.0
     dt = total - prev_total
     di = idle - prev_idle
-    if dt <= 0:
-        return 0.0
     return round((1.0 - di / dt) * 100.0, 1)
 
 
@@ -258,7 +256,7 @@ def _collect_memory() -> dict[str, Any]:
         avail_kb = _read_meminfo_kb("MemAvailable")
         if total_kb and avail_kb is not None:
             used_kb = total_kb - avail_kb
-            percent = round(used_kb / total_kb * 100.0, 1) if total_kb else 0.0
+            percent = round(used_kb / total_kb * 100.0, 1)
             return {
                 "available": True,
                 "percent": percent,
@@ -313,9 +311,9 @@ def _collect_net(now: float, dt: float) -> dict[str, Any]:
     _LAST_SAMPLE["net_packets_recv"] = io.packets_recv
 
     def _rate(cur: int, prev: int | None) -> int:
-        if prev is None or dt <= 0 or cur < prev:
+        if prev is None or dt <= 0:
             return 0
-        return int((cur - prev) / dt)
+        return max(0, int((cur - prev) / dt))
 
     return {
         "available": True,
@@ -347,9 +345,9 @@ def _collect_disk(now: float, dt: float) -> dict[str, Any]:
     _LAST_SAMPLE["disk_write_ops"] = io.write_count
 
     def _rate(cur: int, prev: int | None) -> int:
-        if prev is None or dt <= 0 or cur < prev:
+        if prev is None or dt <= 0:
             return 0
-        return int((cur - prev) / dt)
+        return max(0, int((cur - prev) / dt))
 
     return {
         "available": True,

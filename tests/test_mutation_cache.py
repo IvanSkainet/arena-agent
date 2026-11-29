@@ -200,3 +200,137 @@ def test_the_gate_still_compares_cached_results_to_the_baseline():
     assert cached_at < ratchet_at, (
         "the cached path must fall through to the baseline check"
     )
+
+
+# ---------------------------------------------------------------------------
+# --check gate, baseline enforcement, and preflight/CI wiring (#630).
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(name="gate_sandbox")
+def _gate_sandbox(sandbox, monkeypatch):
+    import mutation_gate
+
+    root, source, tests = sandbox
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "scripts" / "mutation_baseline.json").write_text(
+        json.dumps({source: 0}), encoding="utf-8"
+    )
+    monkeypatch.setattr(mutation_gate, "TARGETS", {source: tests})
+    return root, source, tests
+
+
+def test_check_passes_when_every_target_is_recorded(gate_sandbox, capsys):
+    _, source, tests = gate_sandbox
+    mutation_cache.record(source, tests, survived=0, total=10)
+
+    rc = mutation_cache.main(["--check"])
+
+    assert rc == 0
+    assert "mutation cache fresh: 1/1 targets" in capsys.readouterr().out
+
+
+def test_check_fails_when_a_guarded_source_changed(gate_sandbox, capsys):
+    root, source, tests = gate_sandbox
+    mutation_cache.record(source, tests, survived=0, total=10)
+    (root / source).write_text("def f():\n    return 99\n", encoding="utf-8")
+
+    rc = mutation_cache.main(["--check"])
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert source in out
+    assert "scripts/mutation_gate.py" in out
+
+
+def test_check_fails_when_a_guarding_test_changed(gate_sandbox, capsys):
+    root, source, tests = gate_sandbox
+    mutation_cache.record(source, tests, survived=0, total=10)
+    (root / tests[0]).write_text("def test_f():\n    pass\n", encoding="utf-8")
+
+    rc = mutation_cache.main(["--check"])
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert source in out
+
+
+def test_check_fails_when_cached_survivors_exceed_baseline(gate_sandbox, capsys):
+    _, source, tests = gate_sandbox
+    mutation_cache.record(source, tests, survived=2, total=10)
+
+    rc = mutation_cache.main(["--check"])
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert source in out
+    assert "exceed baseline" in out
+
+
+def test_check_fails_when_baseline_is_missing(gate_sandbox, capsys):
+    root, source, tests = gate_sandbox
+    mutation_cache.record(source, tests, survived=0, total=10)
+    (root / "scripts" / "mutation_baseline.json").unlink()
+
+    rc = mutation_cache.main(["--check"])
+
+    assert rc == 1
+    assert "missing baseline" in capsys.readouterr().out
+
+
+def test_check_fails_when_mutmut_disappears(gate_sandbox, monkeypatch, capsys):
+    _, source, tests = gate_sandbox
+    mutation_cache.record(source, tests, survived=0, total=10)
+    monkeypatch.setattr(mutation_cache, "tool_version", lambda: "unavailable")
+
+    rc = mutation_cache.main(["--check"])
+
+    assert rc == 1
+    assert "mutmut" in capsys.readouterr().out
+
+
+def test_stale_still_only_lists_and_exits_zero(gate_sandbox, capsys):
+    _, source, _ = gate_sandbox
+
+    rc = mutation_cache.main(["--stale"])
+
+    assert rc == 0
+    assert capsys.readouterr().out.strip() == source
+
+
+def test_the_freshness_check_runs_in_preflight():
+    root = Path(__file__).resolve().parents[1]
+    pre = (root / "scripts" / "preflight.py").read_text(encoding="utf-8")
+    assert '"scripts/mutation_cache.py", "--check"' in pre
+    assert 'needs="mutmut"' in pre
+
+
+def test_the_freshness_check_runs_in_ci():
+    root = Path(__file__).resolve().parents[1]
+    ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "requirements-mutation.lock" in ci
+    assert "python scripts/mutation_cache.py --check" in ci
+
+
+def test_tool_version_returns_unavailable_when_module_is_missing(monkeypatch):
+    """Non-zero stderr like `No module named mutmut` must fail closed to 'unavailable'."""
+    import builtins
+    from types import SimpleNamespace
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "importlib.metadata":
+            raise ImportError("no metadata")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    monkeypatch.setattr(
+        mutation_cache.subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="/usr/bin/python3: No module named mutmut\n",
+        ),
+    )
+    assert mutation_cache.tool_version() == "unavailable"

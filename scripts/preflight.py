@@ -70,6 +70,10 @@ CHECKS: list[Check] = [
           why="pyrefly/vulture debt must not grow; a missing analyzer must not count as zero"),
     Check("pyright ratchet", [PY, "scripts/pyright_ratchet.py"],
           why="Pyright typing errors in arena/ must stay strictly at zero"),
+    Check("mutation cache", [PY, "scripts/mutation_cache.py", "--check"],
+          needs="mutmut",
+          why="mutmut's version is part of the cache key, so without it every "
+              "target looks stale; with it, stale gated files fail before CI"),
     Check("batch safety ratchet", [PY, "scripts/batch_syntax_ratchet.py"],
           why="Windows batch files must use CRLF and safe LISTEN filters to protect the browser"),
     Check("dead code", [PY, "scripts/dead_code_ratchet.py"],

@@ -117,7 +117,7 @@ def _nt_refusal(name: str) -> str | None:
         return "ends with a dot or a space, which Windows drops silently"
     # `CON .txt` is still the console: Windows ignores trailing spaces and
     # dots in the stem when it matches a device name (cubic).
-    if name.split(".", 1)[0].rstrip(" .").upper() in _NT_DEVICE_NAMES:
+    if name.partition(".")[0].rstrip(" .").upper() in _NT_DEVICE_NAMES:
         return "is a reserved DOS device name on Windows"
     return None
 

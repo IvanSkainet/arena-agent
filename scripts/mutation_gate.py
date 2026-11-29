@@ -231,6 +231,10 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_mission_identifier_alias_v4_171.py",
         "tests/test_mission_management.py",
         "tests/test_resources_handlers.py",
+        "tests/test_long_mission_id_286.py",
+        "tests/test_mission_id_containment_350.py",
+        "tests/test_mission_item_id_354.py",
+        "tests/test_gate_survivors_630_mission_identifier.py",
     ),
     "arena/security_http.py": (
         "tests/test_security_ssrf_pinned_transport.py",
@@ -280,10 +284,12 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_live_metrics_rates.py",
         "tests/test_live_metrics_gpu_parse.py",
         "tests/test_live_metrics_parity_v4_169_37.py",
+        "tests/test_gate_survivors_630_live_metrics.py",
     ),
     "arena/mcp_client/client.py": (
         "tests/test_mcp_client_output_bounds.py",
         "tests/test_mcp_client_parity_v4_169_39.py",
+        "tests/test_gate_survivors_630_mcp_client.py",
     ),
     "arena/memory/recall_relevance.py": (
         "tests/test_memory_recall_relevance.py",
@@ -293,6 +299,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_mobile_mirror_parity_v4_169_39.py",
         "tests/test_mobile_mirror_stream_params.py",
         "tests/test_mobile_mirror_pipeline_lifecycle.py",
+        "tests/test_gate_survivors_630_mirror.py",
     ),
     # #619: where tesseract is and how its command line is written for the
     # platform shell. 0/69; the first run left 20 (install directories other

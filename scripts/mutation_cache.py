@@ -32,6 +32,7 @@ Usage:
     python scripts/mutation_cache.py --key arena/files/sandbox.py
     python scripts/mutation_cache.py --stale        # what needs a run
     python scripts/mutation_cache.py --prune        # drop dead entries
+    python scripts/mutation_cache.py --check        # fail if any target is stale
 """
 from __future__ import annotations
 
@@ -69,7 +70,7 @@ def tool_version() -> str:
         )
         text = (out.stdout or out.stderr or "").strip().splitlines()
         first = text[0][:80] if text else ""
-        if first and "Usage:" not in first:
+        if out.returncode == 0 and first and "Usage:" not in first:
             return first
     except Exception:
         pass
@@ -103,7 +104,7 @@ def load() -> dict:
     except Exception:
         # A corrupt cache means "run everything", never "skip everything".
         return {"version": 1, "entries": {}}
-    if not isinstance(data, dict) or "entries" not in data:
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
         return {"version": 1, "entries": {}}
     return data
 
@@ -116,7 +117,7 @@ def save(data: dict) -> None:
 def lookup(source: str, tests: tuple[str, ...] | list[str]) -> dict | None:
     """Return the cached result for this exact input, or None."""
     entry = load()["entries"].get(source)
-    if not entry:
+    if not isinstance(entry, dict):
         return None
     if entry.get("fingerprint") != fingerprint(source, tests):
         return None
@@ -143,7 +144,56 @@ def stale(targets: dict[str, tuple[str, ...]]) -> list[str]:
             if lookup(src, tests) is None]
 
 
-def main() -> int:
+def _baseline_violations(targets: dict[str, tuple[str, ...]]) -> list[str]:
+    """Return cached entries that violate the committed survivor baseline."""
+    baseline_path = ROOT / "scripts" / "mutation_baseline.json"
+    if not baseline_path.is_file():
+        return [f"missing baseline: {baseline_path.relative_to(ROOT)}"]
+    try:
+        floor = json.loads(baseline_path.read_text(encoding="utf-8"))
+    except Exception:
+        return [f"unreadable baseline: {baseline_path.relative_to(ROOT)}"]
+    if not isinstance(floor, dict):
+        return [f"invalid baseline shape: {baseline_path.relative_to(ROOT)}"]
+
+    problems: list[str] = []
+    entries = load()["entries"]
+    for src in sorted(targets):
+        entry = entries.get(src)
+        if not isinstance(entry, dict):
+            continue
+        survived = entry.get("survived")
+        limit = floor.get(src, 0)
+        if isinstance(survived, bool) or not isinstance(survived, int) or survived < 0:
+            problems.append(f"  invalid survivor count for {src}: {survived!r}")
+        elif not isinstance(limit, int) or isinstance(limit, bool) or survived > limit:
+            problems.append(f"  {src}: cached {survived} > baseline {limit}")
+    return problems
+
+
+def check_freshness(targets: dict[str, tuple[str, ...]]) -> int:
+    """Exit 0 only when every gated target has a fresh, within-baseline entry."""
+    if tool_version() == "unavailable":
+        print("FAIL: mutmut is not installed; its version is part of the cache key.")
+        return 1
+    needs = stale(targets)
+    if needs:
+        print(f"FAIL: {len(needs)} of {len(targets)} gate target(s) need a run:")
+        for src in needs:
+            print(f"  stale: {src}")
+        print("Run `python scripts/mutation_gate.py` and commit scripts/mutation_cache.json.")
+        return 1
+    violations = _baseline_violations(targets)
+    if violations:
+        print("FAIL: cached mutation results exceed baseline:")
+        for line in violations:
+            print(line)
+        return 1
+    print(f"mutation cache fresh: {len(targets)}/{len(targets)} targets")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
     from mutation_gate import TARGETS  # noqa: PLC0415 - avoids a cycle
 
     ap = argparse.ArgumentParser()
@@ -152,7 +202,9 @@ def main() -> int:
                     help="list sources that need a run")
     ap.add_argument("--prune", action="store_true",
                     help="drop entries for sources no longer targeted")
-    args = ap.parse_args()
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 if any target is stale or exceeds baseline")
+    args = ap.parse_args(argv)
 
     if args.key:
         tests = TARGETS.get(args.key, ())
@@ -167,6 +219,9 @@ def main() -> int:
         save(data)
         print(f"pruned {len(dropped)} entr{'y' if len(dropped) == 1 else 'ies'}")
         return 0
+
+    if args.check:
+        return check_freshness(TARGETS)
 
     needs = stale(TARGETS)
     if args.stale:
