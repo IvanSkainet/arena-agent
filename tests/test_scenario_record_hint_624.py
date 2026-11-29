@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from arena.mcp.tool_scenarios import SMALLEST_SCENARIO_SOURCE, handle_scenario_tool
+from arena.mcp.tool_scenarios import SMALLEST_SCENARIO_SOURCE, _text_err, handle_scenario_tool
 
 FLIGHT_RECORD_TOOLS = ("scenario.record", "scenario.records", "scenario.flight_report")
 OTHER_TOOLS_THAT_TAKE_A_NAME = ("scenario.get", "scenario.preview")
@@ -53,3 +53,37 @@ def test_following_the_hint_makes_the_record(home):
 def test_other_tools_keep_their_answer(home, tool):
     out = _call(tool, {"name": "minecraft-session-1"})
     assert out == {"ok": False, "error": "scenario not found: minecraft-session-1", "status": 404}
+
+
+def test_the_hint_is_these_words(home):
+    """The hint is what an agent acts on, so its wording is pinned and not only its presence."""
+    out = _call("scenario.record", {"name": "minecraft-session-1"})
+
+    assert SMALLEST_SCENARIO_SOURCE == '{"steps": [{"return": "ad-hoc session"}]}'
+    assert out["hint"] == (
+        "A flight record belongs to a saved scenario. Save one under this name first: "
+        "scenario.save with `name` and `source`; the smallest source is "
+        '{"steps": [{"return": "ad-hoc session"}]}'
+        ". scenario.list shows the names that are saved."
+    )
+
+
+@pytest.mark.parametrize("tool", FLIGHT_RECORD_TOOLS)
+def test_a_refusal_that_is_not_about_a_missing_scenario_has_no_hint(home, tool):
+    """Only "not found" carries the hint; a missing `name` answers as it did."""
+    assert _call(tool, {}) == {"ok": False, "error": "`name` is required", "status": 400}
+
+
+def test_an_error_is_written_as_the_caller_wrote_it(home):
+    """A name that is not ASCII comes back readable, not as escapes."""
+    text = handle_scenario_tool("scenario.record", {"name": "сессия-1"}, ctx=object())["content"][0]["text"]
+
+    assert "сессия-1" in text
+    assert json.loads(text)["status"] == 400
+
+
+def test_an_error_with_no_status_named_is_a_500_without_a_hint():
+    """The defaults of the helper every refusal of these tools goes through."""
+    out = json.loads(_text_err("boom")["content"][0]["text"])
+
+    assert out == {"ok": False, "error": "boom", "status": 500}
