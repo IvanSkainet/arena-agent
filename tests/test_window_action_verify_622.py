@@ -44,7 +44,8 @@ class _User32:
         rect.right, rect.bottom = self.outer["x"] + self.outer["width"], self.outer["y"] + self.outer["height"]
         return 1
 
-    def SetWindowPos(self, hwnd, after, x, y, width, height, flags):
+    def SetWindowPos(self, hwnd, after, *rectangle_and_flags):
+        x, y, width, height, _flags = rectangle_and_flags
         if self.obeys:
             self.outer = {"x": x, "y": y, "width": width, "height": height}
         return 1
