@@ -161,12 +161,10 @@ def test_the_search_for_root_walks_finds_one_and_names_its_line(tmp_path):
 
 
 def test_no_test_or_script_walks_the_checkout_root_with_rglob():
-    """`arena/` and other fixed subtrees may be globbed; the root is where other workers write.
-
-    This finds a call written on one line through the names ROOT, REPO or
-    REPO_ROOT, in any directory below tests/ and scripts/. It does not find
-    the root under another name, or a call split over lines.
-    """
+    """`arena/` and other fixed subtrees may be globbed; the root is where other workers write."""
+    # This finds a call written on one line through the names ROOT, REPO or
+    # REPO_ROOT, in any directory below tests/ and scripts/. It does not find
+    # the root under another name, or a call split over lines.
     this_file = Path(__file__).resolve()
     files = [path for path in _python_files(REPO) if path.resolve() != this_file]
     assert len(files) > 100
