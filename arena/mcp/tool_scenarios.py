@@ -49,8 +49,24 @@ def _text_ok(data: dict[str, Any]) -> dict[str, Any]:
     return text_content(json.dumps(data, ensure_ascii=False))
 
 
-def _text_err(msg: str, *, status: int = 500) -> dict[str, Any]:
-    return text_content(json.dumps({"ok": False, "error": msg, "status": status}, ensure_ascii=False))
+def _text_err(msg: str, *, status: int = 500, hint: str = "") -> dict[str, Any]:
+    body: dict[str, Any] = {"ok": False, "error": msg, "status": status}
+    if hint:
+        body["hint"] = hint
+    return text_content(json.dumps(body, ensure_ascii=False))
+
+
+# A flight record is stored inside a saved scenario. An agent that ends an
+# ad-hoc session reaches for `scenario.record` first and has nothing saved
+# (#624), so the 404 of these tools says what to call before them.
+_FLIGHT_RECORD_TOOLS = frozenset({"scenario.record", "scenario.records", "scenario.flight_report"})
+SMALLEST_SCENARIO_SOURCE = '{"steps": [{"return": "ad-hoc session"}]}'
+_SAVE_FIRST_HINT = (
+    "A flight record belongs to a saved scenario. Save one under this name first: "
+    "scenario.save with `name` and `source`; the smallest source is "
+    + SMALLEST_SCENARIO_SOURCE
+    + ". scenario.list shows the names that are saved."
+)
 
 
 def _build_runtime(call_tool: Callable[[str, dict[str, Any]], dict[str, Any]]):
@@ -235,7 +251,8 @@ def handle_scenario_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, A
             return _text_ok(run.to_dict())
 
     except ScenarioNotFound as exc:
-        return _text_err(f"scenario not found: {exc}", status=404)
+        hint = _SAVE_FIRST_HINT if name in _FLIGHT_RECORD_TOOLS else ""
+        return _text_err(f"scenario not found: {exc}", status=404, hint=hint)
     except InvalidScenario as exc:
         return _text_err(f"invalid scenario: {exc}", status=400)
     except ValueError as exc:
