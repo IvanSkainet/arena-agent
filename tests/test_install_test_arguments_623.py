@@ -97,8 +97,7 @@ def test_the_sample_echo_server_still_installs_when_only_the_tool_is_named(tmp_p
     out = F.install("demo", test_tool="echo")
     assert out["ok"] is True, out
     answered = json.loads(out["test"]["call"]["content"][0]["text"])
-    assert answered["marker"] == "MCP_SERVER_FOUNDRY_PROOF"
-    assert answered["text"] == ""
+    assert answered == {"ok": True, "marker": "MCP_SERVER_FOUNDRY_PROOF", "text": ""}
 
 
 @pytest.mark.parametrize(
