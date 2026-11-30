@@ -51,6 +51,10 @@ PATH_ENDPOINTS = (
     ("POST", "/v1/fs/create", {"content": "x"}),
     ("POST", "/v1/upload?path={path}", {"content": "x"}),
     ("GET", "/v1/download?path={path}", None),
+    # The watch goes through the same check. It answered 4xx before this
+    # change too ("watch path is not usable (OSError)", and 404 for a long name
+    # under a missing parent); it now gives the same answer as the others.
+    ("POST", "/v1/watch/files", {}),
 )
 ROUTES = [route for _, route, _ in PATH_ENDPOINTS]
 # On Windows this path is not refused for its length (the run of `76185e98`),
