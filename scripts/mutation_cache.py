@@ -7,13 +7,15 @@ work re-proves things that were already proven. Why grind code nobody
 touched?
 
 So results are keyed by a hash of **(source file, the tests that guard
-it, the mutmut version)**. All three matter:
+it, the mutmut version, the runner script)**. All four matter:
 
 * source changes -> the mutants themselves change;
 * test changes -> the same mutants may now be caught, or stop being
   caught, which is exactly the regression worth catching;
 * tool changes -> a different mutmut generates a different mutant set,
-  so an old count is not comparable.
+  so an old count is not comparable;
+* runner changes -> ``scripts/mutation_runner.py`` decides which pytest
+  outcomes count as "caught" and which arguments pytest gets (#636).
 
 Two rules keep this honest rather than merely fast.
 
@@ -45,6 +47,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_FILE = ROOT / "scripts" / "mutation_cache.json"
+RUNNER_FILE = "scripts/mutation_runner.py"
 
 
 def _cli_tool_version() -> str | None:
@@ -99,7 +102,9 @@ def fingerprint(source: str, tests: tuple[str, ...] | list[str],
     """Hash of everything whose change could change the verdict."""
     h = hashlib.sha256()
     h.update((tool if tool is not None else tool_version()).encode())
-    for rel in [source, *sorted(tests)]:
+    # The runner decides what counts as "caught" (#636), so a result measured
+    # with another runner, or with other pytest arguments, is another result.
+    for rel in [source, *sorted(tests), RUNNER_FILE]:
         _hash_input(h, rel)
     return h.hexdigest()
 

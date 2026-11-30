@@ -264,9 +264,8 @@ TARGETS: dict[str, tuple[str, ...]] = {
     # #621: the desktop wait. The request and the loop (0/183), what a look
     # is (0/92), how two captures are compared (0/49), the route (0/27) and
     # the one written description of the request (0/106).
-    # `arena/mcp/tool_desktop_wait.py` is not here yet: two of its 23 mutants
-    # stop the test modules from importing, and mutmut 2.5.1 reads only exit
-    # code 1 as "caught", so it counts them as survivors (#630).
+    # `arena/mcp/tool_desktop_wait.py` joined with #636 (0/23). What kept it
+    # out was eight mutants of the description: no test pinned its wording.
     "arena/desktop/wait.py": (
         "tests/test_desktop_wait_621.py",
     ),
@@ -281,5 +280,10 @@ TARGETS: dict[str, tuple[str, ...]] = {
     ),
     "arena/desktop/wait_schema.py": (
         "tests/test_desktop_wait_schema_621.py",
+    ),
+    "arena/mcp/tool_desktop_wait.py": (
+        "tests/test_desktop_wait_route_621.py",
+        # The description a model reads: nothing else pinned its wording.
+        "tests/test_desktop_wait_tool_636.py",
     ),
 }

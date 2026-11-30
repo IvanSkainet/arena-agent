@@ -32,6 +32,7 @@
  "arena/governance/reviewer_evidence.py": 0,
  "arena/governance/security_env_inventory.py": 0,
  "arena/mcp/desktop_refusal.py": 0,
+ "arena/mcp/tool_desktop_wait.py": 0,
  "arena/mcp_client/client.py": 0,
  "arena/memory/recall_relevance.py": 0,
  "arena/mobile/apk_paths.py": 0,
