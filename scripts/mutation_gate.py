@@ -46,55 +46,95 @@ import argparse
 import json
 import shutil
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mutation_cache  # noqa: E402 -- needs the path line above
+from mutation_runner import GATE as RUNNER  # noqa: E402 -- same
 from mutation_targets import TARGETS  # noqa: E402 -- same
+from mutmut_process import did_not_finish, run_group  # noqa: E402 -- same
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "scripts" / "mutation_baseline.json"
 CACHE = ROOT / ".mutmut-cache"
 
 
+# What mutmut 2.5.1 prints when the tests fail on the unchanged file.
+BASELINE_FAILED = "Tests don't run cleanly without mutations"
+
+
+# How long mutmut may take on one file.
+LIMIT_SECONDS = 1800
+
+
+def _mutmut(source: str, runner: str) -> tuple[int, str]:
+    """Run mutmut on one file; return its exit status and what it printed."""
+    # mutmut changes the file in place and puts it back afterwards. A timeout
+    # or an interrupt leaves the mutant on disk, and the next run would then
+    # measure, and fingerprint, the mutant. The original bytes go back whatever
+    # happens, once nothing mutmut started is left to write to the file. If
+    # the group will not go, the bytes are put back all the same (a mutant left
+    # in the file is no better) and the error stops the gate. Not covered:
+    # this process being killed outright.
+    target = ROOT / source
+    original = target.read_bytes()
+    argv = ["mutmut", "run", "--paths-to-mutate", source, "--runner", runner, "--no-progress"]
+    try:
+        return run_group(argv, ROOT, LIMIT_SECONDS)
+    finally:
+        if target.read_bytes() != original:
+            target.write_bytes(original)
+
+
 def _run_one(source: str, tests: tuple[str, ...]) -> tuple[int, int]:
     """Return (survived, total). Fails closed on any tooling problem."""
-    existing = [t for t in tests if (ROOT / t).exists()]
     missing = [t for t in tests if not (ROOT / t).exists()]
     if missing:
         raise SystemExit(f"FAIL-CLOSED: guarding tests missing for {source}: {missing}")
 
     CACHE.unlink(missing_ok=True)
-    runner = "python3 -m pytest -x -q -o addopts=\"\" -p no:randomly " + " ".join(existing)
-    proc = subprocess.run(  # nosec B603,B607 -- fixed argv, no shell
-        ["mutmut", "run", "--paths-to-mutate", source,
-         "--runner", runner, "--no-progress"],
-        cwd=ROOT, capture_output=True, text=True, timeout=1800,
-    )
+    status, printed = _mutmut(source, f"{RUNNER} " + " ".join(tests))
+    if BASELINE_FAILED in printed:
+        # The runner reports every failure as "caught". If the tests fail
+        # with no mutant at all, every mutant would look caught.
+        sys.stderr.write(printed[-2000:])
+        raise SystemExit(
+            f"FAIL-CLOSED: the tests listed for {source} do not pass on the "
+            "unchanged file, so they cannot show that a mutant was caught.")
     if not CACHE.exists():
-        sys.stderr.write((proc.stdout or "")[-2000:] + (proc.stderr or "")[-2000:])
+        sys.stderr.write(printed[-4000:])
         raise SystemExit(f"FAIL-CLOSED: mutmut produced no results for {source}")
+    if did_not_finish(status):
+        # A run that died half way leaves the mutants it tested as "killed"
+        # and the rest as "untested": that would read as no survivors.
+        sys.stderr.write(printed[-4000:])
+        raise SystemExit(
+            f"FAIL-CLOSED: mutmut ended with exit status {status} for {source}, "
+            "so what it left behind is not the result of a whole run.")
+    return _survived_and_total(source)
 
+
+def _survived_and_total(source: str) -> tuple[int, int]:
+    """Read (survived, total) out of what mutmut left; refuse results that show nothing."""
     con = sqlite3.connect(CACHE)
     try:
-        counts = dict(con.execute(
-            "select status, count(*) from Mutant group by status").fetchall())
+        rows = con.execute("select status, count(*) from Mutant group by status").fetchall()
     finally:
         con.close()
-
-    survived = int(counts.get("bad_survived", 0))
-    killed = int(counts.get("ok_killed", 0))
-    total = sum(int(v) for v in counts.values())
+    counts = {str(status): int(count) for status, count in rows}
+    total = sum(counts.values())
     if total == 0:
         raise SystemExit(f"FAIL-CLOSED: zero mutants generated for {source}")
-    if killed == 0:
+    if counts.get("untested", 0):
+        raise SystemExit(
+            f"FAIL-CLOSED: {counts['untested']} of {total} mutants of {source} were never tested.")
+    if counts.get("ok_killed", 0) == 0:
         raise SystemExit(
             f"FAIL-CLOSED: nothing was killed in {source}. The listed tests "
             "probably do not exercise this file, which makes the survival "
             "count meaningless rather than alarming.")
-    return survived, total
+    return counts.get("bad_survived", 0), total
 
 
 def _list_survivors() -> None:
@@ -132,9 +172,9 @@ def main() -> int:
             raise SystemExit(f"FAIL-CLOSED: target {source} does not exist")
 
         # v4.163.0: skip work that would re-prove an unchanged result.
-        # The key covers the source, its guarding tests AND the mutmut
-        # version, because a change to any of the three can change the
-        # verdict. A miss always means "run it" -- never "assume fine" --
+        # The key covers the source, its guarding tests, the mutmut
+        # version and the runner script, because a change to any of the
+        # four can change the verdict. A miss always means "run it" -- never "assume fine" --
         # and a hit is still checked against the baseline below, so the
         # cache can save time but cannot lower the bar.
         cached = None if args.write_baseline else mutation_cache.lookup(source, tests)

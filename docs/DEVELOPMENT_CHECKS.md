@@ -132,6 +132,25 @@ Keep the same source tree, dependencies and seed for sequential comparisons.
     its tests therefore needs `python scripts/mutation_gate.py` run and the
     updated cache committed in the same pull request. Before this check, 20
     recorded results described files that had since changed (#630).
+- The gate and the sweep both run the tests through `scripts/mutation_runner.py`,
+    which exits 1 for every way of not passing. mutmut 2.5.1 counts a mutant as
+    caught only on exit code 1, and pytest exits 2 when a test module cannot be
+    collected; with a bare `pytest` as the runner the sweep reported 6 survivors
+    of 223 in a file where the gate reported none (#636). A run killed from
+    outside, by the memory reaper for one, is still read as a survivor.
+    Because every failure now counts as caught, the tests have to pass on the
+    unchanged file first: mutmut checks that before the first mutant, and the
+    gate stops with `FAIL-CLOSED` when they do not. The runner script is part of
+    every cached result's fingerprint, so a change to it, or to the pytest
+    arguments it holds, makes all recorded results stale. If the gate is
+    interrupted, it puts the original source file back.
+- The gate starts mutmut through `scripts/mutmut_process.py`, as the leader of
+    a process group, and ends the whole group before it puts the source file
+    back. mutmut tests its mutants in worker processes; killed alone at the time
+    limit it left them running, and they went on writing mutants into the file
+    (#636). The gate also refuses a mutmut exit status outside its result bits
+    and results with an untested mutant: a run that died half way read as no
+    survivors. The sweep does not do either yet (#655).
 
 ## Measured result and limits
 
