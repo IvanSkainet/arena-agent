@@ -200,6 +200,13 @@ def resolve_home_path(
         return None, f"path is not a usable path ({type(exc).__name__})", 400
     if not inside:
         return None, OUTSIDE_ROOTS_ERROR, 403
+    # A path that is off-limits is not asked about. What the filesystem says
+    # about a name under `.ssh` depends on what is there (with nothing in the
+    # way the name is "too long", with a file in the way it is "not a
+    # directory"), and the answer must not tell a caller which. Such a path
+    # goes on to the check that refuses it, whatever is there (review of #660).
+    if _is_off_limits(target_path):
+        return target_path, None, 200
     # The path as it was asked for, and the one its links lead to: a link to
     # a name that is too long passes the first and fails every later check.
     if _too_long_for_the_filesystem(target_path) or _too_long_for_the_filesystem(resolved):
@@ -405,13 +412,28 @@ def _sensitivity_error(target_path: Path, home: Path, *,
     message ("reading", "editing", "creating") so the same
     helper stays generic across every fs verb.
     """
+    what = _off_limits_as(target_path, home)
+    return None if what is None else (f"{action} {what} is not allowed", 403)
+
+
+def _off_limits_as(target_path: Path, home: Path) -> str | None:
+    """What of this path is off-limits, as the refusal names it; None when nothing is."""
     blocked_names = {name.casefold() for name in SENSITIVE_FILE_BASENAMES}
     if any(name.casefold() in blocked_names for name in (target_path.name, target_path.resolve().name)):
-        return f"{action} {target_path.name} is not allowed", 403
+        return target_path.name
     hit = _path_hits_sensitive_prefix(target_path, home)
-    if hit is not None:
-        return f"{action} files under {hit}/ is not allowed", 403
-    return None
+    return None if hit is None else f"files under {hit}/"
+
+
+# For `resolve_home_path`, which must not ask the filesystem about a path the
+# sensitivity check is going to refuse. A path that cannot be examined is left
+# to that check: the watch answers it with a 400 of its own.
+def _is_off_limits(target_path: Path) -> bool:
+    """Whether the sensitivity check refuses this path."""
+    try:
+        return _off_limits_as(target_path, _policy_base(target_path)) is not None
+    except (OSError, RuntimeError):
+        return False
 
 
 def _policy_base(target_path: Path) -> Path:

@@ -284,6 +284,70 @@ async def _link_is_refused(tmp_path: Path, method: str, route: str, body: dict |
     assert (response.status, payload) == (400, {"ok": False, "error": TOO_LONG_ERROR})
 
 
+# --- a path that is off-limits is not asked about (review of #660) ---------
+#
+# Under `.ssh` every route refuses with 403 whatever is there. Asked about its
+# length, such a path was "too long" with nothing in the way and "not a
+# directory" with a file in the way, so 400 or 403 told a caller whether
+# `.ssh/known_hosts` is a file. Measured on `bbc9ac74`, on all six routes.
+IN_THE_WAY = ("nothing", "a file", "a directory")
+OFF_LIMITS = ".ssh/known_hosts/" + ONE_OVER
+
+
+def _put_in_the_way(home: Path, what: str) -> None:
+    (home / ".ssh").mkdir()
+    if what == "a file":
+        (home / ".ssh" / "known_hosts").write_bytes(b"")
+    if what == "a directory":
+        (home / ".ssh" / "known_hosts").mkdir()
+
+
+@pytest.mark.parametrize("what", IN_THE_WAY)
+def test_a_path_that_is_off_limits_is_not_refused_for_its_length(tmp_path: Path, what: str) -> None:
+    """It is handed on as it was before the length was looked at; the sensitivity check refuses it."""
+    _put_in_the_way(tmp_path, what)
+
+    assert _resolved(tmp_path, OFF_LIMITS) == (tmp_path / OFF_LIMITS, None, 200)
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), RuntimeError("symlink loop")])
+def test_a_path_that_cannot_be_examined_for_sensitivity_is_still_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """Whether it is off-limits is then for the sensitivity check to fail on; here it is not."""
+    def cannot_examine(path: Path, base: Path) -> None:
+        raise error
+
+    monkeypatch.setattr(sandbox, "_off_limits_as", cannot_examine)
+
+    assert sandbox._is_off_limits(tmp_path / "f.txt") is False
+    assert _resolved(tmp_path, ONE_OVER) == REFUSED
+    assert _resolved(tmp_path, "f.txt") == (tmp_path / "f.txt", None, 200)
+
+
+async def _answer_with_in_the_way(home: Path, what: str, method: str, route: str, body: dict | None) -> tuple:
+    _put_in_the_way(home, what)
+    async with running_client(home, TOKEN) as client:
+        response = await client.request(method, route, headers=auth_header(TOKEN), json=body)
+        return response.status, await json_payload(response)
+
+
+@pytest.mark.parametrize("endpoint", PATH_ENDPOINTS, ids=ROUTES)
+def test_the_answer_for_an_off_limits_path_does_not_say_what_is_there(tmp_path: Path, endpoint: tuple) -> None:
+    method, route, fields = endpoint
+    route, body = route.replace("{path}", OFF_LIMITS), _body(route, fields, OFF_LIMITS)
+    answers = []
+    for number, what in enumerate(IN_THE_WAY):
+        home = tmp_path / str(number)
+        home.mkdir()
+        answers.append(asyncio.run(_answer_with_in_the_way(home, what, method, route, body)))
+
+    status, payload = answers[0]
+    assert answers == [answers[0]] * 3
+    refusal = payload["error"].split(" ", 1)[1]
+    assert (status, payload["ok"], refusal) == (403, False, "files under .ssh/ is not allowed")
+
+
 # --- Windows: the names are counted ----------------------------------------
 #
 # NTFS takes 255 UTF-16 units a name, and does not answer ENAMETOOLONG for a
@@ -323,6 +387,7 @@ def test_a_path_with_no_anchor_has_its_first_name_counted() -> None:
 def test_the_count_refuses_on_windows_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With a filesystem that refuses nothing, only the count is left; off Windows it is not asked."""
     monkeypatch.setattr(sandbox.os, "lstat", lambda path: None)
+    monkeypatch.setattr(sandbox, "_on_windows", lambda: False)
     assert sandbox._too_long_for_the_filesystem(tmp_path / ONE_OVER) is False
 
     monkeypatch.setattr(sandbox, "_on_windows", lambda: True)
