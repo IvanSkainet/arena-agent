@@ -73,8 +73,10 @@ def _mutmut(source: str, runner: str) -> tuple[int, str]:
     # mutmut changes the file in place and puts it back afterwards. A timeout
     # or an interrupt leaves the mutant on disk, and the next run would then
     # measure, and fingerprint, the mutant. The original bytes go back whatever
-    # happens, once nothing mutmut started is left to write to the file. Not
-    # covered: this process being killed outright.
+    # happens, once nothing mutmut started is left to write to the file. If
+    # the group will not go, the bytes are put back all the same (a mutant left
+    # in the file is no better) and the error stops the gate. Not covered:
+    # this process being killed outright.
     target = ROOT / source
     original = target.read_bytes()
     argv = ["mutmut", "run", "--paths-to-mutate", source, "--runner", runner, "--no-progress"]

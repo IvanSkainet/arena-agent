@@ -17,13 +17,17 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
-import subprocess
+import subprocess  # nosec B404 -- runs the one command its caller names, as a list, with no shell
 import time
 from pathlib import Path
 
 # How often a killed group is looked at, 0.05 s apart, before the wait for it
-# to be gone is given up.
+# to be gone is given up as a failure.
 GROUP_EXIT_CHECKS = 200
+
+
+class GroupStillThere(RuntimeError):
+    """A process group was killed and is still there after the wait."""
 
 # mutmut 2.5.1 builds its exit status from bits (`compute_exit_code`): 1 a
 # fatal error, 2 survivors, 4 timeouts, 8 suspicious mutants. The last three
@@ -61,12 +65,18 @@ def end_group(proc: subprocess.Popen) -> None:
         if not group_is_alive(proc.pid):
             return
         time.sleep(0.05)
+    # Not reproduced. Whatever is left may still write, so the caller must not
+    # take the files for settled; zombies that nobody reaps look the same.
+    raise GroupStillThere(
+        f"process group {proc.pid} was killed and is still there after {GROUP_EXIT_CHECKS} looks; "
+        "a file it works on may change again, check `git status`")
 
 
 def run_group(argv: list[str], cwd: Path, limit: int) -> tuple[int, str]:
     """Run a command as the leader of a process group; return its exit status and what it printed."""
     # The whole group is ended on every way out, a timeout and an interrupt
-    # included, before the caller looks at the files the command works on.
+    # included, before the caller looks at the files the command works on. A
+    # group that will not go is an error of its own (`GroupStillThere`).
     with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit -- argv from the caller, no shell
         argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
     ) as proc:

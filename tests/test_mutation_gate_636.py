@@ -143,7 +143,7 @@ def test_a_mutmut_that_did_not_finish_stops_the_gate(checkout, monkeypatch, stat
 
 @pytest.mark.parametrize("status", [0, 2, 4, 8, 14])
 def test_survivors_timeouts_and_suspicious_mutants_are_results(checkout, monkeypatch, status):
-    """mutmut reports them in its exit status too; that is not a failure of the run."""
+    """Their bits in mutmut's exit status say what a whole run found, not that it failed."""
     _play(monkeypatch, mutation_gate, _results(checkout, ok_killed=3, bad_survived=1)).status = status
     assert mutation_gate._run_one(SOURCE, TESTS) == (1, 4)
 
@@ -228,15 +228,23 @@ def test_the_gate_gets_the_exit_status_of_mutmut_and_both_of_its_streams(checkou
     assert mutation_gate._mutmut(SOURCE, "runner") == (6, "to stdout\nto stderr\n")
 
 
+@pytest.fixture(name="group_looks")
+def _group_looks(monkeypatch):
+    """Script what a killed group looks like at each look; no real waiting. Returns the looks and the naps."""
+    def install(alive: list[bool]):
+        answers = iter(alive)
+        asked, naps = [], []
+        monkeypatch.setattr(mutmut_process, "GROUP_EXIT_CHECKS", 4)
+        monkeypatch.setattr(mutmut_process, "group_is_alive", lambda group: asked.append(group) or next(answers))
+        monkeypatch.setattr(mutmut_process, "time", SimpleNamespace(sleep=naps.append))
+        return asked, naps
+    return install
+
+
 @_POSIX
-@pytest.mark.parametrize(("alive", "looks"), [([True, True, False], 3), ([True] * 9, 4)])
-def test_a_killed_group_is_waited_for_until_it_is_gone_but_not_for_ever(monkeypatch, alive, looks):
+def test_a_killed_group_is_waited_for_until_it_is_gone(group_looks):
     """A killed process finishes the write it was in, so the file is not put back while one is left."""
-    answers = iter(alive)
-    asked, naps = [], []
-    monkeypatch.setattr(mutmut_process, "GROUP_EXIT_CHECKS", 4)
-    monkeypatch.setattr(mutmut_process, "group_is_alive", lambda group: asked.append(group) or next(answers))
-    monkeypatch.setattr(mutmut_process, "time", SimpleNamespace(sleep=naps.append))
+    asked, naps = group_looks([True, True, False])
 
     command = [sys.executable, "-c", "pass"]
     with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
@@ -244,29 +252,49 @@ def test_a_killed_group_is_waited_for_until_it_is_gone_but_not_for_ever(monkeypa
     ) as proc:
         mutmut_process.end_group(proc)
 
-    assert asked == [proc.pid] * looks
-    assert naps == [0.05] * sum(alive[:looks])
+    assert asked == [proc.pid] * 3
+    assert naps == [0.05, 0.05]
+
+
+_MUTATES_AND_EXITS = f"""
+pathlib.Path({SOURCE!r}).write_text("VALUE = 2\\n")
+"""
 
 
 @_POSIX
-@pytest.mark.parametrize(
-    ("answer", "alive"),
-    [(None, True), (ProcessLookupError(), False), (PermissionError(), False)],
-)
-def test_a_group_with_nothing_left_to_run_is_gone(monkeypatch, answer, alive):
+def test_a_group_that_will_not_go_stops_the_gate_and_the_file_is_put_back(checkout, fake_mutmut, group_looks):
+    """Whatever is left may write again: that is an error, and a mutant left in the file would be no better."""
+    fake_mutmut(_MUTATES_AND_EXITS)
+    asked, naps = group_looks([True] * 9)
+
+    with pytest.raises(mutmut_process.GroupStillThere) as stopped:
+        mutation_gate._mutmut(SOURCE, "runner")
+
+    assert "is still there after 4 looks" in str(stopped.value)
+    assert (len(asked), naps) == (4, [0.05] * 4)
+    assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL
+
+
+@_POSIX
+@pytest.mark.parametrize("answer", [ProcessLookupError(), PermissionError()])
+def test_a_group_with_nothing_left_to_run_is_gone(monkeypatch, answer):
     """Linux says "no such process"; macOS says "not permitted" when only zombies are left."""
     def killpg(_group, _signal):
-        if answer is not None:
-            raise answer
+        raise answer
 
     monkeypatch.setattr(os, "killpg", killpg)
-    monkeypatch.setattr(mutmut_process, "GROUP_EXIT_CHECKS", 2)
-    monkeypatch.setattr(mutmut_process, "time", SimpleNamespace(sleep=lambda _seconds: None))
     waited = []
 
-    assert mutmut_process.group_is_alive(4242) is alive
+    assert mutmut_process.group_is_alive(4242) is False
     mutmut_process.end_group(SimpleNamespace(pid=4242, wait=lambda: waited.append("leader")))
     assert waited == ["leader"]
+
+
+@_POSIX
+def test_a_group_that_takes_the_signal_is_alive(monkeypatch):
+    monkeypatch.setattr(os, "killpg", lambda _group, _signal: None)
+
+    assert mutmut_process.group_is_alive(4242) is True
 
 
 def test_where_there_are_no_process_groups_the_one_process_is_ended(monkeypatch):
