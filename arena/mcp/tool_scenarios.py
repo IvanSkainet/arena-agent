@@ -61,11 +61,14 @@ def _text_err(msg: str, *, status: int = 500, hint: str = "") -> dict[str, Any]:
 # (#624), so the 404 of these tools says what to call before them.
 _FLIGHT_RECORD_TOOLS = frozenset({"scenario.record", "scenario.records", "scenario.flight_report"})
 SMALLEST_SCENARIO_SOURCE = '{"steps": [{"return": "ad-hoc session"}]}'
+# `overwrite` false: scenario.save replaces the steps of a saved scenario by
+# default, and the name may have been saved by someone else since the 404.
 _SAVE_FIRST_HINT = (
     "A flight record belongs to a saved scenario. Save one under this name first: "
-    "scenario.save with `name` and `source`; the smallest source is "
+    "scenario.save with `name`, `source` and `overwrite` false; the smallest source is "
     + SMALLEST_SCENARIO_SOURCE
-    + ". scenario.list shows the names that are saved."
+    + ". An answer that the scenario already exists means it was saved in the meantime: "
+    "it is kept, and the record can be made. scenario.list shows the names that are saved."
 )
 
 

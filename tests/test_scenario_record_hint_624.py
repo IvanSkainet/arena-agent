@@ -9,6 +9,7 @@ from arena.mcp.tool_scenarios import SMALLEST_SCENARIO_SOURCE, _text_err, handle
 
 FLIGHT_RECORD_TOOLS = ("scenario.record", "scenario.records", "scenario.flight_report")
 OTHER_TOOLS_THAT_TAKE_A_NAME = ("scenario.get", "scenario.preview")
+AS_THE_HINT_SAYS = {"source": SMALLEST_SCENARIO_SOURCE, "overwrite": False}
 
 
 def _call(tool: str, arguments: dict) -> dict:
@@ -36,7 +37,7 @@ def test_following_the_hint_makes_the_record(home):
     refused = _call("scenario.record", {"name": "minecraft-session-1", "title": "Session 1"})
     assert refused["ok"] is False
 
-    saved = _call("scenario.save", {"name": "minecraft-session-1", "source": SMALLEST_SCENARIO_SOURCE})
+    saved = _call("scenario.save", {**AS_THE_HINT_SAYS, "name": "minecraft-session-1"})
     assert saved["ok"] is True, saved
 
     made = _call("scenario.record", {"name": "minecraft-session-1", "title": "Session 1", "worked": ["attach"]})
@@ -62,10 +63,40 @@ def test_the_hint_is_these_words(home):
     assert SMALLEST_SCENARIO_SOURCE == '{"steps": [{"return": "ad-hoc session"}]}'
     assert out["hint"] == (
         "A flight record belongs to a saved scenario. Save one under this name first: "
-        "scenario.save with `name` and `source`; the smallest source is "
+        "scenario.save with `name`, `source` and `overwrite` false; the smallest source is "
         '{"steps": [{"return": "ad-hoc session"}]}'
-        ". scenario.list shows the names that are saved."
+        ". An answer that the scenario already exists means it was saved in the meantime: "
+        "it is kept, and the record can be made. scenario.list shows the names that are saved."
     )
+
+
+def _steps(name: str) -> list:
+    return [step["return"] for step in _call("scenario.get", {"name": name})["doc"]["steps"]]
+
+
+def test_a_scenario_saved_in_the_meantime_is_kept_when_the_hint_is_followed(home):
+    """Between the 404 and the save someone else may take the name; their steps stay."""
+    name = "minecraft-session-1"
+    assert "`overwrite` false" in _call("scenario.record", {"name": name})["hint"]
+    theirs = '{"steps": [{"return": "theirs, one"}, {"return": "theirs, two"}]}'
+    assert _call("scenario.save", {"name": name, "source": theirs})["ok"] is True
+
+    saved = _call("scenario.save", {**AS_THE_HINT_SAYS, "name": name})
+
+    assert saved == {"ok": False, "status": 400,
+                     "error": "invalid scenario: scenario 'minecraft-session-1' already exists (overwrite=False)"}
+    assert _steps(name) == ["theirs, one", "theirs, two"]
+    assert _call("scenario.record", {"name": name, "title": "Session 1"})["ok"] is True
+
+
+def test_the_save_the_hint_warns_about_would_replace_the_steps(home):
+    """Why the hint says `overwrite` false: without it the save replaces what is there."""
+    name = "minecraft-session-1"
+    assert _call("scenario.save", {"name": name, "source": '{"steps": [{"return": "theirs"}]}'})["ok"] is True
+
+    assert _call("scenario.save", {"name": name, "source": SMALLEST_SCENARIO_SOURCE})["ok"] is True
+
+    assert _steps(name) == ["ad-hoc session"]
 
 
 @pytest.mark.parametrize("tool", FLIGHT_RECORD_TOOLS)
