@@ -17,13 +17,14 @@ from __future__ import annotations
 import asyncio
 import errno
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import quote
 
 import pytest
 
 from arena.files import sandbox
 from arena.files.sandbox import TOO_LONG_ERROR, resolve_home_path
+from arena.resources import mission_identifier
 from arena.resources.mission_identifier import NAME_MAX_UNITS
 from tests._live_bridge import auth_header, error_type_of, json_payload, running_client
 
@@ -104,7 +105,7 @@ def _resolved(home: Path, target: str) -> tuple:
 
 @pytest.mark.parametrize("shape", ["last component", "directory component", "under a missing parent"])
 def test_a_name_over_the_limit_is_refused_with_the_reason(tmp_path: Path, shape: str) -> None:
-    """The components are measured, so the answer does not wait for the filesystem."""
+    """Also under a parent that is not there, where the filesystem itself would only say "not found"."""
     assert _resolved(tmp_path, TOO_LONG[shape]) == (None, TOO_LONG_ERROR, 400)
 
 
@@ -113,12 +114,220 @@ def test_a_name_at_the_limit_is_a_path_like_any_other(tmp_path: Path) -> None:
     assert _resolved(tmp_path, AT_THE_LIMIT) == (tmp_path / AT_THE_LIMIT, None, 200)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="NTFS counts UTF-16 units: 128 of them is a short name there")
-def test_the_limit_is_counted_in_bytes_where_the_filesystem_counts_bytes(tmp_path: Path) -> None:
-    """128 characters of two bytes each are 256 bytes, one over."""
-    wide = "\u00e9" * 128
+# --- the filesystem is asked, not a count (review of #660) -----------------
+#
+# The first version counted 255 bytes a name. That refused names the
+# filesystem takes: 200 bytes that are not text are 200 bytes on disk and 600
+# in the count. Which names a host takes is the host's to say, so each test
+# below first asks the filesystem and then expects the resolver to agree.
+NAMES = {
+    "ascii 255": "a" * 255,
+    "ascii 256": "a" * 256,
+    "two-byte letters, 128": "\u00e9" * 128,
+    "cjk 85, 255 bytes": "\u4e2d" * 85,
+    "cjk 86, 258 bytes": "\u4e2d" * 86,
+    "cjk 100": "\u4e2d" * 100,
+    "emoji 63, 252 bytes": "\U0001f600" * 63,
+    "emoji 64, 256 bytes": "\U0001f600" * 64,
+    "bytes that are not text, 200": "\udc80" * 200,
+    "bytes that are not text, 255": "\udc80" * 255,
+    "bytes that are not text, 256": "\udc80" * 256,
+}
+COUNTED_ON_WINDOWS = pytest.mark.skipif(os.name == "nt", reason="on Windows the names are counted, not asked about")
+NEEDS_LINKS = pytest.mark.skipif(os.name == "nt", reason="making a link needs a privilege on Windows")
+REFUSED = (None, TOO_LONG_ERROR, 400)
 
-    assert _resolved(tmp_path, wide) == (None, TOO_LONG_ERROR, 400)
+
+def _the_filesystem_refuses(directory: Path, name: str) -> bool:
+    """Whether this host refuses to make a file of this name for its length; other refusals skip the test."""
+    probe = directory / "asked-650"
+    probe.mkdir()
+    try:
+        (probe / name).write_bytes(b"")
+    except OSError as exc:
+        if exc.errno != errno.ENAMETOOLONG:
+            pytest.skip(f"this filesystem refuses the name for another reason: errno {exc.errno} ({exc.strerror})")
+        return True
+    return False
+
+
+@COUNTED_ON_WINDOWS
+@pytest.mark.parametrize("label", list(NAMES))
+def test_the_resolver_refuses_the_names_the_filesystem_refuses_and_no_others(tmp_path: Path, label: str) -> None:
+    name = NAMES[label]
+    refused = _the_filesystem_refuses(tmp_path, name)
+
+    # The message of a failure names the place, not the name: a name of bytes
+    # that are not text, printed as it is, is output that is not UTF-8, and
+    # mutmut 2.5.1 stops reading there and never ends (measured on this file).
+    places = {"alone": name, "under a missing directory": "missing-650/" + name}
+    places["a directory under a missing one"] = "missing-650/deeper/" + name + "/f.txt"
+    for place, target in places.items():
+        assert _resolved(tmp_path, target) == (REFUSED if refused else (tmp_path / target, None, 200)), place
+
+
+# `_component_units` is the count mission names are checked with (#286); the
+# first version of this change used it for paths. Asked in the review: is its
+# unit the unit of macOS? This says what the host of the run says.
+@COUNTED_ON_WINDOWS
+@pytest.mark.parametrize("label", [label for label in NAMES if "not text" not in label])
+def test_what_the_count_of_mission_names_says_about_this_filesystem(tmp_path: Path, label: str) -> None:
+    name = NAMES[label]
+    refused = _the_filesystem_refuses(tmp_path, name)
+    counted_as_too_long = mission_identifier._component_units(name) > NAME_MAX_UNITS
+
+    if counted_as_too_long != refused:
+        verdict = "refuses" if refused else "takes"
+        pytest.xfail(f"measured: this filesystem {verdict} {label!r}; the count for mission names says the opposite")
+
+
+def test_the_names_are_asked_about_in_the_nearest_directory_that_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every question to the filesystem, in order: the path, its parents up to one that exists, each name there."""
+    there = tmp_path / "there"
+    there.mkdir()
+    asked: list[Path] = []
+    lstat = os.lstat
+
+    def recording(path: Path) -> os.stat_result:
+        asked.append(path)
+        return lstat(path)
+
+    monkeypatch.setattr(sandbox.os, "lstat", recording)
+
+    assert sandbox._too_long_for_the_filesystem(there / "m1" / "m2" / "f") is False
+    up = [there / "m1" / "m2" / "f", there / "m1" / "m2", there / "m1", there]
+    assert asked == [*up, there / "m1", there / "m2", there / "f"]
+
+
+def test_a_path_that_is_there_is_asked_about_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[Path] = []
+    lstat = os.lstat
+
+    def recording(path: Path) -> os.stat_result:
+        asked.append(path)
+        return lstat(path)
+
+    monkeypatch.setattr(sandbox.os, "lstat", recording)
+
+    assert sandbox._too_long_for_the_filesystem(tmp_path) is False
+    assert asked == [tmp_path]
+
+
+def test_a_filesystem_that_knows_no_directory_at_all_still_gets_an_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk up has an end whatever `lstat` says on the way."""
+    def nothing_is_there(path: Path) -> None:
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(path))
+
+    monkeypatch.setattr(sandbox.os, "lstat", nothing_is_there)
+
+    assert sandbox._too_long_for_the_filesystem(tmp_path / "a" / "b") is False
+    assert sandbox._too_long_for_the_filesystem(Path("only-a-name-650")) is False
+
+
+def test_what_lstat_says_is_read_as_its_errno(tmp_path: Path) -> None:
+    assert sandbox._lstat_errno(tmp_path) is None
+    assert sandbox._lstat_errno(tmp_path / "absent-650") == errno.ENOENT
+
+
+@NEEDS_LINKS
+def test_a_path_that_a_link_makes_long_is_refused_though_it_resolves_to_a_short_one(tmp_path: Path) -> None:
+    """The path as asked is what the later checks hand to the filesystem, so it is asked about too."""
+    os.symlink(".", tmp_path / "s")
+    around = "s/" * 2100 + "f.txt"
+
+    assert (tmp_path / around).resolve() == tmp_path / "f.txt"
+    assert _resolved(tmp_path, around) == REFUSED
+
+
+# A link inside the root to a name that is too long: `lstat` of the link is
+# fine, and following it is what raised in the validators (review of #660;
+# over HTTP download, view, edit and create answered 500).
+LINK_TARGETS = {"a long name": "b" * 300, "a long name under a missing parent": "missing-650/" + "b" * 300}
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("leads_to", list(LINK_TARGETS))
+def test_a_link_to_a_name_that_is_too_long_is_refused(tmp_path: Path, leads_to: str) -> None:
+    os.symlink(LINK_TARGETS[leads_to], tmp_path / "link-650")
+
+    assert _resolved(tmp_path, "link-650") == REFUSED
+
+
+@NEEDS_LINKS
+def test_a_link_to_a_usable_name_is_a_path_like_any_other(tmp_path: Path) -> None:
+    (tmp_path / "present-650.txt").write_text("x", encoding="utf-8")
+    os.symlink("present-650.txt", tmp_path / "to-a-file-650")
+    os.symlink("absent-650.txt", tmp_path / "to-nothing-650")
+
+    assert _resolved(tmp_path, "to-a-file-650") == (tmp_path / "to-a-file-650", None, 200)
+    assert _resolved(tmp_path, "to-nothing-650") == (tmp_path / "to-nothing-650", None, 200)
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("endpoint", PATH_ENDPOINTS, ids=ROUTES)
+def test_a_link_to_a_name_that_is_too_long_is_a_400_on_every_route(tmp_path: Path, endpoint: tuple) -> None:
+    method, route, fields = endpoint
+    body = _body(route, fields, "link-650")
+    asyncio.run(_link_is_refused(tmp_path, method, route.replace("{path}", "link-650"), body))
+
+
+async def _link_is_refused(tmp_path: Path, method: str, route: str, body: dict | None) -> None:
+    async with running_client(tmp_path, TOKEN) as client:
+        os.symlink("b" * 300, tmp_path / "link-650")
+        response = await client.request(method, route, headers=auth_header(TOKEN), json=body)
+        payload = await json_payload(response)
+
+    assert (response.status, payload) == (400, {"ok": False, "error": TOO_LONG_ERROR})
+
+
+# --- Windows: the names are counted ----------------------------------------
+#
+# NTFS takes 255 UTF-16 units a name, and does not answer ENAMETOOLONG for a
+# longer one. The count is a function of the path alone, so it runs anywhere.
+
+@pytest.fixture(name="counting_as_windows")
+def _counting_as_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox, "_on_windows", lambda: True)
+    monkeypatch.setattr(mission_identifier, "_on_windows", lambda: True)
+
+
+@pytest.mark.usefixtures("counting_as_windows")
+def test_on_windows_a_name_is_counted_in_utf16_units() -> None:
+    at_the_limit = "\U0001f600" * 127 + "x"
+    one_over = "\U0001f600" * 128
+
+    assert sandbox._a_name_is_over_the_count(PureWindowsPath("C:/dir") / at_the_limit / "f.txt") is False
+    assert sandbox._a_name_is_over_the_count(PureWindowsPath("C:/dir") / one_over / "f.txt") is True
+    assert sandbox._a_name_is_over_the_count(PureWindowsPath("C:/") / one_over) is True
+
+
+@pytest.mark.usefixtures("counting_as_windows")
+def test_the_server_and_share_of_a_unc_path_are_not_a_name() -> None:
+    anchor = "//" + "s" * 200 + "/" + "h" * 80
+
+    assert len(PureWindowsPath(anchor + "/f.txt").anchor) > NAME_MAX_UNITS
+    assert sandbox._a_name_is_over_the_count(PureWindowsPath(anchor + "/f.txt")) is False
+    assert sandbox._a_name_is_over_the_count(PureWindowsPath(anchor + "/" + ONE_OVER)) is True
+
+
+def test_a_path_with_no_anchor_has_its_first_name_counted() -> None:
+    assert sandbox._a_name_is_over_the_count(PurePosixPath(ONE_OVER) / "f.txt") is True
+    assert sandbox._a_name_is_over_the_count(PurePosixPath(AT_THE_LIMIT) / "f.txt") is False
+    assert sandbox._a_name_is_over_the_count(PurePosixPath("/") / ONE_OVER) is True
+
+
+def test_the_count_refuses_on_windows_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a filesystem that refuses nothing, only the count is left; off Windows it is not asked."""
+    monkeypatch.setattr(sandbox.os, "lstat", lambda path: None)
+    assert sandbox._too_long_for_the_filesystem(tmp_path / ONE_OVER) is False
+
+    monkeypatch.setattr(sandbox, "_on_windows", lambda: True)
+    assert sandbox._too_long_for_the_filesystem(tmp_path / ONE_OVER) is True
+    assert sandbox._too_long_for_the_filesystem(tmp_path / AT_THE_LIMIT) is False
 
 
 @ONE_LIMIT_FOR_A_PATH

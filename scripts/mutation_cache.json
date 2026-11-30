@@ -290,7 +290,7 @@
    "total": 92
   },
   "arena/files/sandbox.py": {
-   "fingerprint": "34bef61334b0bed3f5a2a6fd983512af58a3240bfa88013addd8d2ee6b20f78e",
+   "fingerprint": "64fdd493635298e2527f00052ac52d7264933c0361425f5bab00831c37e931a1",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
@@ -308,7 +308,7 @@
     "tests/test_write_is_not_code_execution.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 251
+   "total": 260
   },
   "arena/governance/benchmark_runner.py": {
    "fingerprint": "fb46d1ec7b7cdfa570cd1500967cbada53821e492fdaa643c088ff51562df37c",

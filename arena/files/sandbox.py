@@ -68,10 +68,10 @@ from __future__ import annotations
 
 import errno
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from arena.home import agent_home
-from arena.resources.mission_identifier import NAME_MAX_UNITS, _component_units
+from arena.resources.mission_identifier import NAME_MAX_UNITS, _component_units, _on_windows
 
 
 def jail_roots(home: Path, root: Path, extra_roots: tuple[Path, ...] | None = None) -> tuple[Path, ...]:
@@ -126,28 +126,49 @@ TOO_LONG_ERROR = "path is not a usable path (a name in it, or the whole path, is
 # `Path.exists()` and `Path.is_file()` answer False for a path that is not
 # there and raise `OSError: [Errno 36] File name too long` for one that cannot
 # be there, so every validator below that asks them turned such a request into
-# a 500 (#650). Two lengths are refused, and each was measured:
+# a 500 (#650). The filesystem is asked, because the limit and the unit it is
+# counted in are the filesystem's: bytes on ext4, something else elsewhere,
+# and a name of bytes that are not text is one byte each on disk whatever its
+# length as a string (review of #660: a fixed count of 255 refused names the
+# filesystem takes).
 #
-# * one component over the limit of a file name. The filesystem only says so
-#   when it reaches that component; under a parent that does not exist yet it
-#   answers "not found", and the refusal then arrives from `mkdir` or the
-#   write. So the components are measured here, in the unit the local
-#   filesystem counts in, as mission names are since #286.
-# * the whole path over the limit of a path, with every component short. That
-#   limit differs by platform, so the filesystem is asked.
+# * `lstat` of the path answers for the whole path and for every name whose
+#   parent exists.
+# * Under a parent that does not exist the filesystem says "not found" and
+#   nothing about the names after it; create and upload then accepted the path
+#   and failed in `mkdir` or the write. Each of those names is asked about in
+#   the nearest directory that does exist, which is where it would be made.
 #
-# Any other answer of `lstat` is not this function's: a path that is not there,
-# or one that may not be looked at, goes on to the checks that already decide
-# about it.
-def _too_long_for_the_filesystem(target_path: Path) -> bool:
+# On Windows the refusal of a long name does not come as `ENAMETOOLONG`, so
+# there the names are counted, in the UTF-16 units NTFS counts in. The anchor
+# (a drive, or the server and share of a UNC path) is not a name.
+#
+# Any other answer of `lstat` is not this function's: a path that may not be
+# looked at goes on to the checks that already decide about it.
+def _too_long_for_the_filesystem(path: Path) -> bool:
     """Whether the filesystem refuses this path for its length."""
-    if any(_component_units(part) > NAME_MAX_UNITS for part in target_path.parts):
+    if _on_windows() and _a_name_is_over_the_count(path):
         return True
+    answer = _lstat_errno(path)
+    if answer != errno.ENOENT:
+        return answer == errno.ENAMETOOLONG
+    base = next((parent for parent in path.parents if _lstat_errno(parent) != errno.ENOENT), path.parent)
+    return any(_lstat_errno(base / name) == errno.ENAMETOOLONG for name in path.relative_to(base).parts)
+
+
+def _a_name_is_over_the_count(path: PurePath) -> bool:
+    """Whether a name in this path, the anchor apart, is longer than a name may be."""
+    names = path.parts[1:] if path.anchor else path.parts
+    return any(_component_units(name) > NAME_MAX_UNITS for name in names)
+
+
+def _lstat_errno(path: Path) -> int | None:
+    """The errno `lstat` refuses this path with; None when it does not refuse."""
     try:
-        os.lstat(target_path)
+        os.lstat(path)
     except OSError as exc:
-        return exc.errno == errno.ENAMETOOLONG
-    return False
+        return exc.errno
+    return None
 
 
 def resolve_home_path(
@@ -179,7 +200,9 @@ def resolve_home_path(
         return None, f"path is not a usable path ({type(exc).__name__})", 400
     if not inside:
         return None, OUTSIDE_ROOTS_ERROR, 403
-    if _too_long_for_the_filesystem(target_path):
+    # The path as it was asked for, and the one its links lead to: a link to
+    # a name that is too long passes the first and fails every later check.
+    if _too_long_for_the_filesystem(target_path) or _too_long_for_the_filesystem(resolved):
         return None, TOO_LONG_ERROR, 400
     return target_path, None, 200
 
