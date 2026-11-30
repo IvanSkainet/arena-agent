@@ -43,11 +43,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,24 +68,89 @@ CACHE = ROOT / ".mutmut-cache"
 BASELINE_FAILED = "Tests don't run cleanly without mutations"
 
 
-def _mutmut(source: str, runner: str) -> str:
-    """Run mutmut on one file and return what it printed."""
+# How long one file may take, and how often a killed group is looked at,
+# 0.05 s apart, before the gate stops waiting for it to be gone.
+LIMIT_SECONDS = 1800
+GROUP_EXIT_CHECKS = 200
+
+# mutmut 2.5.1 builds its exit status from bits (`compute_exit_code`): 1 a
+# fatal error, 2 survivors, 4 timeouts, 8 suspicious mutants. The last three
+# are what a whole run found.
+RESULT_BITS = 2 | 4 | 8
+
+
+# What `os.killpg` raises for a group with nothing left to run. macOS answers
+# "not permitted" for a group in which only zombies are left; Linux answers
+# "no such process" once they are reaped. The macOS half is from its reports,
+# not measured here: the gate is run on Linux.
+_GROUP_IS_GONE = (ProcessLookupError, PermissionError)
+
+
+def _group_is_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except _GROUP_IS_GONE:
+        return False
+    return True
+
+
+def _end_group(proc: subprocess.Popen) -> None:
+    """Kill what is left of the process group `proc` leads and wait until it is gone."""
+    if not hasattr(os, "killpg"):  # Windows: no group to signal; end the one process
+        proc.kill()
+        return
+    with contextlib.suppress(*_GROUP_IS_GONE):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+    # A killed process still finishes the write it was in. Measured with the
+    # file put back at once: in 16 runs of 150 it was written again afterwards;
+    # with this wait, in none of 150.
+    for _ in range(GROUP_EXIT_CHECKS):
+        if not _group_is_alive(proc.pid):
+            return
+        time.sleep(0.05)
+
+
+def _run_group(argv: list[str], limit: int) -> tuple[int, str]:
+    """Run a command as the leader of a process group; return its exit status and what it printed."""
+    # mutmut tests its mutants in worker processes. Killed alone, as a timeout
+    # used to do, it leaves them running, and they go on writing mutants into
+    # the source file: measured on a small file, four more after the timeout,
+    # the last of them left on disk. So the whole group is ended, on every way
+    # out, before the caller looks at the file.
+    with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit -- fixed argv, no shell
+        argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=limit)
+        finally:
+            _end_group(proc)
+    return proc.returncode, (out or "") + (err or "")
+
+
+def _mutmut(source: str, runner: str) -> tuple[int, str]:
+    """Run mutmut on one file; return its exit status and what it printed."""
     # mutmut changes the file in place and puts it back afterwards. A timeout
     # or an interrupt leaves the mutant on disk, and the next run would then
     # measure, and fingerprint, the mutant. The original bytes go back whatever
-    # happens. Not covered: this process being killed outright.
+    # happens, once nothing mutmut started is left to write to the file. Not
+    # covered: this process being killed outright.
     target = ROOT / source
     original = target.read_bytes()
+    argv = ["mutmut", "run", "--paths-to-mutate", source, "--runner", runner, "--no-progress"]
     try:
-        proc = subprocess.run(  # nosec B603,B607 -- fixed argv, no shell
-            ["mutmut", "run", "--paths-to-mutate", source,
-             "--runner", runner, "--no-progress"],
-            cwd=ROOT, capture_output=True, text=True, timeout=1800,
-        )
+        return _run_group(argv, LIMIT_SECONDS)
     finally:
         if target.read_bytes() != original:
             target.write_bytes(original)
-    return (proc.stdout or "") + (proc.stderr or "")
+
+
+def _did_not_finish(status: int) -> bool:
+    """Whether mutmut's exit status says its results are not those of a whole run."""
+    # Anything outside the result bits: the fatal-error bit, a status mutmut
+    # does not have, and a negative one (killed by a signal), which as a
+    # Python integer has every higher bit set.
+    return bool(status & ~RESULT_BITS)
 
 
 def _counts() -> dict[str, int]:
@@ -100,7 +169,7 @@ def _run_one(source: str, tests: tuple[str, ...]) -> tuple[int, int]:
         raise SystemExit(f"FAIL-CLOSED: guarding tests missing for {source}: {missing}")
 
     CACHE.unlink(missing_ok=True)
-    printed = _mutmut(source, f"{RUNNER} " + " ".join(tests))
+    status, printed = _mutmut(source, f"{RUNNER} " + " ".join(tests))
     if BASELINE_FAILED in printed:
         # The runner reports every failure as "caught". If the tests fail
         # with no mutant at all, every mutant would look caught.
@@ -111,11 +180,24 @@ def _run_one(source: str, tests: tuple[str, ...]) -> tuple[int, int]:
     if not CACHE.exists():
         sys.stderr.write(printed[-4000:])
         raise SystemExit(f"FAIL-CLOSED: mutmut produced no results for {source}")
+    if _did_not_finish(status):
+        # A run that died half way leaves the mutants it tested as "killed"
+        # and the rest as "untested": that would read as no survivors.
+        sys.stderr.write(printed[-4000:])
+        raise SystemExit(
+            f"FAIL-CLOSED: mutmut ended with exit status {status} for {source}, "
+            "so what it left behind is not the result of a whole run.")
+    return _survived_and_total(source, _counts())
 
-    counts = _counts()
+
+def _survived_and_total(source: str, counts: dict[str, int]) -> tuple[int, int]:
+    """Read (survived, total) out of mutmut's counts; refuse counts that show nothing."""
     total = sum(counts.values())
     if total == 0:
         raise SystemExit(f"FAIL-CLOSED: zero mutants generated for {source}")
+    if counts.get("untested", 0):
+        raise SystemExit(
+            f"FAIL-CLOSED: {counts['untested']} of {total} mutants of {source} were never tested.")
     if counts.get("ok_killed", 0) == 0:
         raise SystemExit(
             f"FAIL-CLOSED: nothing was killed in {source}. The listed tests "

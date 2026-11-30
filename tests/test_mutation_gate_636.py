@@ -1,9 +1,11 @@
 """#636: what the gate hands to mutmut, and what it does when mutmut goes wrong."""
 from __future__ import annotations
 
+import os
 import sqlite3
-import subprocess  # nosec B404 -- only its TimeoutExpired is used; nothing is run
+import subprocess  # nosec B404 -- its TimeoutExpired, and a stand-in for mutmut written by this file
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,12 +31,18 @@ class _Mutmut:
         self.commands: list[list[str]] = []
         self.part = part
         self.printed = printed
+        self.status = 0
 
     def run(self, argv, **_kwargs):
         self.commands.append(list(argv))
         if self.part is not None:
             self.part()
-        return SimpleNamespace(stdout=self.printed, stderr="", returncode=0)
+        return SimpleNamespace(stdout=self.printed, stderr="", returncode=self.status)
+
+    def group(self, argv, _limit):
+        """The gate's way of running it: the exit status and what was printed."""
+        done = self.run(argv)
+        return done.returncode, done.stdout
 
     def runner(self) -> str:
         (command,) = self.commands
@@ -66,7 +74,10 @@ def _results(root: Path, **statuses: int):
 
 def _play(monkeypatch, script, part=None, printed: str = "") -> _Mutmut:
     mutmut = _Mutmut(part, printed)
-    monkeypatch.setattr(script, "subprocess", mutmut)
+    if script is mutation_gate:
+        monkeypatch.setattr(script, "_run_group", mutmut.group)
+    else:
+        monkeypatch.setattr(script, "subprocess", mutmut)
     return mutmut
 
 
@@ -100,7 +111,11 @@ def test_tests_that_fail_on_the_unchanged_file_stop_the_gate(checkout, monkeypat
 
 @pytest.mark.parametrize(
     ("statuses", "said"),
-    [({}, "zero mutants generated"), ({"bad_survived": 2}, "nothing was killed")],
+    [
+        ({}, "zero mutants generated"),
+        ({"bad_survived": 2}, "nothing was killed"),
+        ({"ok_killed": 3, "untested": 16}, "16 of 19 mutants of pkg.py were never tested"),
+    ],
 )
 def test_results_that_show_nothing_stop_the_gate(checkout, monkeypatch, statuses, said):
     _play(monkeypatch, mutation_gate, _results(checkout, **statuses))
@@ -114,6 +129,22 @@ def test_no_results_at_all_stop_the_gate(checkout, monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         mutation_gate._run_one(SOURCE, TESTS)
     assert "produced no results" in str(stopped.value)
+
+
+@pytest.mark.parametrize("status", [-15, -9, -2, 1, 3, 16, 137])
+def test_a_mutmut_that_did_not_finish_stops_the_gate(checkout, monkeypatch, status):
+    """Killed by a signal, a fatal error, or a status mutmut 2.5.1 does not have: the results are partial."""
+    _play(monkeypatch, mutation_gate, _results(checkout, ok_killed=3)).status = status
+    with pytest.raises(SystemExit) as stopped:
+        mutation_gate._run_one(SOURCE, TESTS)
+    assert f"exit status {status} for pkg.py" in str(stopped.value)
+
+
+@pytest.mark.parametrize("status", [0, 2, 4, 8, 14])
+def test_survivors_timeouts_and_suspicious_mutants_are_results(checkout, monkeypatch, status):
+    """mutmut reports them in its exit status too; that is not a failure of the run."""
+    _play(monkeypatch, mutation_gate, _results(checkout, ok_killed=3, bad_survived=1)).status = status
+    assert mutation_gate._run_one(SOURCE, TESTS) == (1, 4)
 
 
 def test_a_missing_test_file_stops_the_gate_before_mutmut_is_run(checkout, monkeypatch):
@@ -134,6 +165,117 @@ def test_an_interrupted_run_does_not_leave_the_mutant_in_the_file(checkout, monk
     with pytest.raises(type(interruption)):
         mutation_gate._run_one(SOURCE, TESTS)
     assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL
+
+
+_POSIX = pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups: POSIX only")
+
+# A stand-in for the mutmut executable. Like mutmut it leaves the work to
+# another process, which keeps writing a mutant into the source file.
+_WORKER = """
+import pathlib, sys, time
+pathlib.Path("worker-started").write_text("yes")
+while True:
+    pathlib.Path(sys.argv[1]).write_text("VALUE = 2\\n")
+    time.sleep(0.01)
+"""
+_HANGS_WITH_A_WORKER = f"""
+subprocess.Popen([sys.executable, "-c", {_WORKER!r}, {SOURCE!r}])
+time.sleep(60)
+"""
+_PRINTS_AND_EXITS = """
+print("to stdout")
+print("to stderr", file=sys.stderr)
+sys.exit(6)
+"""
+
+
+@pytest.fixture(name="fake_mutmut")
+def _fake_mutmut(checkout, monkeypatch):
+    """Put an executable called `mutmut` first on PATH; it records its process group and plays `part`."""
+    def install(part: str):
+        bin_dir = checkout / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "mutmut.py").write_text(
+            "import os, pathlib, subprocess, sys, time\n"
+            f"pathlib.Path('group').write_text(str(os.getpgid(0)))\n{part}", encoding="utf-8")
+        launcher = bin_dir / "mutmut"
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{bin_dir / "mutmut.py"}"\n', encoding="utf-8")
+        launcher.chmod(0o700)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return install
+
+
+@_POSIX
+def test_after_a_timeout_nothing_mutmut_started_is_left_to_write_the_file(checkout, monkeypatch, fake_mutmut):
+    fake_mutmut(_HANGS_WITH_A_WORKER)
+    monkeypatch.setattr(mutation_gate, "LIMIT_SECONDS", 4)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        mutation_gate._mutmut(SOURCE, "runner")
+
+    assert (checkout / "worker-started").exists(), "the worker never ran, so this showed nothing"
+    assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL
+    assert not mutation_gate._group_is_alive(int((checkout / "group").read_text()))
+    time.sleep(0.2)
+    assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL, "something wrote the file after it was put back"
+
+
+@_POSIX
+def test_the_gate_gets_the_exit_status_of_mutmut_and_both_of_its_streams(checkout, fake_mutmut):
+    fake_mutmut(_PRINTS_AND_EXITS)
+
+    assert mutation_gate._mutmut(SOURCE, "runner") == (6, "to stdout\nto stderr\n")
+
+
+@_POSIX
+@pytest.mark.parametrize(("alive", "looks"), [([True, True, False], 3), ([True] * 9, 4)])
+def test_a_killed_group_is_waited_for_until_it_is_gone_but_not_for_ever(monkeypatch, alive, looks):
+    """A killed process finishes the write it was in, so the file is not put back while one is left."""
+    answers = iter(alive)
+    asked, naps = [], []
+    monkeypatch.setattr(mutation_gate, "GROUP_EXIT_CHECKS", 4)
+    monkeypatch.setattr(mutation_gate, "_group_is_alive", lambda group: asked.append(group) or next(answers))
+    monkeypatch.setattr(mutation_gate, "time", SimpleNamespace(sleep=naps.append))
+
+    command = [sys.executable, "-c", "pass"]
+    with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
+        command, start_new_session=True,
+    ) as proc:
+        mutation_gate._end_group(proc)
+
+    assert asked == [proc.pid] * looks
+    assert naps == [0.05] * sum(alive[:looks])
+
+
+@_POSIX
+@pytest.mark.parametrize(
+    ("answer", "alive"),
+    [(None, True), (ProcessLookupError(), False), (PermissionError(), False)],
+)
+def test_a_group_with_nothing_left_to_run_is_gone(monkeypatch, answer, alive):
+    """Linux says "no such process"; macOS says "not permitted" when only zombies are left."""
+    def killpg(_group, _signal):
+        if answer is not None:
+            raise answer
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    monkeypatch.setattr(mutation_gate, "GROUP_EXIT_CHECKS", 2)
+    monkeypatch.setattr(mutation_gate, "time", SimpleNamespace(sleep=lambda _seconds: None))
+    waited = []
+
+    assert mutation_gate._group_is_alive(4242) is alive
+    mutation_gate._end_group(SimpleNamespace(pid=4242, wait=lambda: waited.append("leader")))
+    assert waited == ["leader"]
+
+
+def test_where_there_are_no_process_groups_the_one_process_is_ended(monkeypatch):
+    """Windows: `os.killpg` does not exist there."""
+    monkeypatch.delattr(os, "killpg", raising=False)
+    ended = []
+
+    mutation_gate._end_group(SimpleNamespace(kill=lambda: ended.append("killed")))
+
+    assert ended == ["killed"]
 
 
 def test_a_result_measured_with_another_runner_is_another_result(checkout, monkeypatch):
