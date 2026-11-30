@@ -290,8 +290,8 @@
    "total": 92
   },
   "arena/files/sandbox.py": {
-   "fingerprint": "d8f958af80a7a478ef463f3161ab907a3bc9dd0c32bcdd22ab7953959d778ef5",
-   "reason": "sweep run 46293759480 on 7207d2d6: 244 killed",
+   "fingerprint": "dedf940a2a294cbfaea9626bad4a5413bf6c8d8dbd697b3bb5069246eb341115",
+   "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_bridge_self_protection.py",
@@ -300,6 +300,7 @@
     "tests/test_files_sandbox_v442_hardening.py",
     "tests/test_filewatch_jail.py",
     "tests/test_gate_survivors_630.py",
+    "tests/test_long_file_name_650.py",
     "tests/test_multiple_root_security.py",
     "tests/test_sandbox_symlink_security.py",
     "tests/test_unexpandable_path_290.py",
@@ -307,7 +308,7 @@
     "tests/test_write_is_not_code_execution.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 244
+   "total": 264
   },
   "arena/governance/benchmark_runner.py": {
    "fingerprint": "fb46d1ec7b7cdfa570cd1500967cbada53821e492fdaa643c088ff51562df37c",
