@@ -34,9 +34,9 @@ pytest-xdist==3.8.0
 execnet==2.1.2
 # Workflow contract tests parse GitHub Actions YAML; this must be direct so
 # importorskip cannot silently remove the security policy suite in CI.
-PyYAML==6.0.3
+PyYAML==6.0.4
 hypothesis==6.168.5
-ruff==0.17.5
+ruff==0.17.6
 # NOTE: mypy the PACKAGE is deliberately absent. It was installed by
 # every CI job and never executed once -- type checking is pyrefly's,
 # through scripts/quality_ratchet.py. Removed in v4.169.32.
@@ -56,7 +56,7 @@ pytest-timeout==2.4.0
 
 # Quality gates (informational first, then ratchet): types, dead code,
 # architecture contracts, packaging E2E.
-pyrefly==1.2.0
+pyrefly==1.5.0
 vulture==2.16
 import-linter==2.14
 build==1.6.1
