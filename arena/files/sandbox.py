@@ -123,28 +123,17 @@ def _validate_target(target: str, root: Path) -> tuple[Path, None] | tuple[None,
 TOO_LONG_ERROR = "path is not a usable path (a name in it, or the whole path, is too long)"
 
 
-# `Path.exists()` and `Path.is_file()` answer False for a path that is not
-# there and raise `OSError: [Errno 36] File name too long` for one that cannot
-# be there, so every validator below that asks them turned such a request into
-# a 500 (#650). The filesystem is asked, because the limit and the unit it is
-# counted in are the filesystem's: bytes on ext4, something else elsewhere,
-# and a name of bytes that are not text is one byte each on disk whatever its
-# length as a string (review of #660: a fixed count of 255 refused names the
-# filesystem takes).
-#
-# * `lstat` of the path answers for the whole path and for every name whose
-#   parent exists.
-# * Under a parent that does not exist the filesystem says "not found" and
-#   nothing about the names after it; create and upload then accepted the path
-#   and failed in `mkdir` or the write. Each of those names is asked about in
-#   the nearest directory that does exist, which is where it would be made.
-#
-# On Windows the refusal of a long name does not come as `ENAMETOOLONG`, so
-# there the names are counted, in the UTF-16 units NTFS counts in. The anchor
-# (a drive, or the server and share of a UNC path) is not a name.
-#
-# Any other answer of `lstat` is not this function's: a path that may not be
-# looked at goes on to the checks that already decide about it.
+# `Path.exists()` raises `OSError: [Errno 36] File name too long` for a path
+# that cannot be there, so every validator below that asks it turned such a
+# request into a 500 (#650). The filesystem is asked, because the limit and
+# its unit are the filesystem's (review of #660: a count of 255 bytes refused
+# names the filesystem takes). `lstat` of the path answers for the whole path
+# and for every name whose parent exists. Under a parent that does not exist
+# the filesystem only says "not found", so each name after it is asked about
+# in the nearest directory that does exist, which is where it would be made.
+# On Windows a long name is not refused as `ENAMETOOLONG`: there the names
+# are counted, in UTF-16 units, the anchor (a drive, the server and share of
+# a UNC path) apart. Any other answer of `lstat` is not this function's.
 def _too_long_for_the_filesystem(path: Path) -> bool:
     """Whether the filesystem refuses this path for its length."""
     if _on_windows() and _a_name_is_over_the_count(path):
@@ -200,11 +189,9 @@ def resolve_home_path(
         return None, f"path is not a usable path ({type(exc).__name__})", 400
     if not inside:
         return None, OUTSIDE_ROOTS_ERROR, 403
-    # A path that is off-limits is not asked about. What the filesystem says
-    # about a name under `.ssh` depends on what is there (with nothing in the
-    # way the name is "too long", with a file in the way it is "not a
-    # directory"), and the answer must not tell a caller which. Such a path
-    # goes on to the check that refuses it, whatever is there (review of #660).
+    # A path that is off-limits is not asked about: what the filesystem says
+    # about a name under `.ssh` depends on what is there, and the answer must
+    # not tell a caller that. The sensitivity check refuses it (review of #660).
     if _is_off_limits(target_path):
         return target_path, None, 200
     # The path as it was asked for, and the one its links lead to: a link to
@@ -425,9 +412,8 @@ def _off_limits_as(target_path: Path, home: Path) -> str | None:
     return None if hit is None else f"files under {hit}/"
 
 
-# For `resolve_home_path`, which must not ask the filesystem about a path the
-# sensitivity check is going to refuse. A path that cannot be examined is left
-# to that check: the watch answers it with a 400 of its own.
+# For `resolve_home_path`. A path that cannot be examined is left to the
+# sensitivity check that follows: the watch answers that with a 400 of its own.
 def _is_off_limits(target_path: Path) -> bool:
     """Whether the sensitivity check refuses this path."""
     try:
