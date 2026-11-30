@@ -11,6 +11,9 @@ from arena.desktop.kwin_window_action import kwin_window_action_via_script
 from arena.desktop.window_action_plans import PLANNED_ACTIONS, plan_window_action_geometry
 from arena.desktop.window_catalog import find_window_by_id, list_desktop_windows
 
+# The actions that hand `SetWindowPos` a rectangle (#622).
+_SETS_A_RECTANGLE = frozenset({"move", "resize", "move_resize"})
+
 
 async def perform_window_action(
     action: str,
@@ -120,7 +123,7 @@ async def perform_window_action(
         await asyncio.sleep(max(0, int(verify_timeout_ms or 1000)) / 1000.0)
         after_listing = await list_desktop_windows(desktop_exec=desktop_exec, detect_env=detect_env, kwin_windows_via_script=kwin_windows_via_script)
         after = find_window_by_id(list(after_listing.get("windows") or []), target_id)
-        window_rect = _rect_the_backend_set(backend, target_id)
+        window_rect = _rect_the_backend_set(backend, target_id, effective_action, (x, y, width, height))
         verified = _verify_action(action, before, _with_geometry(after, window_rect), x=x, y=y, width=width, height=height)
     planned = plan is not None
     return {
@@ -135,14 +138,22 @@ async def perform_window_action(
 
 
 
-def _rect_the_backend_set(backend: object, target_id: str) -> dict[str, Any] | None:
+def _rect_the_backend_set(backend: object, target_id: str, action: str, asked: tuple) -> dict[str, Any] | None:
     """The rectangle the backend was asked to set, as it is now, when a listing reports another one."""
     # `SetWindowPos` takes the outer rectangle of a window. A Windows listing
     # reports the DWM frame bounds, which leave out the invisible resize
     # border: 10 px on three sides of the window in #622. Comparing the
     # request with the listing said "not applied" about a window that was
     # exactly where it had been put.
-    if backend != "windows_user32":
+    #
+    # Only where numbers that were asked for are compared with it. Every other
+    # check compares the listing before with the listing after, and one outer
+    # rectangle among two visible ones reads as a window that grew or moved:
+    # a maximize that did nothing, or a move with no numbers, was reported as
+    # applied (review of #648).
+    if backend != "windows_user32" or action not in _SETS_A_RECTANGLE:
+        return None
+    if all(number is None for number in asked):
         return None
     from arena.desktop.backends import _win32_windows
 

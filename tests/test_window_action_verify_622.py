@@ -19,6 +19,9 @@ _WIN_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="requires native 
 ASKED = {"x": 0, "y": 0, "width": 1600, "height": 940}
 VISIBLE = {"x": 10, "y": 0, "width": 1580, "height": 930}
 HWND = 4242
+# The same window maximized: what a listing shows, and its outer rectangle.
+SCREEN = {"x": 0, "y": 0, "width": 2560, "height": 1400}
+SCREEN_OUTER = {"x": -10, "y": -10, "width": 2580, "height": 1420}
 
 
 async def _no_tools(cmd, timeout=10):
@@ -51,28 +54,44 @@ class _User32:
             self.outer = {"x": x, "y": y, "width": width, "height": height}
         return 1
 
+    def ShowWindow(self, hwnd, how):
+        # Maximize: the window fills the screen, or stays as it was.
+        if self.obeys and how == 3:
+            self.outer = dict(SCREEN_OUTER)
+        return 1
+
 
 @pytest.fixture(name="windows")
 def _windows(monkeypatch):
     """Windows as the action sees it: user32, a listing with the visible frame, and the outer rectangle."""
-    def install(user32: _User32, outer_readable: bool = True):
+    def install(user32: _User32, outer_readable: bool = True, listed_after: dict | None = None):
         monkeypatch.setattr(sys, "platform", "win32")
         monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=user32), raising=False)
+        listings = [VISIBLE, listed_after or VISIBLE]
 
         async def listing(**_kwargs):
-            return _listed(VISIBLE)
+            return _listed(listings.pop(0))
+
+        async def no_wait(_seconds):
+            return None
 
         monkeypatch.setattr(window_action, "list_desktop_windows", listing)
+        # The wait before the second listing: no clock in these tests.
+        monkeypatch.setattr(window_action.asyncio, "sleep", no_wait)
         outer = (lambda hwnd: dict(user32.outer)) if outer_readable else (lambda hwnd: None)
         monkeypatch.setattr(_win32_windows, "outer_window_geometry", outer)
         return user32
     return install
 
 
-def _move(**asked) -> dict:
+def _act(action: str, **asked) -> dict:
     return asyncio.run(window_action.perform_window_action(
-        "move_resize", target_id=str(HWND), verify_timeout_ms=0, desktop_exec=_no_tools,
+        action, target_id=str(HWND), verify_timeout_ms=0, desktop_exec=_no_tools,
         detect_env=lambda: {"has_win32_windows": True}, kwin_windows_via_script=None, **asked))
+
+
+def _move(**asked) -> dict:
+    return _act("move_resize", **asked)
 
 
 def test_a_window_that_is_where_it_was_put_is_reported_as_moved(windows):
@@ -146,13 +165,58 @@ def test_a_planned_action_reports_its_plan(windows, monkeypatch):
     assert result["target_display"] == {"name": "right"}
 
 
-def test_other_backends_are_compared_with_their_listing():
-    assert window_action._rect_the_backend_set("wmctrl", str(HWND)) is None
-    assert window_action._rect_the_backend_set("kwin_window_action", "{editor}") is None
+# Found in the review of #648. Every check but the one with numbers compares
+# the listing before with the listing after; with the outer rectangle in place
+# of the second one, a window that had not changed read as one that grew.
+
+def test_a_maximize_that_did_nothing_is_reported_as_not_applied(windows):
+    windows(_User32(ASKED, obeys=False))
+    result = _act("maximize")
+    assert (result["ok"], result["verified"], result["window_rect"]) == (False, False, None)
+
+
+def test_a_maximize_that_happened_is_seen_in_the_listing(windows):
+    windows(_User32(ASKED), listed_after=SCREEN)
+    result = _act("maximize")
+    assert (result["ok"], result["verified"], result["window_rect"]) == (True, True, None)
+    assert result["after"]["geometry"] == SCREEN
+
+
+@pytest.mark.parametrize("action", ["move", "resize", "move_resize"])
+def test_a_move_with_no_numbers_changes_nothing_and_says_so(windows, action):
+    windows(_User32(ASKED))
+    result = _act(action)
+    assert (result["ok"], result["verified"], result["window_rect"]) == (False, False, None)
+
+
+ONE_NUMBER = [(0, None, None, None), (None, 0, None, None), (None, None, 1600, None), (None, None, None, 940)]
+
+
+@pytest.mark.parametrize("asked", ONE_NUMBER)
+def test_one_number_is_enough_to_read_the_outer_rectangle(monkeypatch, asked):
+    monkeypatch.setattr(_win32_windows, "outer_window_geometry", lambda hwnd: dict(ASKED))
+    for action in ("move", "resize", "move_resize"):
+        assert window_action._rect_the_backend_set("windows_user32", str(HWND), action, asked) == ASKED
+
+
+NO_RECTANGLE = ["maximize", "fullscreen", "restore", "unmaximize", "unfullscreen", "minimize", "close"]
+
+
+@pytest.mark.parametrize("action", NO_RECTANGLE)
+def test_an_action_that_sets_no_rectangle_reads_none(monkeypatch, action):
+    monkeypatch.setattr(_win32_windows, "outer_window_geometry", lambda hwnd: dict(ASKED))
+    assert window_action._rect_the_backend_set("windows_user32", str(HWND), action, (0, 0, 1600, 940)) is None
+
+
+def test_other_backends_are_compared_with_their_listing(monkeypatch):
+    monkeypatch.setattr(_win32_windows, "outer_window_geometry", lambda hwnd: dict(ASKED))
+    numbers = (0, 0, 1600, 940)
+    assert window_action._rect_the_backend_set("wmctrl", str(HWND), "move_resize", numbers) is None
+    assert window_action._rect_the_backend_set("kwin_window_action", "{editor}", "move_resize", numbers) is None
 
 
 def test_a_window_id_that_is_not_a_number_has_no_outer_rectangle():
-    assert window_action._rect_the_backend_set("windows_user32", "{editor}") is None
+    assert window_action._rect_the_backend_set("windows_user32", "{editor}", "move_resize", (0, 0, 1600, 940)) is None
 
 
 def test_a_listed_window_keeps_everything_but_its_geometry():
@@ -211,7 +275,8 @@ while hwnd and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
 def _real_window():
     """A top-level window with a resize border, in a process that answers its messages."""
     command = [sys.executable, "-c", WINDOW_OWNER]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as owner:  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
+    # nosemgrep: dangerous-subprocess-use-audit -- fixed argv (this interpreter, WINDOW_OWNER), no shell, no input
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as owner:  # nosec B603 -- fixed argv, no shell
         try:
             hwnd, error = (int(word) for word in owner.stdout.readline().split())
             if not hwnd:
