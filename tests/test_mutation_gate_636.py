@@ -275,26 +275,56 @@ def test_a_group_that_will_not_go_stops_the_gate_and_the_file_is_put_back(checko
     assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL
 
 
-@_POSIX
-@pytest.mark.parametrize("answer", [ProcessLookupError(), PermissionError()])
-def test_a_group_with_nothing_left_to_run_is_gone(monkeypatch, answer):
-    """Linux says "no such process"; macOS says "not permitted" when only zombies are left."""
+def _answering(monkeypatch, *answers):
+    """Make `os.killpg` give these answers in turn, the last one for ever; nothing is signalled."""
+    left = list(answers)
+
     def killpg(_group, _signal):
-        raise answer
+        answer = left.pop(0) if len(left) > 1 else left[0]
+        if answer is not None:
+            raise answer
 
     monkeypatch.setattr(os, "killpg", killpg)
+    monkeypatch.setattr(mutmut_process, "GROUP_EXIT_CHECKS", 3)
+    monkeypatch.setattr(mutmut_process, "time", SimpleNamespace(sleep=lambda _seconds: None))
+
+
+@_POSIX
+@pytest.mark.parametrize(("answer", "alive"), [(ProcessLookupError(), False), (PermissionError(), True), (None, True)])
+def test_only_no_such_process_shows_that_a_group_is_gone(monkeypatch, answer, alive):
+    """A refused signal is a member that cannot be signalled, or on macOS zombies not yet reaped: not gone."""
+    _answering(monkeypatch, answer)
+
+    assert mutmut_process.group_is_alive(4242) is alive
+
+
+@_POSIX
+def test_a_group_that_refuses_the_signal_until_it_is_reaped_is_waited_for(monkeypatch):
+    """The kill and the first look are refused, then the group is gone: the leader is reaped and that is the end."""
+    _answering(monkeypatch, PermissionError(), PermissionError(), ProcessLookupError())
     waited = []
 
-    assert mutmut_process.group_is_alive(4242) is False
     mutmut_process.end_group(SimpleNamespace(pid=4242, wait=lambda: waited.append("leader")))
+
     assert waited == ["leader"]
 
 
 @_POSIX
-def test_a_group_that_takes_the_signal_is_alive(monkeypatch):
-    monkeypatch.setattr(os, "killpg", lambda _group, _signal: None)
+def test_a_group_that_refuses_the_signal_for_good_is_an_error(monkeypatch):
+    _answering(monkeypatch, PermissionError())
 
-    assert mutmut_process.group_is_alive(4242) is True
+    with pytest.raises(mutmut_process.GroupStillThere):
+        mutmut_process.end_group(SimpleNamespace(pid=4242, wait=lambda: None))
+
+
+@_POSIX
+def test_a_group_that_was_gone_before_the_kill_needs_no_wait(monkeypatch):
+    _answering(monkeypatch, ProcessLookupError())
+    waited = []
+
+    mutmut_process.end_group(SimpleNamespace(pid=4242, wait=lambda: waited.append("leader")))
+
+    assert waited == ["leader"]
 
 
 def test_where_there_are_no_process_groups_the_one_process_is_ended(monkeypatch):

@@ -35,19 +35,19 @@ class GroupStillThere(RuntimeError):
 # are what a whole run found.
 RESULT_BITS = 2 | 4 | 8
 
-# What `os.killpg` raises for a group with nothing left to run. macOS answers
-# "not permitted" for a group in which only zombies are left; Linux answers
-# "no such process" once they are reaped. The macOS half is from its reports,
-# not measured here: mutmut is run on Linux.
-_GROUP_IS_GONE = (ProcessLookupError, PermissionError)
-
 
 def group_is_alive(group: int) -> bool:
-    """Whether the process group still has something that can run."""
+    """Whether the process group may still have something that can run."""
+    # Only "no such process" is proof that it is gone. "Not permitted" means a
+    # member that cannot be signalled; macOS is reported to answer it too for
+    # a group in which only zombies are left (not measured here: mutmut is run
+    # on Linux). Either way the group is not known to be gone: look again.
     try:
         os.killpg(group, 0)
-    except _GROUP_IS_GONE:
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        return True
     return True
 
 
@@ -56,7 +56,9 @@ def end_group(proc: subprocess.Popen) -> None:
     if not hasattr(os, "killpg"):  # Windows: no group to signal; end the one process
         proc.kill()
         return
-    with contextlib.suppress(*_GROUP_IS_GONE):
+    # A kill that is refused is not the end of it: the looks below decide,
+    # and they take nothing but "no such process" for an answer.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
     # A killed process still finishes the write it was in. Measured with the
