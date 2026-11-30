@@ -290,7 +290,7 @@
    "total": 92
   },
   "arena/files/sandbox.py": {
-   "fingerprint": "b1afbd62b90c642d2ac1a3f510840281659680740164f9ac45f40aef964d130a",
+   "fingerprint": "dedf940a2a294cbfaea9626bad4a5413bf6c8d8dbd697b3bb5069246eb341115",
    "reason": "fresh run",
    "survived": 0,
    "tests": [

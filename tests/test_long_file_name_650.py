@@ -325,7 +325,8 @@ def test_a_path_that_cannot_be_examined_for_sensitivity_is_still_asked_about(
     assert _resolved(tmp_path, "f.txt") == (tmp_path / "f.txt", None, 200)
 
 
-async def _answer_with_in_the_way(home: Path, what: str, method: str, route: str, body: dict | None) -> tuple:
+async def _answer_with_in_the_way(home: Path, what: str, request: tuple) -> tuple:
+    method, route, body = request
     _put_in_the_way(home, what)
     async with running_client(home, TOKEN) as client:
         response = await client.request(method, route, headers=auth_header(TOKEN), json=body)
@@ -335,12 +336,12 @@ async def _answer_with_in_the_way(home: Path, what: str, method: str, route: str
 @pytest.mark.parametrize("endpoint", PATH_ENDPOINTS, ids=ROUTES)
 def test_the_answer_for_an_off_limits_path_does_not_say_what_is_there(tmp_path: Path, endpoint: tuple) -> None:
     method, route, fields = endpoint
-    route, body = route.replace("{path}", OFF_LIMITS), _body(route, fields, OFF_LIMITS)
+    request = (method, route.replace("{path}", OFF_LIMITS), _body(route, fields, OFF_LIMITS))
     answers = []
     for number, what in enumerate(IN_THE_WAY):
         home = tmp_path / str(number)
         home.mkdir()
-        answers.append(asyncio.run(_answer_with_in_the_way(home, what, method, route, body)))
+        answers.append(asyncio.run(_answer_with_in_the_way(home, what, request)))
 
     status, payload = answers[0]
     assert answers == [answers[0]] * 3
