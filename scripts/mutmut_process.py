@@ -29,6 +29,7 @@ GROUP_EXIT_CHECKS = 200
 class GroupStillThere(RuntimeError):
     """A process group was killed and is still there after the wait."""
 
+
 # mutmut 2.5.1 builds its exit status from bits (`compute_exit_code`): 1 a
 # fatal error, 2 survivors, 4 timeouts, 8 suspicious mutants. The last three
 # are what a whole run found.
