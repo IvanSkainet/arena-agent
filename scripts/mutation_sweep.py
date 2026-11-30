@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import mutation_cache  # noqa: E402
 from mutation_gate import TARGETS  # noqa: E402
+from mutation_runner import SWEEP as RUNNER  # noqa: E402
 
 CACHE = ROOT / ".mutmut-cache"
 
@@ -164,8 +165,7 @@ def _run_one(source: str, tests: tuple[str, ...], *,
             existing.append(guard)
 
     CACHE.unlink(missing_ok=True)
-    runner = ("python3 -m pytest -x -q --no-cov -p no:randomly "
-              + " ".join(existing))
+    runner = f"{RUNNER} " + " ".join(existing)
     started = time.time()
     # mutmut 2.5.1 mutates the file IN PLACE and restores it afterwards.
     # Interrupt it -- per-file timeout, killed job, Ctrl-C -- and the
