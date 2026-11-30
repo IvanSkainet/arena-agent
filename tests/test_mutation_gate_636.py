@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import mutation_cache  # noqa: E402 -- needs the path line above
 import mutation_gate  # noqa: E402 -- same
 import mutation_sweep  # noqa: E402 -- same
+import mutmut_process  # noqa: E402 -- same
 
 SOURCE = "pkg.py"
 TESTS = ("test_pkg.py",)
@@ -39,7 +40,7 @@ class _Mutmut:
             self.part()
         return SimpleNamespace(stdout=self.printed, stderr="", returncode=self.status)
 
-    def group(self, argv, _limit):
+    def group(self, argv, _cwd, _limit):
         """The gate's way of running it: the exit status and what was printed."""
         done = self.run(argv)
         return done.returncode, done.stdout
@@ -75,7 +76,7 @@ def _results(root: Path, **statuses: int):
 def _play(monkeypatch, script, part=None, printed: str = "") -> _Mutmut:
     mutmut = _Mutmut(part, printed)
     if script is mutation_gate:
-        monkeypatch.setattr(script, "_run_group", mutmut.group)
+        monkeypatch.setattr(script, "run_group", mutmut.group)
     else:
         monkeypatch.setattr(script, "subprocess", mutmut)
     return mutmut
@@ -215,7 +216,7 @@ def test_after_a_timeout_nothing_mutmut_started_is_left_to_write_the_file(checko
 
     assert (checkout / "worker-started").exists(), "the worker never ran, so this showed nothing"
     assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL
-    assert not mutation_gate._group_is_alive(int((checkout / "group").read_text()))
+    assert not mutmut_process.group_is_alive(int((checkout / "group").read_text()))
     time.sleep(0.2)
     assert (checkout / SOURCE).read_text(encoding="utf-8") == ORIGINAL, "something wrote the file after it was put back"
 
@@ -233,15 +234,15 @@ def test_a_killed_group_is_waited_for_until_it_is_gone_but_not_for_ever(monkeypa
     """A killed process finishes the write it was in, so the file is not put back while one is left."""
     answers = iter(alive)
     asked, naps = [], []
-    monkeypatch.setattr(mutation_gate, "GROUP_EXIT_CHECKS", 4)
-    monkeypatch.setattr(mutation_gate, "_group_is_alive", lambda group: asked.append(group) or next(answers))
-    monkeypatch.setattr(mutation_gate, "time", SimpleNamespace(sleep=naps.append))
+    monkeypatch.setattr(mutmut_process, "GROUP_EXIT_CHECKS", 4)
+    monkeypatch.setattr(mutmut_process, "group_is_alive", lambda group: asked.append(group) or next(answers))
+    monkeypatch.setattr(mutmut_process, "time", SimpleNamespace(sleep=naps.append))
 
     command = [sys.executable, "-c", "pass"]
     with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
         command, start_new_session=True,
     ) as proc:
-        mutation_gate._end_group(proc)
+        mutmut_process.end_group(proc)
 
     assert asked == [proc.pid] * looks
     assert naps == [0.05] * sum(alive[:looks])
@@ -259,12 +260,12 @@ def test_a_group_with_nothing_left_to_run_is_gone(monkeypatch, answer, alive):
             raise answer
 
     monkeypatch.setattr(os, "killpg", killpg)
-    monkeypatch.setattr(mutation_gate, "GROUP_EXIT_CHECKS", 2)
-    monkeypatch.setattr(mutation_gate, "time", SimpleNamespace(sleep=lambda _seconds: None))
+    monkeypatch.setattr(mutmut_process, "GROUP_EXIT_CHECKS", 2)
+    monkeypatch.setattr(mutmut_process, "time", SimpleNamespace(sleep=lambda _seconds: None))
     waited = []
 
-    assert mutation_gate._group_is_alive(4242) is alive
-    mutation_gate._end_group(SimpleNamespace(pid=4242, wait=lambda: waited.append("leader")))
+    assert mutmut_process.group_is_alive(4242) is alive
+    mutmut_process.end_group(SimpleNamespace(pid=4242, wait=lambda: waited.append("leader")))
     assert waited == ["leader"]
 
 
@@ -273,7 +274,7 @@ def test_where_there_are_no_process_groups_the_one_process_is_ended(monkeypatch)
     monkeypatch.delattr(os, "killpg", raising=False)
     ended = []
 
-    mutation_gate._end_group(SimpleNamespace(kill=lambda: ended.append("killed")))
+    mutmut_process.end_group(SimpleNamespace(kill=lambda: ended.append("killed")))
 
     assert ended == ["killed"]
 

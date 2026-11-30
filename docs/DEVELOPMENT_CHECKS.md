@@ -324,3 +324,10 @@ has been validated; it must not be used as evidence for Windows/macOS.
 JUnit summary counts can include pytest subtests that are not separate `testcase`
 elements. Both counts are retained separately. They are not proof of identical
 collection: compare named outcomes and the enforced collection floor as well.
+- The gate starts mutmut through `scripts/mutmut_process.py`, as the leader of
+    a process group, and ends the whole group before it puts the source file
+    back. mutmut tests its mutants in worker processes; killed alone at the time
+    limit it left them running, and they went on writing mutants into the file
+    (#636). The gate also refuses a mutmut exit status outside its result bits
+    and results with an untested mutant: a run that died half way read as no
+    survivors. The sweep does not do either yet (#655).
