@@ -1,17 +1,16 @@
-"""`fs.write` writes the bytes it was given and refuses a call it cannot carry out (#679, #680).
-
-#679: the file was opened in text mode, so on Windows every LF became CRLF and
-the answer counted characters and called them bytes. #680: a misspelt payload
-argument (`data` for `content`, `content_base64` for `base64`) was read as an
-empty payload, the file was truncated and the answer was `wrote 0 bytes`.
-
-Every case runs through the real handlers: the MCP one for both tools, the
-standalone one for `fs.write`, the only one of the two it has.
-"""
+"""`fs.write` writes the bytes it was given and refuses a call it cannot carry out (#679, #680)."""
+# #679: the file was opened in text mode, so on Windows every LF became CRLF and
+# the answer counted characters and called them bytes. #680: a misspelt payload
+# argument (`data` for `content`, `content_base64` for `base64`) was read as an
+# empty payload, the file was truncated and the answer was `wrote 0 bytes`.
+#
+# Every case runs through the real handlers: the MCP one for both tools, the
+# standalone one for `fs.write`, the only one of the two it has.
 from __future__ import annotations
 
 import base64
 import hashlib
+import pathlib
 import types
 from typing import Any, Callable, NamedTuple
 
@@ -57,7 +56,7 @@ def test_the_file_is_opened_for_bytes_so_no_platform_translates_newlines(monkeyp
 
     def recording_open(path, mode):
         modes.append(mode)
-        return open(path, mode)  # noqa: SIM115
+        return pathlib.Path(path).open(mode)
 
     monkeypatch.setattr(fs_write, "open", recording_open, raising=False)
     fs_write.store(tmp_path / "copy.txt", b"one\ntwo\n")

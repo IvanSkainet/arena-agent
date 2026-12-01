@@ -1,16 +1,14 @@
-"""What `fs.write` and `fs.write_base64` accept and what they put on disk (#679, #680).
-
-Two rules, shared by the MCP dispatcher and the standalone one:
-
-* The bytes written are the bytes asked for. Text is written as its UTF-8 with
-  no newline translation: in text mode Windows turned every LF into CRLF, so a
-  copy made through `fs.write` never matched its source. The answer gives the
-  size on disk and the SHA-256, so the caller can check without a second call.
-* A call that does not carry the payload argument, or carries an argument the
-  tool does not have, is refused before the file is opened. `fs.write {path,
-  data}` used to read the missing `content` as empty, truncate the file and
-  answer `wrote 0 bytes`.
-"""
+"""What `fs.write` and `fs.write_base64` accept and what they put on disk (#679, #680)."""
+# Two rules, shared by the MCP dispatcher and the standalone one:
+#
+# * The bytes written are the bytes asked for. Text is written as its UTF-8 with
+#   no newline translation: in text mode Windows turned every LF into CRLF, so a
+#   copy made through `fs.write` never matched its source. The answer gives the
+#   size on disk and the SHA-256, so the caller can check without a second call.
+# * A call that does not carry the payload argument, or carries an argument the
+#   tool does not have, is refused before the file is opened. `fs.write {path,
+#   data}` used to read the missing `content` as empty, truncate the file and
+#   answer `wrote 0 bytes`.
 from __future__ import annotations
 
 import base64
