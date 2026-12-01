@@ -19,7 +19,8 @@
 # This file spends the allowance like this:
 #   - every pull request is reviewed once, automatically, when it leaves draft.
 #     Over November's commits that is about 11,700 lines in 56 of them; the
-#     two above the size limit below add about 8,400 if reviewed on request;
+#     one above the size limit below (#490) adds about 6,000 if it is reviewed
+#     on request;
 #   - the rest is spent on request, with a comment on the pull request:
 #       @cubic-dev-ai incremental review       after the fixes, new lines only
 #       @cubic-dev-ai ultrareview: <focus>     deep review, counts three times
