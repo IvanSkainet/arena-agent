@@ -14,7 +14,9 @@ import json
 import re
 import subprocess
 import types
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -87,48 +89,48 @@ def _proc(out, err):
     return types.SimpleNamespace(returncode=0, stdout=out, stderr=err)
 
 
-def _instead_of(monkeypatch, module, out, err, system=None):
+def _instead_of(env, module, output, system=None):
     """Give `module` its own stand-ins for subprocess, platform and shutil.
 
     The module's names are replaced, not attributes of the real stdlib
     modules: a patch of `subprocess.run` itself is seen by every thread of
     the process (#230, #235).
     """
-    child = types.SimpleNamespace(run=lambda *_a, **_k: _proc(out, err), TimeoutExpired=subprocess.TimeoutExpired)
-    monkeypatch.setattr(module, "subprocess", child)
+    child = types.SimpleNamespace(run=lambda *_a, **_k: _proc(*output), TimeoutExpired=subprocess.TimeoutExpired)
+    env.monkeypatch.setattr(module, "subprocess", child)
     if system is not None:
-        monkeypatch.setattr(module, "platform", types.SimpleNamespace(system=lambda: system))
+        env.monkeypatch.setattr(module, "platform", types.SimpleNamespace(system=lambda: system))
     if hasattr(module, "shutil"):
-        monkeypatch.setattr(module, "shutil", types.SimpleNamespace(which=lambda _name: "/bin/bash"))
+        env.monkeypatch.setattr(module, "shutil", types.SimpleNamespace(which=lambda _name: "/bin/bash"))
 
 
-def _mcp_exec(out, err, monkeypatch):
+def _mcp_exec(out, err, env):
     res = tool_exec.handle_exec_tool("exec.exec", {"cmd": "x"}, ctx=_Ctx(), run_sd=lambda *_a, **_k: (0, out, err))
     return json.loads(res["content"][0]["text"])
 
 
-def _standalone_exec(out, err, monkeypatch):
-    monkeypatch.setattr(standalone_tools, "run_sd", lambda *_a, **_k: (0, out, err))
+def _standalone_exec(out, err, env):
+    env.monkeypatch.setattr(standalone_tools, "run_sd", lambda *_a, **_k: (0, out, err))
     return json.loads(standalone_tools._tool_exec_exec({"cmd": "x"})["content"][0]["text"])
 
 
-def _standalone_skill_run(out, err, monkeypatch):
-    monkeypatch.setattr(standalone_tools, "run_local", lambda *_a, **_k: (0, out, err))
+def _standalone_skill_run(out, err, env):
+    env.monkeypatch.setattr(standalone_tools, "run_local", lambda *_a, **_k: (0, out, err))
     return json.loads(standalone_tools._tool_skill_run({"name": "x"})["content"][0]["text"])
 
 
-def _sudo_run(out, err, monkeypatch):
-    _instead_of(monkeypatch, tool_net, out, err, system="Linux")
+def _sudo_run(out, err, env):
+    _instead_of(env, tool_net, (out, err), system="Linux")
     return tool_net._handle_sudo_run({"cmd": "x"}, ctx=_Ctx(), run_sd=None)
 
 
-def _admin_run_macos(out, err, monkeypatch):
-    _instead_of(monkeypatch, tool_net, out, err, system="Darwin")
+def _admin_run_macos(out, err, env):
+    _instead_of(env, tool_net, (out, err), system="Darwin")
     return tool_net._handle_admin_run({"cmd": "x"}, ctx=_Ctx())
 
 
 def _admin_run_windows(is_admin):
-    def call(out, err, monkeypatch):
+    def call(out, err, env):
         import ctypes
 
         if hasattr(ctypes, "windll"):
@@ -139,8 +141,8 @@ def _admin_run_windows(is_admin):
         else:
             # Elsewhere `ctypes.windll` does not exist, so nothing else reads it.
             shell32 = types.SimpleNamespace(IsUserAnAdmin=lambda: is_admin)
-            monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(shell32=shell32), raising=False)
-        _instead_of(monkeypatch, tool_net, out, err, system="Windows")
+            env.monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(shell32=shell32), raising=False)
+        _instead_of(env, tool_net, (out, err), system="Windows")
         got = tool_net._handle_admin_run({"cmd": "x"}, ctx=_Ctx())
         assert got["elevated"] is is_admin
         return got
@@ -148,61 +150,64 @@ def _admin_run_windows(is_admin):
 
 
 @pytest.fixture
-def skill_tree(tmp_path):
+def env(tmp_path, monkeypatch):
+    """What a place needs to be driven: the patcher and a skills tree with one runner."""
     (tmp_path / "skills" / "has-runner").mkdir(parents=True)
     (tmp_path / "skills" / "has-runner" / "run.py").write_text("print('x')\n", encoding="utf-8")
-    return tmp_path
+    return types.SimpleNamespace(monkeypatch=monkeypatch, tree=tmp_path)
 
 
 def _run_skill(name):
-    def call(out, err, monkeypatch, tree):
-        _instead_of(monkeypatch, runner, out, err)
+    def call(out, err, env):
+        _instead_of(env, runner, (out, err))
         return runner.run_skill(
-            name, [], skills_dir=tree / "skills", root_agent=tree, bin_dir=tree, subprocess_kwargs_fn=dict,
+            name, [], skills_dir=env.tree / "skills", root_agent=env.tree, bin_dir=env.tree, subprocess_kwargs_fn=dict,
         )
     return call
 
 
+class Place(NamedTuple):
+    name: str
+    call: Callable[..., dict]
+    out_limit: int
+    err_limit: int
+
+
 PLACES = [
-    # (name, call, stdout limit, stderr limit)
-    ("mcp exec.exec", _mcp_exec, 15000, 5000),
-    ("standalone exec.exec", _standalone_exec, 15000, 5000),
-    ("standalone skill.run", _standalone_skill_run, 15000, 3000),
-    ("sudo.run", _sudo_run, 15000, 5000),
-    ("admin.run on macOS", _admin_run_macos, 15000, 5000),
-    ("admin.run on Windows, elevated", _admin_run_windows(True), 15000, 5000),
-    ("admin.run on Windows, through UAC", _admin_run_windows(False), 15000, 5000),
-    ("skill with its own runner", _run_skill("has-runner"), 15000, 3000),
-    ("skill through agentctl", _run_skill("no-such-directory"), 15000, 3000),
+    Place("mcp exec.exec", _mcp_exec, 15000, 5000),
+    Place("standalone exec.exec", _standalone_exec, 15000, 5000),
+    Place("standalone skill.run", _standalone_skill_run, 15000, 3000),
+    Place("sudo.run", _sudo_run, 15000, 5000),
+    Place("admin.run on macOS", _admin_run_macos, 15000, 5000),
+    Place("admin.run on Windows, elevated", _admin_run_windows(True), 15000, 5000),
+    Place("admin.run on Windows, through UAC", _admin_run_windows(False), 15000, 5000),
+    Place("skill with its own runner", _run_skill("has-runner"), 15000, 3000),
+    Place("skill through agentctl", _run_skill("no-such-directory"), 15000, 3000),
 ]
+every_place = pytest.mark.parametrize("place", PLACES, ids=[place.name for place in PLACES])
 
 
-def _call(call, out, err, monkeypatch, skill_tree):
-    if call.__qualname__.startswith("_run_skill"):
-        return call(out, err, monkeypatch, skill_tree)
-    return call(out, err, monkeypatch)
-
-
-@pytest.mark.parametrize("name,call,out_limit,err_limit", PLACES, ids=[p[0] for p in PLACES])
-def test_output_at_the_limit_is_whole_at_every_place(name, call, out_limit, err_limit, monkeypatch, skill_tree):
-    out, err = "o" * (out_limit - 2) + "\n0", "e" * err_limit
-    got = _call(call, out, err, monkeypatch, skill_tree)
+@every_place
+def test_output_at_the_limit_is_whole_at_every_place(place, env):
+    out, err = "o" * (place.out_limit - 2) + "\n0", "e" * place.err_limit
+    got = place.call(out, err, env)
     assert got["stdout"] == out
     assert got["stderr"] == err
-    assert (got["stdout_truncated"], got["stdout_chars"]) == (False, out_limit)
-    assert (got["stderr_truncated"], got["stderr_chars"]) == (False, err_limit)
+    assert (got["stdout_truncated"], got["stdout_chars"]) == (False, place.out_limit)
+    assert (got["stderr_truncated"], got["stderr_chars"]) == (False, place.err_limit)
 
 
-@pytest.mark.parametrize("name,call,out_limit,err_limit", PLACES, ids=[p[0] for p in PLACES])
-def test_output_one_over_the_limit_is_marked_at_every_place(name, call, out_limit, err_limit, monkeypatch, skill_tree):
-    out, err = "FIRST" + "o" * (out_limit - 8) + "\n0\n0", "HEAD" + "e" * (err_limit - 7) + "TAIL"
-    got = _call(call, out, err, monkeypatch, skill_tree)
-    assert (got["stdout_truncated"], got["stdout_chars"]) == (True, out_limit + 1)
-    assert (got["stderr_truncated"], got["stderr_chars"]) == (True, err_limit + 1)
+@every_place
+def test_output_one_over_the_limit_is_marked_at_every_place(place, env):
+    out = "FIRST" + "o" * (place.out_limit - 8) + "\n0\n0"
+    err = "HEAD" + "e" * (place.err_limit - 7) + "TAIL"
+    got = place.call(out, err, env)
+    assert (got["stdout_truncated"], got["stdout_chars"]) == (True, place.out_limit + 1)
+    assert (got["stderr_truncated"], got["stderr_chars"]) == (True, place.err_limit + 1)
     assert got["stdout"].startswith("FIRST") and got["stdout"].endswith("\n0\n0")
     assert got["stderr"].startswith("HEAD") and got["stderr"].endswith("TAIL")
-    assert f"stdout was {out_limit + 1} characters" in got["stdout"]
-    assert f"stderr was {err_limit + 1} characters" in got["stderr"]
+    assert f"stdout was {place.out_limit + 1} characters" in got["stdout"]
+    assert f"stderr was {place.err_limit + 1} characters" in got["stderr"]
 
 
 def test_the_nine_places_no_longer_slice_the_tail_themselves():
