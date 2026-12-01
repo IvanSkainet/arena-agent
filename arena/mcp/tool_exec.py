@@ -6,6 +6,7 @@ import os
 import platform
 from typing import Any
 
+from arena.clipped_output import clipped
 from arena.exec.request_shape import unusable_shell_command
 from arena.mcp.tool_utils import text_content
 from arena.security_commands import command_allowlist_reason
@@ -55,4 +56,4 @@ def handle_exec_tool(name: str, args: dict[str, Any], *, ctx, run_sd) -> dict[st
         rc, out, err = run_sd(["cmd", "/c", cmd], timeout=args.get("timeout", 60))
     else:
         rc, out, err = run_sd(["bash", "-lc", cmd], timeout=args.get("timeout", 60))
-    return text_content(json.dumps({"exit": rc, "stdout": out[-15000:], "stderr": err[-5000:]}, ensure_ascii=False))
+    return text_content(json.dumps({"exit": rc, **clipped("stdout", out, 15000), **clipped("stderr", err, 5000)}, ensure_ascii=False))
