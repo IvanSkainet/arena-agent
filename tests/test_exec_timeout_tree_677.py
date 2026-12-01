@@ -49,6 +49,13 @@ class _Job:
         self._step("close")
 
 
+def _time_is_up(argv, timeout, carried=(None, None)):
+    """Build `TimeoutExpired` as `subprocess` raises it, with the output it carries."""
+    # The audit rule matches any call into `subprocess`. This one builds an exception.
+    return subprocess.TimeoutExpired(  # nosemgrep: dangerous-subprocess-use-audit
+        argv, timeout, output=carried[0], stderr=carried[1])
+
+
 class _Child:
     """A process that writes to the two files it was given and answers `wait` from a script."""
 
@@ -57,9 +64,10 @@ class _Child:
     def __init__(self, log, waits, wrote=(b"", b"")):
         self.log, self.waits, self.wrote, self.spawned = log, list(waits), wrote, None
 
-    def __call__(self, argv, stdout, stderr, **spawn):
+    def __call__(self, argv, **spawn):
+        streams = spawn.pop("stdout"), spawn.pop("stderr")
         self.spawned = types.SimpleNamespace(argv=argv, spawn=spawn)
-        for stream, data in ((stdout, self.wrote[0]), (stderr, self.wrote[1])):
+        for stream, data in zip(streams, self.wrote):
             stream.write(data)
             stream.flush()
         self.log.append("spawn")
@@ -75,7 +83,7 @@ class _Child:
         self.log.append(f"wait {timeout}")
         answer = self.waits.pop(0)
         if answer is None:
-            raise subprocess.TimeoutExpired(self.spawned.argv, timeout)
+            raise _time_is_up(self.spawned.argv, timeout)
         return answer
 
     def kill(self):
@@ -85,10 +93,10 @@ class _Child:
 class _Run:
     """`run_in_job` with a stand-in for the process and for the job; `log` is what happened, in order."""
 
-    def __init__(self, monkeypatch, waits, wrote=(b"", b""), failing=()):
+    def __init__(self, monkeypatch, waits, **script):
         self.log = []
-        self.child = _Child(self.log, waits, wrote)
-        self.failing = failing
+        self.child = _Child(self.log, waits, script.get("wrote", (b"", b"")))
+        self.failing = script.get("failing", ())
         # The module's own name is replaced, not an attribute of `subprocess` (#230, #235).
         monkeypatch.setattr(job_run, "subprocess", types.SimpleNamespace(
             Popen=self.child, TimeoutExpired=subprocess.TimeoutExpired))
@@ -104,7 +112,7 @@ class _Run:
 
 
 def test_a_command_that_finishes_leaves_the_job_disarmed_and_closed(monkeypatch):
-    run = _Run(monkeypatch, [3], (b"out\r\n", b"err\r\n"))
+    run = _Run(monkeypatch, [3], wrote=(b"out\r\n", b"err\r\n"))
     assert run() == (3, "out\n", "err\n")
     # Disarmed before it is closed: what the command started in order to stay, stays.
     # Closed before the process is reaped: an armed job ends it, so reaping cannot wait for ever.
@@ -126,7 +134,7 @@ def test_without_flags_of_the_caller_the_process_is_still_created_suspended(monk
 
 
 def test_at_the_timeout_the_job_is_terminated_and_what_was_written_is_carried(monkeypatch):
-    run = _Run(monkeypatch, [None, 1], (b"so far\r\n", b"warned\r\n"))
+    run = _Run(monkeypatch, [None, 1], wrote=(b"so far\r\n", b"warned\r\n"))
     with pytest.raises(subprocess.TimeoutExpired) as raised:
         run()
     assert run.log == ["spawn", "job", "hold 4242", "wait 7", "terminate", "wait 10", "close", "reaped"]
@@ -135,7 +143,7 @@ def test_at_the_timeout_the_job_is_terminated_and_what_was_written_is_carried(mo
 
 
 def test_a_job_that_cannot_be_terminated_still_ends_the_process_that_was_started(monkeypatch):
-    run = _Run(monkeypatch, [None, 1], (b"so far", b""), failing=("terminate",))
+    run = _Run(monkeypatch, [None, 1], wrote=(b"so far", b""), failing=("terminate",))
     with pytest.raises(subprocess.TimeoutExpired) as raised:
         run()
     assert run.log == ["spawn", "job", "hold 4242", "wait 7", "terminate", "kill", "wait 10", "close", "reaped"]
@@ -143,7 +151,7 @@ def test_a_job_that_cannot_be_terminated_still_ends_the_process_that_was_started
 
 
 def test_a_tree_that_is_slow_to_die_is_still_answered_as_a_timeout_of_the_callers_limit(monkeypatch):
-    run = _Run(monkeypatch, [None, None], (b"so far", b""))
+    run = _Run(monkeypatch, [None, None], wrote=(b"so far", b""))
     with pytest.raises(subprocess.TimeoutExpired) as raised:
         run()
     # The caller's 7 s, not the 10 s that were given to the kill.
@@ -166,14 +174,14 @@ def test_when_no_job_can_be_created_the_suspended_process_is_killed(monkeypatch)
 
 
 def test_a_job_that_cannot_be_disarmed_does_not_lose_the_answer(monkeypatch):
-    run = _Run(monkeypatch, [0], (b"done", b""), failing=("disarm",))
+    run = _Run(monkeypatch, [0], wrote=(b"done", b""), failing=("disarm",))
     assert run() == (0, "done", "")
     assert run.log[-3:] == ["disarm", "close", "reaped"]
 
 
 def test_the_output_is_decoded_as_the_caller_asked(monkeypatch):
     wrote = ("да\r\nнет\r\n".encode("utf-8") + b"\xff", "ошибка".encode("utf-8"))
-    run = _Run(monkeypatch, [0], wrote)
+    run = _Run(monkeypatch, [0], wrote=wrote)
     assert run(encoding="utf-8", errors="replace") == (0, "да\nнет\n\ufffd", "ошибка")
 
 
@@ -187,8 +195,10 @@ def _refusing(what):
 def _write_only():
     """Yield a temporary file whose own handle refuses to be read or moved."""
     with tempfile.NamedTemporaryFile() as file:
+        # Nothing has been written yet, so there is nothing to flush before the name is taken.
+        name = file.name  # nosemgrep: tempfile-without-flush
         yield types.SimpleNamespace(
-            name=file.name, write=file.write, flush=file.flush, fileno=file.fileno,
+            name=name, write=file.write, flush=file.flush, fileno=file.fileno,
             seek=_refusing("moved"), read=_refusing("read"))
 
 
@@ -197,7 +207,7 @@ def test_the_output_is_read_through_a_handle_of_its_own(monkeypatch):
     # its descendants inherited. Reading through it would move the place where a program
     # that stayed writes next.
     monkeypatch.setattr(job_run, "tempfile", types.SimpleNamespace(NamedTemporaryFile=_write_only))
-    run = _Run(monkeypatch, [0], (b"first\n", b"second\n"))
+    run = _Run(monkeypatch, [0], wrote=(b"first\n", b"second\n"))
     assert run() == (0, "first\n", "second\n")
 
 
@@ -248,7 +258,7 @@ CARRIED = pytest.mark.parametrize(("carried", "expected"), [
 
 def _expired(carried):
     def run_sd(argv, timeout):
-        raise subprocess.TimeoutExpired(argv, timeout, output=carried[0], stderr=carried[1])
+        raise _time_is_up(argv, timeout, carried)
     return run_sd
 
 
@@ -272,7 +282,7 @@ def test_the_standalone_server_answers_a_timeout_the_same_way(carried, expected,
 
 def test_long_output_before_a_timeout_is_marked_like_any_other():
     def run_sd(argv, timeout):
-        raise subprocess.TimeoutExpired(argv, timeout, output="FIRST" + "o" * 20000 + "LAST", stderr="E" * 5001)
+        raise _time_is_up(argv, timeout, ("FIRST" + "o" * 20000 + "LAST", "E" * 5001))
 
     got = _exec(run_sd)
     assert (got["timed_out"], got["timeout"], got["stdout_truncated"], got["stdout_chars"]) == (True, 60, True, 20009)

@@ -183,39 +183,44 @@ def test_a_metacharacter_in_an_argument_stays_an_argument(tmp_path):
     """
     marker = tmp_path / "pwned.txt"
     evil = f"http://x/?a=1&echo.PWNED>{marker}"
+    echo = [sys.executable, "-c", "import sys; print(sys.argv[1])", evil]
+    run_sd = make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=dict)
 
+    if sys.platform == "win32":
+        # Since #677 the Windows branch starts the command itself, in a job:
+        # nothing stands in for it here, the real `run_sd` runs the real child.
+        rc, out, err = run_sd(echo, timeout=30)
+        assert rc == 0, err
+    else:
+        out = _through_a_stand_in_for_sd_exec(run_sd, echo)
+
+    assert not marker.exists(), (
+        "the shell executed the tail of the URL as a second command"
+    )
+    assert evil in out, f"the argument did not arrive intact: {out!r}"
+
+
+def _through_a_stand_in_for_sd_exec(run_sd, echo) -> str:
+    """Run `run_sd` on POSIX with the child in place of `sd-exec`, which a test host need not have."""
     seen = []
-
-    def fake_kwargs():
-        return {}
-
-    run_sd = make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=fake_kwargs)
-
     real_run = subprocess.run
 
     def spy(argv, **kwargs):
         seen.append((argv, kwargs))
-        return real_run(
-            [sys.executable, "-c", "import sys; print(sys.argv[1])", evil],
-            capture_output=True, text=True, timeout=30,
-        )
+        return real_run(echo, capture_output=True, text=True, timeout=30)
 
     import arena.mcp.tool_utils as mod
 
     original = mod.subprocess.run
     mod.subprocess.run = spy
     try:
-        rc, out, err = run_sd([sys.executable, "-c", "pass", evil], timeout=10)
+        _rc, out, _err = run_sd(echo, timeout=10)
     finally:
         mod.subprocess.run = original
-
-    assert not marker.exists(), (
-        "the shell executed the tail of the URL as a second command"
-    )
-    assert evil in out, f"the argument did not arrive intact: {out!r}"
     assert seen and "shell" not in seen[0][1], (
         f"run_sd asked for a shell: {seen[0][1]}"
     )
+    return out
 
 
 def test_the_navigation_policy_does_not_make_the_url_shell_safe(resolves_public_names):

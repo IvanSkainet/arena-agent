@@ -105,7 +105,15 @@ def run_in_job(
             # that is still armed ends it, so that wait cannot be an endless one.
             with contextlib.closing(_held(proc, new_job)) as job:
                 code = _outcome(proc, job, timeout)
-        written = _read_back(out.name, decoding), _read_back(err.name, decoding)
+        # semgrep asks for a flush before a temporary file's name is used. This process
+        # writes nothing to the two files, the command does, through its own handles:
+        # there is nothing to flush.
+        written = (
+            _read_back(out.name, decoding),  # nosemgrep: tempfile-without-flush
+            _read_back(err.name, decoding),  # nosemgrep: tempfile-without-flush
+        )
     if code is None:
-        raise subprocess.TimeoutExpired(argv, timeout, output=written[0], stderr=written[1])
+        # The audit rule matches any call into `subprocess`. This one builds an exception.
+        raise subprocess.TimeoutExpired(  # nosemgrep: dangerous-subprocess-use-audit
+            argv, timeout, output=written[0], stderr=written[1])
     return code, written[0], written[1]
