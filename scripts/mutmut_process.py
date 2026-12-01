@@ -21,8 +21,10 @@ import subprocess  # nosec B404 -- runs the one command its caller names, as a l
 import time
 from pathlib import Path
 
-# How often a killed group is looked at, 0.05 s apart, before the wait for it
-# to be gone is given up as a failure.
+# How long the killed leader may take to be gone, and how often the rest of
+# its group is then looked at, 0.05 s apart, before the wait is given up as a
+# failure.
+LEADER_EXIT_SECONDS = 10
 GROUP_EXIT_CHECKS = 200
 
 
@@ -51,16 +53,30 @@ def group_is_alive(group: int) -> bool:
     return True
 
 
-def end_group(proc: subprocess.Popen) -> None:
-    """Kill what is left of the process group `proc` leads and wait until it is gone."""
-    if not hasattr(os, "killpg"):  # Windows: no group to signal; end the one process
+def _kill(proc: subprocess.Popen) -> None:
+    """Send the kill to the whole group `proc` leads; on Windows, where there is none, to `proc`."""
+    if not hasattr(os, "killpg"):
         proc.kill()
         return
-    # A kill that is refused is not the end of it: the looks below decide,
-    # and they take nothing but "no such process" for an answer.
+    # A kill that is refused is not the end of it: the waits that follow
+    # decide, and they take nothing but the process being gone for an answer.
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
+
+
+def end_group(proc: subprocess.Popen) -> None:
+    """Kill what is left of the process group `proc` leads and wait, within limits, until it is gone."""
+    _kill(proc)
+    try:
+        proc.wait(timeout=LEADER_EXIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        # The kill did not reach the leader (#656). Not reproduced with a
+        # real process: it takes one that the caller may not signal.
+        raise GroupStillThere(
+            f"the leader of process group {proc.pid} was killed and is still running after "
+            f"{LEADER_EXIT_SECONDS} s; a file it works on may change again, check `git status`") from None
+    if not hasattr(os, "killpg"):
+        return
     # A killed process still finishes the write it was in. Measured with the
     # file put back at once: in 16 runs of 150 it was written again afterwards;
     # with this wait, in none of 150.
@@ -75,18 +91,32 @@ def end_group(proc: subprocess.Popen) -> None:
         "a file it works on may change again, check `git status`")
 
 
+def _close(proc: subprocess.Popen) -> None:
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
+
+
 def run_group(argv: list[str], cwd: Path, limit: int) -> tuple[int, str]:
     """Run a command as the leader of a process group; return its exit status and what it printed."""
     # The whole group is ended on every way out, a timeout and an interrupt
     # included, before the caller looks at the files the command works on. A
     # group that will not go is an error of its own (`GroupStillThere`).
-    with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit -- argv from the caller, no shell
+    #
+    # Not `with Popen(...)`: its exit waits for the process without a limit,
+    # and a leader that the kill did not reach would hold the caller there
+    # for ever (#656). `end_group` does the waiting, with one.
+    # pylint: disable-next=consider-using-with
+    proc = subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit -- the caller's argv, no shell
         argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
-    ) as proc:
+    )
+    try:
+        out, err = proc.communicate(timeout=limit)
+    finally:
         try:
-            out, err = proc.communicate(timeout=limit)
-        finally:
             end_group(proc)
+        finally:
+            _close(proc)
     return proc.returncode, (out or "") + (err or "")
 
 

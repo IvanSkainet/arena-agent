@@ -428,10 +428,10 @@ def test_sweep_stashes_the_original_before_mutating() -> None:
     sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "scripts"))
     import mutation_sweep
 
-    source = inspect.getsource(mutation_sweep._run_one)
+    source = inspect.getsource(mutation_sweep._mutmut)
     assert ".mutation-sweep-original" in source
     # Written before the subprocess starts, or it protects nothing.
-    assert source.index("stash.write_bytes") < source.index("subprocess.run")
+    assert source.index("stash.write_bytes") < source.index("run_group(")
     assert "stash.unlink" in source
 
 
