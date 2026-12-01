@@ -1,12 +1,31 @@
 # yaml-language-server: $schema=https://cubic.dev/schema/cubic-repository-config.schema.json
 #
 # cubic meters reviewed lines: the added and deleted lines it actually reviewed
-# in a pull request, counted again on every full re-review. On 21 November 2026
-# it reported 98% of the monthly limit (its review of #495) and reviewed nothing
-# after 22 November. In that month master took about 52,000 changed lines,
-# 27,000 of them under tests/, and one pull request (#475) was reviewed more
-# than twenty times, once per push. This file spends the allowance on the code
-# that ships, once per pull request.
+# in a pull request. The plan gives 40,000 a month. What counts and what does
+# not (https://docs.cubic.dev/account/ai-review-usage):
+#
+#   counted       a review of a pull request; a full re-review counts every
+#                 line again; an incremental review counts only the lines
+#                 changed since the last one; an ultrareview counts three
+#                 times; a file under ignore.files is not counted
+#   not counted   review sensitivity, custom agents, diagrams, the merge
+#                 confidence score, replies in review threads, the CLI
+#                 (`cubic review`), the wiki; fixes have a quota of their own
+#
+# November 2026, 61 commits on master: 45,992 changed lines, 25,264 of them
+# under tests/, 3,063 in generated lock files. cubic reviewed every push
+# (#475: 21 reviews) and had spent the month's allowance by 22 November.
+#
+# This file spends the allowance like this:
+#   - every pull request is reviewed once, automatically, when it leaves draft.
+#     Over November's commits that is about 11,700 lines in 56 of them; the
+#     two above the size limit below add about 8,400 if reviewed on request;
+#   - the rest is spent on request, with a comment on the pull request:
+#       @cubic-dev-ai incremental review       after the fixes, new lines only
+#       @cubic-dev-ai ultrareview: <focus>     deep review, counts three times
+#       @cubic-dev-ai review this PR           full review again, every line
+#     A request works on a pull request that the branch, label and size
+#     filters below keep out of the automatic review.
 #
 # cubic reads this file from the default branch only. Keys set here override
 # the cubic dashboard for this repository; keys left out keep the dashboard
@@ -16,67 +35,134 @@ version: 1
 
 reviews:
   enabled: true
-  sensitivity: medium
+  # Does not change what a review costs.
+  sensitivity: high
 
-  # One review when the pull request leaves draft. A later push is reviewed
-  # only when someone asks: "@cubic-dev-ai incremental review" (counts only
-  # the lines changed since the last review). "@cubic-dev-ai review this PR"
-  # is a full review and counts every line again.
+  # One automatic review, when the pull request leaves draft. Later pushes
+  # are reviewed when someone asks (see the commands above).
   incremental_commits: false
   check_drafts: false
 
-  # An ultrareview counts three times.
-  ultrareview: disabled
+  # manual: an ultrareview runs only when someone asks for it. For a pull
+  # request that is going to get one, put the skip-cubic label on before it
+  # leaves draft, so that it is not also reviewed the standard way.
+  ultrareview: manual
   auto_ultrareview: disabled
 
-  architecture_diagrams: false
-  merge_confidence_summary: false
+  architecture_diagrams: true
+  merge_confidence_summary: true
   resolve_threads_when_addressed: true
-  # A pull request from a fork gets the same one review (cubic's default).
+  # A pull request from a fork gets the same one review (cubic's default);
+  # on a public repository it is counted against a separate allowance.
   external_contributors_require_manual_review: false
 
   custom_instructions: |
     arena-agent is a local HTTP and MCP bridge (aiohttp, Python 3.10 to 3.14)
     that lets a remote AI agent run commands, read and write files and drive
     the desktop of the machine it runs on. It ships for Windows, Linux and
-    macOS; most desktop code has a separate path per platform.
+    macOS; most desktop code has a separate path per platform. The caller is
+    a language model: it believes the answer it gets and cannot look at the
+    machine to check it.
 
     Report what can be shown to be wrong, with the input that shows it. Style,
     naming, line length, docstrings and import order are checked by ruff,
     Codacy and qlty; do not comment on them.
 
-    What matters most here:
-    - an answer that says "ok": true when nothing happened, or "ok": false
-      when it did; an error the caller caused answered with 5xx instead of
-      4xx; a failure that reads as "it did not happen";
-    - the sandbox and auth boundary: path checks before any filesystem call,
-      sensitive paths, tokens in logs or answers, a check that can be skipped
-      by the order of operations;
-    - cancellation and timeouts: a request that is cancelled or times out
-      must not leave a process, a held key or a taken slot behind;
-    - Windows against POSIX: encodings of child process output, path length
-      and name rules, DPI scaling, process groups and Job Objects;
-    - limits that cut input or output without saying so.
+    Test cases (tests/test_*.py) are not sent to you; test support modules
+    (tests/_*.py, tests/conftest.py) are. Do not ask for tests you cannot
+    see: every fix here names its Issue and comes with tests and a mutation
+    gate that other checks enforce.
 
-    Tests are not sent to you (tests/ is ignored below); do not ask for tests
-    you cannot see. Every fix here has to name its Issue and comes with tests
-    and a mutation gate that other checks enforce.
+    In markdown, report only a statement that the code contradicts: a
+    command, flag, path, limit, default or tool name that is not what the
+    code does. Do not comment on wording.
+
+  custom_rules:
+    - name: The answer says what happened
+      description: |
+        Flag a handler or MCP tool whose answer can disagree with what it did:
+        "ok": true (or a 2xx status) when the action did not happen or
+        happened only in part; "ok": false or an error when it did happen; an
+        error the caller caused (bad argument, missing file, unsupported
+        platform) answered with 5xx instead of 4xx; an exception swallowed so
+        that a failure reads as an empty or default result. Name the input
+        that produces the wrong answer.
+      include:
+        - 'arena/**'
+        - 'unified_bridge.py'
+    - name: Nothing is cut, dropped or rewritten silently
+      description: |
+        Flag code that changes the caller's data without saying so in the
+        answer: output or input truncated to a limit with no "truncated"
+        marker and no size; an unknown or misspelled argument name ignored
+        instead of rejected; text re-encoded, line endings converted, a
+        character narrowed to one byte; a list capped at a maximum with the
+        rest dropped. The fix is a marker in the answer or a 4xx, not a larger
+        limit.
+      include:
+        - 'arena/**'
+    - name: The check comes before the filesystem and the shell
+      description: |
+        Flag a path, token or permission check that can be skipped: a
+        filesystem or process call made before the sandbox or sensitive-path
+        check; a check on the path as given and a call on the path as
+        resolved (symlink, "..", drive-relative, UNC, 8.3 short name, case);
+        a check and a use that another request can get between; a token or
+        secret written to a log, an error message or an answer; a route or
+        MCP tool registered without the auth it needs.
+      include:
+        - 'arena/**'
+        - 'unified_bridge.py'
+        - 'scripts/**'
+    - name: A cancelled or timed-out request leaves nothing behind
+      description: |
+        Flag a path through a handler where cancellation (asyncio
+        CancelledError, client disconnect) or a timeout leaves something
+        behind: a child process or its descendants still running (process
+        group on POSIX, Job Object on Windows), a key or mouse button still
+        held, a lock, semaphore slot, temp file or socket not released. Also
+        flag a timeout that the call cannot keep: a blocking call with no
+        deadline inside a handler that promises one.
+      include:
+        - 'arena/**'
+        - 'scripts/**'
+    - name: The same behaviour on Windows and POSIX
+      description: |
+        Flag code that is right on one platform and wrong on another: child
+        process output decoded with the wrong code page; text files opened
+        without newline="" or an explicit encoding; path rules (length,
+        reserved names, separators, case); DPI scaling and coordinates;
+        os.name or sys.platform branches that leave a platform with no
+        branch; an API that exists on one platform only, reached on another
+        and answered with 5xx instead of "not supported here".
+      include:
+        - 'arena/**'
+        - 'scripts/**'
+        - 'unified_bridge.py'
 
   ignore:
+    # Files listed here are never reviewed, also not on request, and are not
+    # counted. A question about one of them is still answered:
+    #   @cubic-dev-ai in tests/test_x.py, which assertion fails if ...?
+    # cubic reads the file from the pull request and replies in the thread
+    # (checked on #661, 1 December 2026); a reply is not a review.
     files:
-      # Tests are about half of every diff here; cubic's lines go to the
-      # runtime. Cost: cubic no longer finds a test that asserts nothing.
-      - 'tests/**'
+      # Test cases: 25,264 of November's 45,992 lines. Their quality is
+      # enforced by the mutation gate. Support modules (tests/_*.py,
+      # tests/conftest.py) stay in review: a fault there makes many tests
+      # pass for nothing.
+      - 'tests/test_*.py'
+      - 'tests/**/test_*.py'
+      # Generated: test data, snapshots, the mutation cache.
       - 'scripts/_testdata/**'
-      # Release notes, documentation, agent skills (markdown).
+      - 'tests/*.json'
+      - 'scripts/mutation_cache.json'
+      # Release notes repeat the pull request.
       - 'CHANGELOG.md'
       - 'CHANGELOG.ru.md'
-      - '**/*.md'
-      # Wildcards do not enter hidden directories; name them.
-      - '.github/**/*.md'
-      - 'docs/**'
       # Generated: hash-locked requirements and lock files. requirements.txt
-      # (the runtime dependencies, written by hand) stays in review.
+      # (the runtime dependencies, written by hand) and the *.in files stay
+      # in review.
       - 'requirements-*.txt'
       - 'requirements*.lock'
       - 'scripts/requirements-termux*.txt'
@@ -86,25 +172,39 @@ reviews:
       # Same scripts as chat_extension/ (only manifest.json differs);
       # reviewed once, there.
       - 'chat_extension_firefox/**'
-    # Version bumps and dependency updates are covered by required checks.
+    # No automatic review: dependency updates, version bumps and the README
+    # metrics refresh are covered by required checks.
     head_branches:
       - 'dependabot/**'
       - 'release/**'
-    # Put this label on a pull request to keep cubic away from it.
+      - 'automation/**'
+    # Put this label on a pull request to keep the automatic review away.
     pr_labels:
       - 'skip-cubic'
-    # A pull request with more reviewable lines than this is not reviewed
-    # automatically; "@cubic-dev-ai review" still works.
-    max_changed_lines: 2000
+    # One automatic review may not take more than a tenth of the month. A
+    # larger pull request is reviewed on request.
+    max_changed_lines: 4000
 
 pr_descriptions:
   # Descriptions follow the pull request template and are written by hand.
   generate: false
 
 issues:
-  # cubic does not push commits here: every change goes through the required
-  # checks and the mutation gate, and its own pushes would be reviewed (and
-  # counted) again.
-  fix_with_cubic_buttons: false
-  pr_comment_fixes: false
-  auto_fix: 'off'
+  # cubic changes code only when asked: the button on one of its findings, a
+  # comment that tags it, or auto-fix switched on for one pull request. Its
+  # commits go to the pull request branch and through the same required
+  # checks. While auto-fix is on for a pull request cubic reviews each of its
+  # own pushes, and those reviews are counted.
+  fix_with_cubic_buttons: true
+  pr_comment_fixes: true
+  auto_fix: on_demand
+  coding_agent_instructions: |
+    Every fix needs a test that fails without it; put it in the test file
+    that already covers the changed module, or in tests/test_<topic>_<issue
+    number>.py. Run one file with
+    `python -m pytest -q -o addopts= -p no:cacheprovider tests/<file>`.
+    Do not edit scripts/mutation_cache.json, CHANGELOG.md, CHANGELOG.ru.md,
+    the version in pyproject.toml or any requirements*.txt / *.lock file.
+    Keep the change to the lines the finding is about. When the fix changes
+    what an HTTP route or MCP tool answers, say so in your reply: the
+    contract snapshot in tests/ has to be regenerated by a maintainer.
