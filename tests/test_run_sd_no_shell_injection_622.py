@@ -73,6 +73,19 @@ def _spawns(path: pathlib.Path, name: str) -> list[ast.Call]:
     ]
 
 
+def _spawn_lines(path: pathlib.Path, name: str) -> list[tuple[int, str]]:
+    """Every source line of every subprocess call in the function, with its number."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    numbers = [n for call in _spawns(path, name) for n in range(call.lineno, (call.end_lineno or call.lineno) + 1)]
+    return [(n, lines[n - 1]) for n in numbers]
+
+
+def _suppressed(line: str, accepted: str) -> list[str]:
+    """The suppression markers on the line, once the accepted one is taken out."""
+    text = (line.replace(accepted, "") if accepted else line).lower()
+    return [marker for marker in ("nosec", "nosemgrep", "noqa: s6", "type: ignore") if marker in text]
+
+
 def _run_sd_calls() -> list[ast.Call]:
     """Every subprocess call `run_sd` makes: in `make_run_sd` and in `run_in_job`."""
     return _spawns(SOURCE, "make_run_sd") + _spawns(JOB_RUN, "run_in_job")
@@ -114,15 +127,8 @@ def test_no_suppression_survives_on_the_subprocess_lines():
     argue for it.
     """
     for path, name, accepted in ((SOURCE, "make_run_sd", ""), (JOB_RUN, "run_in_job", ACCEPTED_ON_THE_JOB_SPAWN)):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        for call in _spawns(path, name):
-            for lineno in range(call.lineno, (call.end_lineno or call.lineno) + 1):
-                text = lines[lineno - 1].replace(accepted, "").lower() if accepted else lines[lineno - 1].lower()
-                for marker in ("nosec", "nosemgrep", "noqa: s6", "type: ignore"):
-                    assert marker not in text, (
-                        f"line {lineno} suppresses an analyser on a subprocess "
-                        f"call: {lines[lineno - 1].strip()[:90]}"
-                    )
+        found = [(n, line.strip()[:90]) for n, line in _spawn_lines(path, name) if _suppressed(line, accepted)]
+        assert not found, f"{name} suppresses an analyser on a subprocess call: {found}"
 
 
 def test_the_docstring_does_not_reassert_the_false_claim():
