@@ -1,18 +1,17 @@
-"""Output that is cut says so, at every place that cuts it (#675).
-
-`exec.exec` over MCP returned `out[-15000:]`: the last 15,000 characters of
-stdout, with nothing in the answer to say the rest was gone. On a real host a
-script that printed 2000 numbered lines came back as lines 1251 to 2000 and
-was read as the whole output. The same slice was in nine places.
-
-What is held here: the rule itself (`arena.clipped_output.clipped`), and at
-each of the nine places the limit it uses and the three fields it returns.
-"""
+"""Output that is cut says so, at every place that cuts it (#675)."""
+# `exec.exec` over MCP returned `out[-15000:]`: the last 15,000 characters of
+# stdout, with nothing in the answer to say the rest was gone. On a real host a
+# script that printed 2000 numbered lines came back as lines 1251 to 2000 and
+# was read as the whole output. The same slice was in nine places.
+#
+# What is held here: the rule itself (`arena.clipped_output.clipped`), and at
+# each of the nine places the limit it uses and the three fields it returns.
 from __future__ import annotations
 
 import json
 import re
-import subprocess
+import subprocess  # nosec B404 -- only TimeoutExpired is taken from it; nothing is started
+import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
@@ -90,12 +89,10 @@ def _proc(out, err):
 
 
 def _instead_of(env, module, output, system=None):
-    """Give `module` its own stand-ins for subprocess, platform and shutil.
-
-    The module's names are replaced, not attributes of the real stdlib
-    modules: a patch of `subprocess.run` itself is seen by every thread of
-    the process (#230, #235).
-    """
+    """Give `module` its own stand-ins for subprocess, platform and shutil."""
+    # The module's names are replaced, not attributes of the real stdlib
+    # modules: a patch of `subprocess.run` itself is seen by every thread of
+    # the process (#230, #235).
     child = types.SimpleNamespace(run=lambda *_a, **_k: _proc(*output), TimeoutExpired=subprocess.TimeoutExpired)
     env.monkeypatch.setattr(module, "subprocess", child)
     if system is not None:
@@ -133,13 +130,14 @@ def _admin_run_windows(is_admin):
     def call(out, err, env):
         import ctypes
 
-        if hasattr(ctypes, "windll"):
+        if sys.platform == "win32":
             # Real Windows: the handler asks the system, and the system is not
             # replaced. Only the branch this process is really in can be reached.
             if bool(ctypes.windll.shell32.IsUserAnAdmin()) is not is_admin:
                 pytest.skip("this process is elevated" if not is_admin else "this process is not elevated")
         else:
-            # Elsewhere `ctypes.windll` does not exist, so nothing else reads it.
+            # Not `hasattr(ctypes, "windll")`: tests/test_input_helper_auth.py leaves
+            # a stand-in there for the rest of the process, without `shell32`.
             shell32 = types.SimpleNamespace(IsUserAnAdmin=lambda: is_admin)
             env.monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(shell32=shell32), raising=False)
         _instead_of(env, tool_net, (out, err), system="Windows")
@@ -149,8 +147,8 @@ def _admin_run_windows(is_admin):
     return call
 
 
-@pytest.fixture
-def env(tmp_path, monkeypatch):
+@pytest.fixture(name="env")
+def _env(tmp_path, monkeypatch):
     """What a place needs to be driven: the patcher and a skills tree with one runner."""
     (tmp_path / "skills" / "has-runner").mkdir(parents=True)
     (tmp_path / "skills" / "has-runner" / "run.py").write_text("print('x')\n", encoding="utf-8")

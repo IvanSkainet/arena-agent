@@ -1,16 +1,14 @@
-"""One rule for child-process output that is too long to return whole (#675).
-
-Nine places kept the last N characters of stdout and stderr (`out[-15000:]`)
-and returned them as if they were everything. A script that printed 2000
-numbered lines came back as lines 1251 to 2000, and nothing in the answer
-said so: the caller, a language model, read a part as the whole.
-
-`clipped` returns the fields for one stream. When the text fits they are the
-text, `<name>_truncated: False` and `<name>_chars`. When it does not, the
-head and the tail are kept, one line between them says how much is gone, and
-`<name>_truncated` is true. `<name>_chars` is the length of what the process
-wrote, so the caller can tell how much it did not see.
-"""
+"""One rule for child-process output that is too long to return whole (#675)."""
+# Nine places kept the last N characters of stdout and stderr (`out[-15000:]`)
+# and returned them as if they were everything. A script that printed 2000
+# numbered lines came back as lines 1251 to 2000, and nothing in the answer
+# said so: the caller, a language model, read a part as the whole.
+#
+# `clipped` returns the fields for one stream. When the text fits they are the
+# text, `<name>_truncated: False` and `<name>_chars`. When it does not, the
+# head and the tail are kept, one line between them says how much is gone, and
+# `<name>_truncated` is true. `<name>_chars` is the length of what the process
+# wrote, so the caller can tell how much it did not see.
 from __future__ import annotations
 
 #: The head gets one part in this many of the limit, the tail the rest: the
