@@ -32,7 +32,8 @@ reviews:
   architecture_diagrams: false
   merge_confidence_summary: false
   resolve_threads_when_addressed: true
-  external_contributors_require_manual_review: true
+  # A pull request from a fork gets the same one review (cubic's default).
+  external_contributors_require_manual_review: false
 
   custom_instructions: |
     arena-agent is a local HTTP and MCP bridge (aiohttp, Python 3.10 to 3.14)
@@ -71,14 +72,17 @@ reviews:
       - 'CHANGELOG.md'
       - 'CHANGELOG.ru.md'
       - '**/*.md'
+      # Wildcards do not enter hidden directories; name them.
+      - '.github/**/*.md'
       - 'docs/**'
-      # Generated or pinned: hash-locked requirements, lock files, snapshots.
-      - 'requirements*.txt'
+      # Generated: hash-locked requirements and lock files. requirements.txt
+      # (the runtime dependencies, written by hand) stays in review.
+      - 'requirements-*.txt'
       - 'requirements*.lock'
+      - 'scripts/requirements-termux*.txt'
       - 'ci/**/requirements.txt'
       - '**/*.lock'
       - 'package-lock.json'
-      - 'security_dismissals.json'
       # Same scripts as chat_extension/ (only manifest.json differs);
       # reviewed once, there.
       - 'chat_extension_firefox/**'
