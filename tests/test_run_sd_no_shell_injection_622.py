@@ -207,7 +207,7 @@ def _through_a_stand_in_for_sd_exec(run_sd, echo) -> str:
 
     def spy(argv, **kwargs):
         seen.append((argv, kwargs))
-        return real_run(echo, capture_output=True, text=True, timeout=30)
+        return real_run(echo, capture_output=True, text=True, timeout=30, check=False)
 
     import arena.mcp.tool_utils as mod
 
