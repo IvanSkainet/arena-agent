@@ -46,21 +46,36 @@ from arena.mcp.tool_utils import make_run_sd
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "arena" / "mcp" / "tool_utils.py"
+# Since #677 the Windows branch of `run_sd` is `run_in_job`, in a module of its
+# own. It is the same call with the same caller-controlled argv, so everything
+# this file holds about `make_run_sd` it holds about `run_in_job` too.
+JOB_RUN = ROOT / "arena" / "exec" / "job_run.py"
+# The one suppression these lines may carry, and only on `run_in_job`'s spawn.
+# B603 and semgrep's audit rule say "argv may be untrusted input". There it is
+# the operator's command, and running it is what `exec.exec` is for: the finding
+# is true and accepted, which is what the two markers record. What they could
+# hide, a shell, is checked by the tests below from the syntax tree, whatever
+# the comment says.
+ACCEPTED_ON_THE_JOB_SPAWN = "# nosec B603  # nosemgrep: dangerous-subprocess-use-audit"
 
 
-def _run_sd_calls() -> list[ast.Call]:
-    """Every subprocess call inside `make_run_sd`."""
-    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
-    func = next(
-        n for n in ast.walk(tree)
-        if isinstance(n, ast.FunctionDef) and n.name == "make_run_sd"
-    )
+def _function(path: pathlib.Path, name: str) -> ast.FunctionDef:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
+
+
+def _spawns(path: pathlib.Path, name: str) -> list[ast.Call]:
     spawners = ("subprocess.run", "subprocess.Popen", "subprocess.call",
                 "subprocess.check_call", "subprocess.check_output")
     return [
-        n for n in ast.walk(func)
+        n for n in ast.walk(_function(path, name))
         if isinstance(n, ast.Call) and ast.unparse(n.func) in spawners
     ]
+
+
+def _run_sd_calls() -> list[ast.Call]:
+    """Every subprocess call `run_sd` makes: in `make_run_sd` and in `run_in_job`."""
+    return _spawns(SOURCE, "make_run_sd") + _spawns(JOB_RUN, "run_in_job")
 
 
 def test_run_sd_never_asks_for_a_shell():
@@ -98,15 +113,16 @@ def test_no_suppression_survives_on_the_subprocess_lines():
     outright. If one is ever genuinely needed, this test is the place to
     argue for it.
     """
-    lines = SOURCE.read_text(encoding="utf-8").splitlines()
-    for call in _run_sd_calls():
-        for lineno in range(call.lineno, (call.end_lineno or call.lineno) + 1):
-            text = lines[lineno - 1].lower()
-            for marker in ("nosec", "nosemgrep", "noqa: s6", "type: ignore"):
-                assert marker not in text, (
-                    f"line {lineno} suppresses an analyser on a subprocess "
-                    f"call: {lines[lineno - 1].strip()[:90]}"
-                )
+    for path, name, accepted in ((SOURCE, "make_run_sd", ""), (JOB_RUN, "run_in_job", ACCEPTED_ON_THE_JOB_SPAWN)):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for call in _spawns(path, name):
+            for lineno in range(call.lineno, (call.end_lineno or call.lineno) + 1):
+                text = lines[lineno - 1].replace(accepted, "").lower() if accepted else lines[lineno - 1].lower()
+                for marker in ("nosec", "nosemgrep", "noqa: s6", "type: ignore"):
+                    assert marker not in text, (
+                        f"line {lineno} suppresses an analyser on a subprocess "
+                        f"call: {lines[lineno - 1].strip()[:90]}"
+                    )
 
 
 def test_the_docstring_does_not_reassert_the_false_claim():
@@ -128,6 +144,25 @@ def test_the_windows_branch_and_the_posix_branch_agree_on_shape():
         assert isinstance(first, (ast.Name, ast.List, ast.BinOp)), (
             f"line {call.lineno} passes {type(first).__name__}"
         )
+
+
+def test_the_windows_branch_hands_its_argv_to_the_job_untouched():
+    """`run_sd` -> `run_in_job` -> `Popen`: the same list at each step, never a string."""
+    handed = [
+        n for n in ast.walk(_function(SOURCE, "make_run_sd"))
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "run_in_job"
+    ]
+    assert [ast.unparse(call.args[0]) for call in handed] == ["argv"]
+    spawn, = _spawns(JOB_RUN, "run_in_job")
+    assert ast.unparse(spawn.func) == "subprocess.Popen"
+    assert ast.unparse(spawn.args[0]) == "argv"
+    # `argv` is the parameter itself: nothing in the function assigns to it.
+    assigned = [
+        ast.unparse(target) for n in ast.walk(_function(JOB_RUN, "run_in_job"))
+        if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+        for target in (n.targets if isinstance(n, ast.Assign) else [n.target])
+    ]
+    assert "argv" not in assigned
 
 
 # --- the behaviour itself, on whatever platform is running -----------------
