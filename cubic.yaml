@@ -17,7 +17,8 @@
 # (#475: 21 reviews) and had spent the month's allowance by 22 November.
 #
 # This file spends the allowance like this:
-#   - every pull request is reviewed once, automatically, when it leaves draft.
+#   - every pull request that the filters below let through is reviewed once,
+#     automatically, when it leaves draft.
 #     Over November's commits that is about 11,700 lines in 56 of them; the
 #     one above the size limit below (#490) adds about 6,000 if it is reviewed
 #     on request;
@@ -198,6 +199,8 @@ issues:
   # own pushes, and those reviews are counted.
   fix_with_cubic_buttons: true
   pr_comment_fixes: true
+  # Named, so that auto-fix does not depend on what the dashboard has here.
+  coding_agent_provider: cubic
   auto_fix: on_demand
   coding_agent_instructions: |
     Every fix needs a test that fails without it; put it in the test file
