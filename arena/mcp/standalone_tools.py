@@ -6,6 +6,7 @@ from pathlib import Path as _Path
 from arena.browser.navigation_policy import NavigationRejected, check_navigation
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES as _BLOCKED_BASENAMES, _sensitivity_error
 from arena.home import agent_home
+from arena.mcp.fs_write import store, wanted_bytes
 from arena.mcp.standalone_common import (
     BIN,
     json,
@@ -105,10 +106,8 @@ def _tool_fs_read(args: dict) -> dict:
 
 def _tool_fs_write(args: dict) -> dict:
     p = _jail(args["path"])
-    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(args["content"])
-    return text_content(f"wrote {len(args['content'])} bytes to {p}")
+    # A refusal (WriteRefused) is answered by the boundary in call_tool, like PathJailError.
+    return store(p, wanted_bytes("fs.write", args))
 
 
 def _tool_fs_list(args: dict) -> dict:
