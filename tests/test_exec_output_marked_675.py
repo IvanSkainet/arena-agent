@@ -87,6 +87,21 @@ def _proc(out, err):
     return types.SimpleNamespace(returncode=0, stdout=out, stderr=err)
 
 
+def _instead_of(monkeypatch, module, out, err, system=None):
+    """Give `module` its own stand-ins for subprocess, platform and shutil.
+
+    The module's names are replaced, not attributes of the real stdlib
+    modules: a patch of `subprocess.run` itself is seen by every thread of
+    the process (#230, #235).
+    """
+    child = types.SimpleNamespace(run=lambda *_a, **_k: _proc(out, err), TimeoutExpired=subprocess.TimeoutExpired)
+    monkeypatch.setattr(module, "subprocess", child)
+    if system is not None:
+        monkeypatch.setattr(module, "platform", types.SimpleNamespace(system=lambda: system))
+    if hasattr(module, "shutil"):
+        monkeypatch.setattr(module, "shutil", types.SimpleNamespace(which=lambda _name: "/bin/bash"))
+
+
 def _mcp_exec(out, err, monkeypatch):
     res = tool_exec.handle_exec_tool("exec.exec", {"cmd": "x"}, ctx=_Ctx(), run_sd=lambda *_a, **_k: (0, out, err))
     return json.loads(res["content"][0]["text"])
@@ -103,14 +118,12 @@ def _standalone_skill_run(out, err, monkeypatch):
 
 
 def _sudo_run(out, err, monkeypatch):
-    monkeypatch.setattr(tool_net.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(tool_net.subprocess, "run", lambda *_a, **_k: _proc(out, err))
+    _instead_of(monkeypatch, tool_net, out, err, system="Linux")
     return tool_net._handle_sudo_run({"cmd": "x"}, ctx=_Ctx(), run_sd=None)
 
 
 def _admin_run_macos(out, err, monkeypatch):
-    monkeypatch.setattr(tool_net.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(tool_net.subprocess, "run", lambda *_a, **_k: _proc(out, err))
+    _instead_of(monkeypatch, tool_net, out, err, system="Darwin")
     return tool_net._handle_admin_run({"cmd": "x"}, ctx=_Ctx())
 
 
@@ -118,10 +131,16 @@ def _admin_run_windows(is_admin):
     def call(out, err, monkeypatch):
         import ctypes
 
-        shell32 = types.SimpleNamespace(IsUserAnAdmin=lambda: is_admin)
-        monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(shell32=shell32), raising=False)
-        monkeypatch.setattr(tool_net.platform, "system", lambda: "Windows")
-        monkeypatch.setattr(tool_net.subprocess, "run", lambda *_a, **_k: _proc(out, err))
+        if hasattr(ctypes, "windll"):
+            # Real Windows: the handler asks the system, and the system is not
+            # replaced. Only the branch this process is really in can be reached.
+            if bool(ctypes.windll.shell32.IsUserAnAdmin()) is not is_admin:
+                pytest.skip("this process is elevated" if not is_admin else "this process is not elevated")
+        else:
+            # Elsewhere `ctypes.windll` does not exist, so nothing else reads it.
+            shell32 = types.SimpleNamespace(IsUserAnAdmin=lambda: is_admin)
+            monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(shell32=shell32), raising=False)
+        _instead_of(monkeypatch, tool_net, out, err, system="Windows")
         got = tool_net._handle_admin_run({"cmd": "x"}, ctx=_Ctx())
         assert got["elevated"] is is_admin
         return got
@@ -137,8 +156,7 @@ def skill_tree(tmp_path):
 
 def _run_skill(name):
     def call(out, err, monkeypatch, tree):
-        monkeypatch.setattr(runner.subprocess, "run", lambda *_a, **_k: _proc(out, err))
-        monkeypatch.setattr(runner.shutil, "which", lambda _n: "/bin/bash")
+        _instead_of(monkeypatch, runner, out, err)
         return runner.run_skill(
             name, [], skills_dir=tree / "skills", root_agent=tree, bin_dir=tree, subprocess_kwargs_fn=dict,
         )
