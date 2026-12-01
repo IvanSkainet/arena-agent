@@ -205,9 +205,12 @@ def test_on_windows_run_sd_goes_through_the_job(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(tool_utils, "platform", types.SimpleNamespace(system=lambda: "Windows"))
     monkeypatch.setattr(tool_utils, "run_in_job", lambda *a: seen.append(a) or (0, "o", "e"))
-    run_sd = tool_utils.make_run_sd(bin_dir=tmp_path, subprocess_kwargs=lambda: {"creationflags": 1})
+    # The flag is one that does no harm if it ever reaches Windows (no console window).
+    # A first version used 1, which is DEBUG_PROCESS: run against the old runner on a
+    # real host, `cmd /c x` started as a debuggee and never ended.
+    run_sd = tool_utils.make_run_sd(bin_dir=tmp_path, subprocess_kwargs=lambda: {"creationflags": 0x08000000})
     assert run_sd(["cmd", "/c", "x"], timeout=9) == (0, "o", "e")
-    assert seen == [(["cmd", "/c", "x"], 9, {"creationflags": 1})]
+    assert seen == [(["cmd", "/c", "x"], 9, {"creationflags": 0x08000000})]
 
 
 class _Ctx:
