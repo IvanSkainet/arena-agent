@@ -211,7 +211,11 @@ def test_output_one_over_the_limit_is_marked_at_every_place(place, env):
 def test_the_nine_places_no_longer_slice_the_tail_themselves():
     sliced = re.compile(r"(?:out|err|stdout|stderr)\[-\d+:\]")
     # `exec.exec`, MCP and standalone, builds its answer in exec_answer.py since #677.
-    for rel in ("arena/mcp/exec_answer.py", "arena/mcp/standalone_tools.py", "arena/mcp/tool_net.py", "arena/skills/runner.py"):
+    places = (
+        "arena/mcp/exec_answer.py", "arena/mcp/standalone_tools.py",
+        "arena/mcp/tool_net.py", "arena/skills/runner.py",
+    )
+    for rel in places:
         source = (ROOT / rel).read_text(encoding="utf-8")
         assert not sliced.findall(source), rel
         assert "clipped(" in source, rel
