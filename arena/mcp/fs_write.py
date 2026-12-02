@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import os
 from typing import Any
@@ -40,15 +39,20 @@ def _payload(tool: str, args: dict[str, Any]) -> str:
     return args[wanted]
 
 
+# Base64 arrives wrapped into lines, sometimes indented: that much is not data.
+_LAYOUT = str.maketrans("", "", " \t\r\n")
+
+
 def _decoded(raw: str) -> bytes:
-    """Base64 as before: strict first, then the lenient form that skips line breaks."""
+    """Decode base64 that may be wrapped into lines; any other character outside the alphabet is refused."""
+    # The fallback this replaces, `b64decode` without `validate`, threw away
+    # every character outside the alphabet. "!!!!" decoded to no bytes and
+    # emptied the file; the "-" and "_" of URL-safe base64 were dropped and
+    # every byte after them was wrong. ValueError, not only binascii.Error:
+    # text outside ASCII is refused by `b64decode` with a plain ValueError.
     try:
-        return base64.b64decode(raw, validate=True)
-    except binascii.Error:
-        pass
-    try:
-        return base64.b64decode(raw)
-    except binascii.Error as exc:
+        return base64.b64decode(raw.translate(_LAYOUT), validate=True)
+    except ValueError as exc:
         raise WriteRefused(f"invalid base64: {exc}; nothing was written") from exc
 
 

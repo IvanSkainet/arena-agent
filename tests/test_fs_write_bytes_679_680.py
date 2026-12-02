@@ -112,11 +112,19 @@ WRONG_BASE64 = [
     Wrong({}, "missing 'base64' argument"),
     Wrong({"base64": None}, "argument 'base64' must be a string"),
     Wrong({"base64": "a"}, "invalid base64"),
+    # Not base64 at all: the lenient decoder made no bytes of it and the file was emptied.
+    Wrong({"base64": "!!!!"}, "invalid base64"),
+    # Outside ASCII: b64decode answers with a plain ValueError, which used to escape the handler.
+    Wrong({"base64": "\u00e9"}, "invalid base64"),
+    # URL-safe base64: "-" and "_" were dropped and the bytes after them shifted.
+    Wrong({"base64": "AAEC-_QF"}, "invalid base64"),
 ]
 
 
 def _says(wrong: Wrong) -> str:
-    return wrong.says
+    # The words of the decoder differ between Python versions, so the four
+    # base64 cases share one expectation and are told apart by their payload.
+    return f"{wrong.says} {wrong.args['base64']!a}" if wrong.says == "invalid base64" else wrong.says
 
 
 def _refused(answer: dict[str, Any], wrong: Wrong) -> None:
@@ -168,7 +176,8 @@ def test_the_refusal_says_what_the_tool_does_take(tmp_path):
     assert text == f"ERROR: unknown argument 'content_base64': {takes}"
 
 
-@pytest.mark.parametrize("encoded", [base64.b64encode(bytes(range(256))).decode(), "AAEC\nAwQF\n", ""])
+@pytest.mark.parametrize("encoded", [
+    base64.b64encode(bytes(range(256))).decode(), "AAEC\nAwQF\n", "AAEC\r\nAwQF\r\n", "  AAEC\tAwQF ", ""])
 def test_fs_write_base64_writes_the_decoded_bytes_and_reports_them(tmp_path, encoded):
     target = tmp_path / "copy.bin"
     data = base64.b64decode(encoded)
