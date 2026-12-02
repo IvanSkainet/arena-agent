@@ -224,11 +224,27 @@ def _unicode_key(unit: int, flags: int) -> INPUT:
     return event
 
 
+def _half_pair(text: str) -> str | None:
+    """Why the text cannot be typed: half of a surrogate pair standing alone, or None."""
+    # In a Python string a pair is one character above U+FFFF, so a character
+    # in the surrogate range is always a half without its other half.
+    for index, ch in enumerate(text):
+        if 0xD800 <= ord(ch) <= 0xDFFF:
+            return (f"'text' has half of a surrogate pair at index {index} (U+{ord(ch):04X}); "
+                    "it is not a character, nothing was typed")
+    return None
+
+
 def do_type(text: str, delay_ms: int = 5) -> dict:
     """Type the text; a character above U+FFFF goes as its surrogate pair (#681)."""
+    # Asked about the whole text before the first key: the bridge's own route
+    # refuses such text in the same words (windows_typing.code_units), and a
+    # caller of this helper must not get "ok" for half a character (cubic).
+    refused = _half_pair(text)
+    if refused:
+        return {"ok": False, "action": "type", "typed": 0, "length": len(text), "error": refused}
     for index, ch in enumerate(text):
-        # `surrogatepass`: half a pair in the text is sent as it is, as before.
-        raw = ch.encode("utf-16-le", "surrogatepass")
+        raw = ch.encode("utf-16-le")
         units = [int.from_bytes(raw[at:at + 2], "little") for at in range(0, len(raw), 2)]
         events = [_unicode_key(unit, flags) for unit in units for flags in (0, KEYEVENTF_KEYUP)]
         taken = _send_input(*events)

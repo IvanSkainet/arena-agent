@@ -309,6 +309,45 @@ def test_the_helper_says_so_when_the_system_takes_no_input(monkeypatch):
     assert len(user32.calls) == 2
 
 
+@pytest.mark.parametrize(("text", "index", "code"), [
+    ("\ud800", 0, "U+D800"),
+    ("ab\ud83d", 2, "U+D83D"),
+    ("\ude00x", 0, "U+DE00"),
+    ("\udfff", 0, "U+DFFF"),
+])
+def test_the_helper_refuses_half_a_surrogate_pair_before_anything_is_typed(monkeypatch, text, index, code):
+    """Found by Cubic: the helper sent the half and answered ok, where the bridge's own route refuses."""
+    user32 = _User32()
+    monkeypatch.setattr(helper_server, "user32", user32)
+
+    answer = helper_server.do_type(text, delay_ms=0)
+
+    assert answer == {
+        "ok": False, "action": "type", "typed": 0, "length": len(text),
+        "error": f"'text' has half of a surrogate pair at index {index} ({code}); it is not a character, nothing was typed",
+    }
+    assert user32.calls == []
+
+
+def test_the_helper_types_the_characters_on_both_sides_of_the_surrogate_range(monkeypatch):
+    user32 = _User32()
+    monkeypatch.setattr(helper_server, "user32", user32)
+
+    answer = helper_server.do_type("\ud7ff\ue000", delay_ms=0)
+
+    assert answer == {"ok": True, "action": "type", "length": 2}
+    assert user32.scan_words_pressed() == [0xD7FF, 0xE000]
+
+
+def test_the_helper_and_the_backend_refuse_the_same_text_in_the_same_words(monkeypatch):
+    monkeypatch.setattr(helper_server, "user32", _User32())
+
+    with pytest.raises(ValueError) as refusal:
+        windows_typing.code_units("ab\ud83d")
+
+    assert helper_server.do_type("ab\ud83d", delay_ms=0)["error"] == str(refusal.value)
+
+
 def test_the_helper_sleeps_its_delay_after_each_character(monkeypatch):
     pauses: list[float] = []
     monkeypatch.setattr(helper_server, "user32", _User32())
