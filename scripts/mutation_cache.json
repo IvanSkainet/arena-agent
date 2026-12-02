@@ -65,8 +65,8 @@
    "total": 12
   },
   "arena/admin/handlers_update.py": {
-   "fingerprint": "248e569eb3911a4452d27731ffc04134e35200f353fdfbc6a1de03b0f94398bc",
-   "reason": "gate on 7207d2d6, local: 223 killed",
+   "fingerprint": "5c9eb6438cd5ef4612addbc8a1ef7f9efe70958748d6b6be89d633d6e0112d64",
+   "reason": "gate on 9a80f2c0, local: 223 killed",
    "survived": 0,
    "tests": [
     "tests/test_auto_update_diagnostics_v4_60_14.py",

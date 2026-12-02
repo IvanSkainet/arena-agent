@@ -43,6 +43,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import mutation_cache  # noqa: E402
 from mutation_gate import TARGETS  # noqa: E402
 from mutation_runner import SWEEP as RUNNER  # noqa: E402
+from mutmut_process import did_not_finish, run_group  # noqa: E402
 
 CACHE = ROOT / ".mutmut-cache"
 
@@ -155,18 +156,8 @@ def _guards_for(source: str, *, curated: bool = False) -> list[str]:
             and (ROOT / guard).exists()]
 
 
-def _run_one(source: str, tests: tuple[str, ...], *,
-             timeout: int, curated: bool = False) -> dict[str, int | str]:
-    existing = [t for t in tests if (ROOT / t).exists()]
-    if not existing:
-        return {"error": "no guarding tests exist"}
-    for guard in _guards_for(source, curated=curated):
-        if guard not in existing:
-            existing.append(guard)
-
-    CACHE.unlink(missing_ok=True)
-    runner = f"{RUNNER} " + " ".join(existing)
-    started = time.time()
+def _mutmut(source: str, runner: str, timeout: int) -> tuple[int, str]:
+    """Run mutmut on one file; return its exit status and what it printed."""
     # mutmut 2.5.1 mutates the file IN PLACE and restores it afterwards.
     # Interrupt it -- per-file timeout, killed job, Ctrl-C -- and the
     # mutant stays on disk. Observed here: a cut-short sweep left
@@ -188,25 +179,23 @@ def _run_one(source: str, tests: tuple[str, ...], *,
     # the checkout is not clean to begin with.
     stash = ROOT / ".mutation-sweep-original"
     stash.write_bytes(original)
+    argv = ["mutmut", "run", "--paths-to-mutate", source, "--runner", runner, "--no-progress"]
+    # mutmut's workers are processes of their own. Killed alone at the
+    # timeout, mutmut left them writing mutants into this file while the
+    # sweep went on to the next one (#655), so the whole process group is
+    # ended before the bytes go back. A group that will not go raises
+    # `GroupStillThere` and stops the sweep: the files after this one
+    # would be measured with a mutant of it on disk.
     try:
-        proc = subprocess.run(  # nosec B603,B607 -- fixed argv, no shell
-            ["mutmut", "run", "--paths-to-mutate", source,
-             "--runner", runner, "--no-progress"],
-            cwd=ROOT, capture_output=True, text=True, timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        target.write_bytes(original)
-        return {"error": f"timed out after {timeout}s"}
+        return run_group(argv, ROOT, timeout)
     finally:
         if target.read_bytes() != original:
             target.write_bytes(original)
         stash.unlink(missing_ok=True)
-    elapsed = int(time.time() - started)
 
-    if not CACHE.exists():
-        tail = ((proc.stdout or "")[-400:] + (proc.stderr or "")[-400:])
-        return {"error": f"mutmut produced no cache; tail: {tail}"}
 
+def _result(printed: str, elapsed: int) -> dict[str, int | str]:
+    """Read what mutmut left behind; refuse results that show nothing."""
     con = sqlite3.connect(CACHE)
     try:
         counts = dict(con.execute(
@@ -225,9 +214,11 @@ def _run_one(source: str, tests: tuple[str, ...], *,
     # call that a result is the same rule this release added to the
     # product code, applied to the tooling.
     if total == 0:
-        tail = ((proc.stdout or "")[-400:] + (proc.stderr or "")[-400:])
         return {"error": f"zero mutants generated -- mutmut did not run "
-                         f"properly; tail: {tail}"}
+                         f"properly; tail: {printed[-800:]}"}
+    untested = int(counts.get("untested", 0))
+    if untested:
+        return {"error": f"{untested} of {total} mutants were never tested"}
 
     result: dict[str, int | str] = {
         "survived": survived, "killed": killed,
@@ -241,6 +232,33 @@ def _run_one(source: str, tests: tuple[str, ...], *,
             "execute this file, so the count is meaningless rather than "
             "alarming")
     return result
+
+
+def _run_one(source: str, tests: tuple[str, ...], *,
+             timeout: int, curated: bool = False) -> dict[str, int | str]:
+    existing = [t for t in tests if (ROOT / t).exists()]
+    if not existing:
+        return {"error": "no guarding tests exist"}
+    for guard in _guards_for(source, curated=curated):
+        if guard not in existing:
+            existing.append(guard)
+
+    CACHE.unlink(missing_ok=True)
+    started = time.time()
+    try:
+        status, printed = _mutmut(source, f"{RUNNER} " + " ".join(existing), timeout)
+    except subprocess.TimeoutExpired:
+        return {"error": f"timed out after {timeout}s"}
+    elapsed = int(time.time() - started)
+
+    if not CACHE.exists():
+        return {"error": f"mutmut produced no cache; tail: {printed[-800:]}"}
+    if did_not_finish(status):
+        # A run that died half way leaves the mutants it tested as "killed"
+        # and the rest as "untested": that would read as no survivors (#655).
+        return {"error": f"mutmut ended with exit status {status}; what it left "
+                         f"is not the result of a whole run; tail: {printed[-800:]}"}
+    return _result(printed, elapsed)
 
 
 def _leaked_mutants(sources: list[str]) -> list[str]:
