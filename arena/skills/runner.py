@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from arena.clipped_output import clipped
+
 
 def run_skill(name: str, args: list[str], *, skills_dir: Path, root_agent: Path, bin_dir: Path, subprocess_kwargs_fn, env_extra: dict | None = None) -> dict:
     """Execute a skill via agentctl or directly.
@@ -106,7 +108,7 @@ def run_skill(name: str, args: list[str], *, skills_dir: Path, root_agent: Path,
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
                                env=env, **subprocess_kwargs_fn())
             return {"ok": p.returncode == 0, "exit_code": p.returncode,
-                    "stdout": p.stdout[-15000:], "stderr": p.stderr[-3000:]}
+                    **clipped("stdout", p.stdout, 15000), **clipped("stderr", p.stderr, 3000)}
         except subprocess.TimeoutExpired:
             return {"ok": False, "exit_code": -1, "stdout": "", "stderr": "timeout"}
         except Exception as e:
@@ -135,7 +137,7 @@ def run_skill(name: str, args: list[str], *, skills_dir: Path, root_agent: Path,
     try:
         p = subprocess.run(cmd_args, capture_output=True, text=True, timeout=300, **subprocess_kwargs_fn())
         return {"ok": p.returncode == 0, "exit_code": p.returncode,
-                "stdout": p.stdout[-15000:], "stderr": p.stderr[-3000:]}
+                **clipped("stdout", p.stdout, 15000), **clipped("stderr", p.stderr, 3000)}
     except subprocess.TimeoutExpired:
         return {"ok": False, "exit_code": -1, "stdout": "", "stderr": "timeout"}
     except Exception as e:
