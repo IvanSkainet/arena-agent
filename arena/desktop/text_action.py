@@ -1,19 +1,17 @@
 """High-level OCR-to-desktop action workflows."""
 from __future__ import annotations
 
-import shutil
 from typing import Any
 
-from arena.desktop.availability import builder_refusal
-from arena.desktop.input import build_click_command
+from arena.desktop.click_point import Click, click_point
 from arena.desktop.ocr_handler import _target_point
 from arena.desktop.text_window_target import resolve_text_window_target
 from arena.desktop.window_action import perform_window_action
 from arena.desktop.window_action_plans import PLANNED_ACTIONS, plan_window_action_geometry
 
 
-def _click_refused(error: str, resolved: dict[str, Any]) -> dict[str, Any]:
-    """The click could not be made: 503 for a missing tool, 400 for a bad key.
+def _click_refused(done: dict[str, Any], resolved: dict[str, Any]) -> dict[str, Any]:
+    """The click was not made: what `click_point` answered, over what was resolved.
 
     Two defects lived in the line this replaces. `**resolved` came last, so
     its `ok: True` overwrote the `ok: False` written in front of it and the
@@ -21,8 +19,7 @@ def _click_refused(error: str, resolved: dict[str, Any]) -> dict[str, Any]:
     as a hardcoded 500 naming no tool, while the identical refusal from
     /v1/desktop/click is a 503 that does (#260).
     """
-    refusal, status = builder_refusal(error)
-    return {**resolved, **refusal, "status": status}
+    return {**resolved, **done}
 
 
 async def run_text_action(
@@ -119,14 +116,11 @@ async def run_text_action(
         x, y = _target_point(best_match, target_position, offset_x, offset_y)
         if dry_run:
             return {**resolved, "workflow_action": "click", "dry_run": True, "target": {"x": x, "y": y, "position": target_position, "offset_x": offset_x, "offset_y": offset_y}}
-        env = detect_env()
-        cmd, click_tool, err = build_click_command(env=env, x=x, y=y, button=button, double=double, activate=activate, has_kdotool=shutil.which("kdotool") is not None)
-        if err:
-            return _click_refused(err, resolved)
-        exec_result = await desktop_exec(cmd, timeout=10)
-        if not exec_result.get("ok"):
-            return {**resolved, "ok": False, "status": 500, "error": f"Click failed ({click_tool}): {exec_result.get('stderr', exec_result.get('error', ''))}"}
-        return {**resolved, "workflow_action": "click", "click_tool": click_tool, "clicked": True, "target": {"x": x, "y": y, "position": target_position, "offset_x": offset_x, "offset_y": offset_y}}
+        # The same choice of tool as desktop.click, Windows included (#682).
+        done = await click_point(detect_env(), Click(x, y, button=button, double=double, activate=activate), desktop_exec)
+        if not done["ok"]:
+            return _click_refused(done, resolved)
+        return {**resolved, "workflow_action": "click", "click_tool": done["tool"], "clicked": True, "target": {"x": x, "y": y, "position": target_position, "offset_x": offset_x, "offset_y": offset_y}}
     if dry_run:
         payload = {**resolved, "workflow_action": action, "dry_run": True}
         if action in PLANNED_ACTIONS:

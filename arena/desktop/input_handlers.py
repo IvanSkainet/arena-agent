@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 
 from aiohttp import web
 
 from arena.desktop.availability import builder_refusal
-from arena.desktop.input import build_click_command, build_key_command, build_mouse_command, build_type_command
+from arena.desktop.click_point import Click, click_failure, click_point
+from arena.desktop.input import build_key_command, build_mouse_command, build_type_command
 from arena.handler_context import DesktopHandlerContext
 from arena.handler_errors import BodyFieldError
 from arena.handler_helpers import controlled, json_object_body
@@ -83,42 +83,14 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
         if guard:
             return guard
         ctx.control_record_agent_action()
-        env = ctx.detect_desktop_env()
-
-        # v4.81.0: native Windows path.
-        if env.get("has_win32_input"):  # pragma: no cover
-            try:
-                from arena.desktop.backends import windows as _win
-                await _win32_call(_win.click, int(x), int(y),
-                                  button=body.get("button", "left"),
-                                  double=body.get("double", False))
-                return ctx.cors_json_response({
-                    "ok": True, "x": int(x), "y": int(y),
-                    "button": body.get("button", "left"),
-                    "double": body.get("double", False),
-                    "tool": "user32", "backend": "windows",
-                })
-            except Exception as exc:
-                ctx.record_request(is_error=True, count_request=False)
-                return ctx.cors_json_response({"ok": False, "error": f"Windows click failed: {exc}"}, status=500)
-
-        cmd, tool, err = build_click_command(
-            env=env,
-            x=int(x),
-            y=int(y),
-            button=body.get("button", "left"),
-            double=body.get("double", False),
-            activate=body.get("activate", True),
-            has_kdotool=shutil.which("kdotool") is not None,
-        )
-        if err:
-            body_, status = builder_refusal(err)
-            return ctx.cors_json_response(body_, status=status)
-        result = await ctx.desktop_exec(cmd, timeout=10)
-        if not result.get("ok"):
-            ctx.record_request(is_error=True, count_request=False)
-            return ctx.cors_json_response({"ok": False, "error": f"Click failed ({tool}): {result.get('stderr', result.get('error', ''))}"}, status=500)
-        return ctx.cors_json_response({"ok": True, "x": int(x), "y": int(y), "button": body.get("button", "left"), "double": body.get("double", False), "tool": tool})
+        # The native Windows path (v4.81.0) and the Linux tools are chosen in
+        # click_point, which click_text and text_action use as well (#682).
+        asked = {"x": int(x), "y": int(y), "button": body.get("button", "left"), "double": body.get("double", False)}
+        click = Click(**asked, activate=body.get("activate", True))
+        done = await click_point(ctx.detect_desktop_env(), click, ctx.desktop_exec)
+        if not done["ok"]:
+            return click_failure(ctx, done)
+        return ctx.cors_json_response({"ok": True, **asked, **done})
 
     @controlled(ctx)
     async def handle_v1_desktop_type(request: web.Request) -> web.Response:
