@@ -151,6 +151,49 @@ def _filler(schema: dict, skip: str) -> dict:
     }
 
 
+def _swept_body(target: tuple[str, str, dict], bad: object) -> dict:
+    """What the sweep sends for one (path, field, schema) and one value.
+
+    The sweep talks to a real environment, and one of the "bad" numbers is a
+    good one for a field that takes a fraction: 1.5 is a valid `scale`. So
+    `{"query": "x", "scale": 1.5}` is a whole `click_text` request, and on a
+    desktop with tesseract and a way to click it read the screen and clicked
+    the first "x" it found: on Linux with xdotool before #682, and on Windows
+    too once #682 gave `click_text` a way to click there. An operation that
+    documents `dry_run` is therefore only ever rehearsed here. The numbers are
+    parsed before `dry_run` is looked at, so the sweep checks what it did.
+    """
+    path, field, schema = target
+    body = dict(REACHED_WITH.get((path, field)) or _filler(schema, field))
+    if "dry_run" in (schema.get("properties") or {}):
+        body["dry_run"] = True
+    body[field] = bad
+    return body
+
+
+def test_the_sweep_only_rehearses_an_operation_that_can_act(spec):
+    """No request of the sweep is one that clicks, whatever the value (#682)."""
+    targets = _numeric_body_fields(spec)
+    rehearsable = [(path, field, schema) for _method, path, field, schema in targets
+                   if "dry_run" in schema["properties"]]
+    assert {path for path, _field, _schema in rehearsable} >= {
+        "/v1/desktop/click_text", "/v1/desktop/text_action"}
+    for target in rehearsable:
+        for bad in BAD_NUMBERS:
+            assert _swept_body(target, bad)["dry_run"] is True, (target[:2], bad)
+    click_text = next(t for t in rehearsable if t[:2] == ("/v1/desktop/click_text", "scale"))
+    # The request that used to click: a valid one, apart from the rehearsal.
+    assert _swept_body(click_text, 1.5) == {"query": "x", "scale": 1.5, "dry_run": True}
+
+
+def test_an_operation_without_dry_run_is_swept_as_before(spec):
+    targets = _numeric_body_fields(spec)
+    exec_timeout = next((path, field, schema) for _m, path, field, schema in targets
+                        if (path, field) == ("/v1/exec", "timeout"))
+    assert "dry_run" not in _swept_body(exec_timeout, "abc")
+    assert _swept_body(exec_timeout, "abc")["timeout"] == "abc"
+
+
 # --- the helper in isolation -------------------------------------------
 
 def test_body_int_reads_the_values_that_work_today():
@@ -323,8 +366,7 @@ async def _sweep(spec, root):
     async with _running_client(root) as client:
         for method, path, field, schema in targets:
             for bad in BAD_NUMBERS:
-                body = dict(REACHED_WITH.get((path, field)) or _filler(schema, field))
-                body[field] = bad
+                body = _swept_body((path, field, schema), bad)
                 response = await getattr(client, method)(
                     path, json=body, headers=_auth())
                 payload = await json_payload(response)
