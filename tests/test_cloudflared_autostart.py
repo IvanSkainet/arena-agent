@@ -237,16 +237,16 @@ def test_run_autostart_measures_duration(tmp_path, monkeypatch):
 # (v4.22.1 lesson from the workspace-sandbox rules).
 # ---------------------------------------------------------------------------
 def test_marker_never_lives_under_tmp(tmp_path):
-    """The marker is a direct child of the root it was given, with symlinks
-    resolved too, wherever the temporary directory of the test run is (#715)."""
+    """The marker is a direct child of the root it was given, wherever the temporary directory is (#715)."""
+    # Compared as directories, with symlinks resolved. A search for "/tmp/" in
+    # the text of the path failed under TMPDIR=/var/tmp/pt.
     p = marker_path(tmp_path)
     assert p.resolve().parent == tmp_path.resolve()
     assert p.is_relative_to(tmp_path)
 
 
 def test_marker_of_a_root_outside_the_temporary_directory_has_nothing_of_it():
-    """``marker_path`` only joins: a root that is not a temporary directory
-    gets a marker that names no temporary directory either."""
+    """A root that is not a temporary directory gets a marker that names no temporary directory either."""
     root = Path("srv") / "arena-agent"
     p = marker_path(root)
     assert p == root / MARKER_FILENAME
