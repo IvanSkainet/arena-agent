@@ -112,13 +112,14 @@ async def run_text_action(
         return {**resolved, "workflow_action": "focus", "focus_result": result, "ok": bool(result.get("ok"))}
     if action == "click":
         x, y = _target_point(best_match, target_position, offset_x, offset_y)
+        target = {"x": x, "y": y, "position": target_position, "offset_x": offset_x, "offset_y": offset_y}
         if dry_run:
-            return {**resolved, "workflow_action": "click", "dry_run": True, "target": {"x": x, "y": y, "position": target_position, "offset_x": offset_x, "offset_y": offset_y}}
+            return {**resolved, "workflow_action": "click", "dry_run": True, "target": target}
         # The same choice of tool as desktop.click, Windows included (#682).
         done = await click_point(detect_env(), Click(x, y, button=button, double=double, activate=activate), desktop_exec)
         if not done["ok"]:
             return _click_refused(done, resolved)
-        return {**resolved, "workflow_action": "click", "click_tool": done["tool"], "clicked": True, "target": {"x": x, "y": y, "position": target_position, "offset_x": offset_x, "offset_y": offset_y}}
+        return {**resolved, "workflow_action": "click", "click_tool": done["tool"], "clicked": True, "target": target}
     if dry_run:
         payload = {**resolved, "workflow_action": action, "dry_run": True}
         if action in PLANNED_ACTIONS:
