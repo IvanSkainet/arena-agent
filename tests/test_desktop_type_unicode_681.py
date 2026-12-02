@@ -174,6 +174,10 @@ def test_the_backend_hands_its_delay_on(monkeypatch):
 # --- POST /v1/desktop/type, the native Windows branch -------------------------------------------
 
 
+#: The `delay_ms` of every call the route made to the backend, newest last.
+_DELAYS: list[int] = []
+
+
 def _type_handler(monkeypatch, typed, fails_with=None):
     """The real handler on its Windows branch; `typed` gets every backend call."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -183,6 +187,7 @@ def _type_handler(monkeypatch, typed, fails_with=None):
 
     def type_text(text, *, delay_ms=5):
         typed.append(("type", text))
+        _DELAYS.append(delay_ms)
         if fails_with:
             raise fails_with
 
@@ -223,8 +228,26 @@ def test_the_route_types_the_text_and_selects_first_when_asked(monkeypatch):
 
     status, answer = _post(_type_handler(monkeypatch, typed), {"text": "кот 😀", "clear": True, "delay": 0})
 
-    assert (status, answer["ok"], answer["text"]) == (200, True, "кот 😀")
+    assert status == 200
+    assert answer == {"ok": True, "text": "кот 😀", "tool": "user32", "backend": "windows",
+                      "ensure_latin": True, "layout_switched": False}
     assert typed == [("key", "a", ["ctrl"]), ("type", "кот 😀")]
+
+
+def test_the_route_does_not_select_when_it_is_not_asked_to(monkeypatch):
+    typed: list[tuple] = []
+
+    status, answer = _post(_type_handler(monkeypatch, typed), {"text": "кот", "ensure_latin": False})
+
+    assert (status, answer["ensure_latin"]) == (200, False)
+    assert typed == [("type", "кот")]
+
+
+@pytest.mark.parametrize(("delay", "milliseconds"), [(0.6, 1), (12.4, 12), (0, 0)])
+def test_the_route_passes_the_delay_to_the_backend_as_the_nearest_millisecond(monkeypatch, delay, milliseconds):
+    status, _answer = _post(_type_handler(monkeypatch, []), {"text": "a", "delay": delay})
+
+    assert (status, _DELAYS[-1]) == (200, milliseconds)
 
 
 @pytest.mark.parametrize(("text", "says"), [
