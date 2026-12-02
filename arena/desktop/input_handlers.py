@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from aiohttp import web
 
@@ -49,6 +50,49 @@ async def _move_mouse(ctx: DesktopHandlerContext, request: web.Request) -> web.R
         return ctx.cors_json_response(refusal, status=status)
     result = await ctx.desktop_exec(cmd, timeout=10)
     return ctx.cors_json_response({"ok": result.get("ok"), "x": int(x), "y": int(y), "absolute": absolute, "tool": tool})
+
+
+def _why_not_typed(text: object) -> str | None:
+    """Why the Windows backend cannot type this text, or None when it can."""
+    from arena.desktop.backends.windows_typing import code_units
+
+    try:
+        code_units(text)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, Any]) -> web.Response:
+    """Type through user32; text that cannot be typed is refused before anything is selected (#681)."""
+    # Asked before Ctrl+A: a refusal that says "nothing was typed" must not
+    # have selected the field's content first.
+    refused = _why_not_typed(text)
+    if refused:
+        ctx.record_request(is_error=True, count_request=False)
+        return ctx.cors_json_response({"ok": False, "error": refused}, status=400)
+
+    def press() -> None:
+        from arena.desktop.backends import windows as _win
+
+        if asked["clear"]:
+            # Ctrl+A then type — equivalent to the Linux "select all + type" combo.
+            _win.key("a", modifiers=["ctrl"])
+        # round(), not int(): int() truncates, so a 0.6 ms delay asked for by
+        # a caller became 0 -- no delay at all -- and every fraction silently
+        # lost precision. The Windows backend sleeps `delay_ms / 1000`, so the
+        # nearest millisecond is the most it can honour (cubic).
+        _win.type_text(text, delay_ms=round(asked["delay"]))
+
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, press)
+    except Exception as exc:
+        ctx.record_request(is_error=True, count_request=False)
+        return ctx.cors_json_response({"ok": False, "error": f"Windows type failed: {exc}"}, status=500)
+    return ctx.cors_json_response({
+        "ok": True, "text": text, "tool": "user32", "backend": "windows",
+        "ensure_latin": asked["ensure_latin"], "layout_switched": False,
+    })
 
 
 def make_desktop_input_handlers(ctx: DesktopHandlerContext):
@@ -130,25 +174,8 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
         env = ctx.detect_desktop_env()
 
         # v4.81.0: native Windows path.
-        if env.get("has_win32_input"):  # pragma: no cover
-            try:
-                from arena.desktop.backends import windows as _win
-                if clear:
-                    # Ctrl+A then type — equivalent to the Linux "select all + type" combo.
-                    await _win32_call(_win.key, "a", modifiers=["ctrl"])
-                # round(), not int(): int() truncates, so a 0.6 ms delay
-                # asked for by a caller became 0 -- no delay at all -- and
-                # every fraction silently lost precision. The Windows
-                # backend sleeps `delay_ms / 1000`, so the nearest
-                # millisecond is the most it can honour (cubic).
-                await _win32_call(_win.type_text, text, delay_ms=round(delay))
-                return ctx.cors_json_response({
-                    "ok": True, "text": text, "tool": "user32", "backend": "windows",
-                    "ensure_latin": ensure_latin, "layout_switched": False,
-                })
-            except Exception as exc:
-                ctx.record_request(is_error=True, count_request=False)
-                return ctx.cors_json_response({"ok": False, "error": f"Windows type failed: {exc}"}, status=500)
+        if env.get("has_win32_input"):
+            return await _windows_type(ctx, text, {"delay": delay, "clear": clear, "ensure_latin": ensure_latin})
 
         layout_switched = False
         if ensure_latin:
