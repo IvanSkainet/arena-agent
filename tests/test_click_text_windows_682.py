@@ -302,6 +302,8 @@ def test_text_action_click_dry_run_on_windows_does_not_click(monkeypatch):
     status, answer = _text_action(monkeypatch, host, dry_run=True)
     assert status == 200
     assert answer["dry_run"] is True
+    # The rehearsal says where the click would go: a caller checks that before asking for it.
+    assert answer["target"] == {"x": 155, "y": 150, "position": "center", "offset_x": 0, "offset_y": 0}
     assert host.clicks == []
     assert host.actions == 0
 
