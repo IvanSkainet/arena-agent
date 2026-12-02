@@ -11,14 +11,12 @@ from arena.desktop.window_action_plans import PLANNED_ACTIONS, plan_window_actio
 
 
 def _click_refused(done: dict[str, Any], resolved: dict[str, Any]) -> dict[str, Any]:
-    """The click was not made: what `click_point` answered, over what was resolved.
-
-    Two defects lived in the line this replaces. `**resolved` came last, so
-    its `ok: True` overwrote the `ok: False` written in front of it and the
-    handler shipped a failed click as a 200. And a missing ydotool arrived
-    as a hardcoded 500 naming no tool, while the identical refusal from
-    /v1/desktop/click is a 503 that does (#260).
-    """
+    """Answer for a click that was not made: what `click_point` said, over what was resolved."""
+    # Two defects lived in the line this replaces. `**resolved` came last, so
+    # its `ok: True` overwrote the `ok: False` written in front of it and the
+    # handler shipped a failed click as a 200. And a missing ydotool arrived
+    # as a hardcoded 500 naming no tool, while the identical refusal from
+    # /v1/desktop/click is a 503 that does (#260).
     return {**resolved, **done}
 
 

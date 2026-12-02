@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,13 @@ class Click:
     activate: bool = True
 
 
+# What the backend's click is known to raise: a refusal by the system, a
+# coordinate that is not a number or does not fit, and "not on this platform".
+# Anything else is a defect of ours and goes to the server's error handler
+# with its traceback, rather than being reported as a failed click.
+_BACKEND_ERRORS = (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, ctypes.ArgumentError)
+
+
 async def _click_windows(click: Click) -> dict[str, Any]:
     from arena.desktop.backends import windows
 
@@ -42,7 +50,7 @@ async def _click_windows(click: Click) -> dict[str, Any]:
 
     try:
         await asyncio.get_running_loop().run_in_executor(None, press)
-    except Exception as exc:  # the backend raises OSError, ctypes errors, NotImplementedError
+    except _BACKEND_ERRORS as exc:
         return {"ok": False, "status": 500, "error": f"Windows click failed: {exc}"}
     return {"ok": True, "tool": "user32", "backend": "windows"}
 

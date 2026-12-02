@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import sys
 from pathlib import Path
@@ -38,7 +39,8 @@ MATCH = {"text": "Arena", "bbox": {"x": 120, "y": 140, "width": 70, "height": 20
 class _Host:
     """Everything a click can reach: the Windows backend and the shell, both recorded."""
 
-    def __init__(self, monkeypatch, env, *, backend_error=None, shell_answer=None):
+    def __init__(self, monkeypatch, env, **faults):
+        backend_error, shell_answer = faults.get("backend_error"), faults.get("shell_answer")
         self.env = env
         self.clicks: list[tuple] = []
         self.commands: list[str] = []
@@ -49,8 +51,8 @@ class _Host:
         monkeypatch.setattr(windows, "click", self._click)
         monkeypatch.setattr("arena.desktop.click_point.shutil.which", lambda name: None)
 
-    def _click(self, x, y, *, button="left", double=False):
-        self.clicks.append((x, y, button, double))
+    def _click(self, x, y, **how):
+        self.clicks.append((x, y, how["button"], how["double"]))
         if self._backend_error:
             raise self._backend_error
 
@@ -123,6 +125,23 @@ def test_on_windows_a_backend_error_is_a_500_that_says_what_it_was(monkeypatch):
     assert _click_point(host, Click(1, 2)) == {
         "ok": False, "status": 500, "error": "Windows click failed: access denied"}
     assert host.commands == []
+
+
+@pytest.mark.parametrize("error", [
+    OSError("refused"), ValueError("not a number"), TypeError("not a number"), OverflowError("too large"),
+    NotImplementedError("not on this platform"), ctypes.ArgumentError("argument 1"),
+], ids=lambda error: type(error).__name__)
+def test_on_windows_every_kind_of_error_the_backend_raises_is_a_500_with_its_text(monkeypatch, error):
+    host = _Host(monkeypatch, WINDOWS, backend_error=error)
+    assert _click_point(host, Click(1, 2)) == {
+        "ok": False, "status": 500, "error": f"Windows click failed: {error}"}
+
+
+def test_on_windows_a_defect_of_ours_is_not_reported_as_a_failed_click(monkeypatch):
+    """A KeyError is no answer of the system: it reaches the server's error handler, traceback and all."""
+    host = _Host(monkeypatch, WINDOWS, backend_error=KeyError("a bug"))
+    with pytest.raises(KeyError):
+        _click_point(host, Click(1, 2))
 
 
 def test_with_xdotool_the_command_is_run_and_the_backend_is_not_touched(monkeypatch):

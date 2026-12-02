@@ -69,11 +69,15 @@ BAD_NUMBERS = ([1, 2], [], {"a": 1}, {}, "abc", "null", True, False, 1.5, "1e999
 GOOD_NUMBERS = (7, "7", 2.0, 0, -1)
 
 
-@pytest.fixture(scope="module")
-def spec() -> dict:
+def _document() -> dict:
     return build_openapi_spec(
         SimpleNamespace(version="test", hostname=lambda: "h", bridge_port=lambda: 8765)
     )
+
+
+@pytest.fixture(scope="module")
+def spec() -> dict:
+    return _document()
 
 
 def _json_body_schema(operation: object) -> dict:
@@ -152,17 +156,15 @@ def _filler(schema: dict, skip: str) -> dict:
 
 
 def _swept_body(target: tuple[str, str, dict], bad: object) -> dict:
-    """What the sweep sends for one (path, field, schema) and one value.
-
-    The sweep talks to a real environment, and one of the "bad" numbers is a
-    good one for a field that takes a fraction: 1.5 is a valid `scale`. So
-    `{"query": "x", "scale": 1.5}` is a whole `click_text` request, and on a
-    desktop with tesseract and a way to click it read the screen and clicked
-    the first "x" it found: on Linux with xdotool before #682, and on Windows
-    too once #682 gave `click_text` a way to click there. An operation that
-    documents `dry_run` is therefore only ever rehearsed here. The numbers are
-    parsed before `dry_run` is looked at, so the sweep checks what it did.
-    """
+    """What the sweep sends for one (path, field, schema) and one value."""
+    # The sweep talks to a real environment, and one of the "bad" numbers is a
+    # good one for a field that takes a fraction: 1.5 is a valid `scale`. So
+    # `{"query": "x", "scale": 1.5}` is a whole `click_text` request, and on a
+    # desktop with tesseract and a way to click it read the screen and clicked
+    # the first "x" it found: on Linux with xdotool before #682, and on Windows
+    # too once #682 gave `click_text` a way to click there. An operation that
+    # documents `dry_run` is therefore only ever rehearsed here. The numbers are
+    # parsed before `dry_run` is looked at, so the sweep checks what it did.
     path, field, schema = target
     body = dict(REACHED_WITH.get((path, field)) or _filler(schema, field))
     if "dry_run" in (schema.get("properties") or {}):
@@ -171,9 +173,9 @@ def _swept_body(target: tuple[str, str, dict], bad: object) -> dict:
     return body
 
 
-def test_the_sweep_only_rehearses_an_operation_that_can_act(spec):
+def test_the_sweep_only_rehearses_an_operation_that_can_act():
     """No request of the sweep is one that clicks, whatever the value (#682)."""
-    targets = _numeric_body_fields(spec)
+    targets = _numeric_body_fields(_document())
     rehearsable = [(path, field, schema) for _method, path, field, schema in targets
                    if "dry_run" in schema["properties"]]
     assert {path for path, _field, _schema in rehearsable} >= {
@@ -186,8 +188,8 @@ def test_the_sweep_only_rehearses_an_operation_that_can_act(spec):
     assert _swept_body(click_text, 1.5) == {"query": "x", "scale": 1.5, "dry_run": True}
 
 
-def test_an_operation_without_dry_run_is_swept_as_before(spec):
-    targets = _numeric_body_fields(spec)
+def test_an_operation_without_dry_run_is_swept_as_before():
+    targets = _numeric_body_fields(_document())
     exec_timeout = next((path, field, schema) for _m, path, field, schema in targets
                         if (path, field) == ("/v1/exec", "timeout"))
     assert "dry_run" not in _swept_body(exec_timeout, "abc")
