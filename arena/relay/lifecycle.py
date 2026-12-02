@@ -11,9 +11,10 @@ import glob
 import json
 import os
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from arena.relay import store
 
@@ -49,7 +50,7 @@ def _lifecycle_update_lock(
     *,
     now: Any = time.monotonic,
     sleep: Any = time.sleep,
-) -> Iterator[None]:
+) -> Generator[None, None, None]:
     """Serialize one claimed message's read-modify-write across processes.
 
     The OS releases an advisory lock when a process exits, so a killed Arena

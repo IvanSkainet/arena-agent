@@ -307,7 +307,7 @@ def _probe_tcp(host: str, port: int, timeout: float = 1.5) -> dict[str, Any]:
         sock = socket.create_connection((host, port), timeout=timeout)
         elapsed = (time.monotonic() - start) * 1000
         return {"ok": True, "duration_ms": int(elapsed)}
-    except (socket.timeout, TimeoutError):
+    except TimeoutError:   # socket.timeout is this same class since Python 3.10
         return {"ok": False, "error": f"timeout after {timeout}s", "duration_ms": int(timeout * 1000)}
     except OSError as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}", "duration_ms": int((time.monotonic() - start) * 1000)}

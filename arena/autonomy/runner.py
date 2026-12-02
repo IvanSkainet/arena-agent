@@ -12,7 +12,6 @@ applied on EVERY path, including the unfenced one.
 from __future__ import annotations
 
 import base64
-import binascii
 import json
 import os
 import shutil
@@ -467,7 +466,7 @@ def run_code_sync(code: str, lang: str, posture: dict[str, Any], *,
                 code_path = scratch / f"code-{uuid.uuid4().hex[:8]}.{_EXT.get(lang, 'txt')}"
                 code_path.write_text(code, encoding="utf-8")
                 workspace_files = [*workspace_files, code_path.relative_to(scratch).as_posix()]
-        except (ValueError, OSError, binascii.Error) as e:
+        except (ValueError, OSError) as e:   # binascii.Error is a ValueError
             return {"ok": False, "refused": True, "error": f"invalid workspace: {e}"}
 
         wall = timeout or int(effective_posture.get("resources", DEFAULT_RESOURCES)
