@@ -144,8 +144,8 @@ class WindowsInputDriver:
         return buffer.value
 
 
-def system_driver() -> WindowsInputDriver:  # pragma: no cover -- needs a real user32
-    """The driver bound to this machine's user32, with the prototypes SendInput needs."""
+def system_user32() -> Any:  # pragma: no cover -- needs a real user32
+    """This machine's user32, with the prototypes SendInput needs."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
     user32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
     user32.SendInput.restype = wt.UINT
@@ -157,7 +157,12 @@ def system_driver() -> WindowsInputDriver:  # pragma: no cover -- needs a real u
     user32.GetCursorPos.restype = wt.BOOL
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
     user32.SetCursorPos.restype = wt.BOOL
-    return WindowsInputDriver(user32)
+    return user32
+
+
+def system_driver() -> WindowsInputDriver:  # pragma: no cover -- needs a real user32
+    """The driver bound to this machine's user32."""
+    return WindowsInputDriver(system_user32())
 
 
 def mouse_move(x: int, y: int, absolute: bool = True) -> None:
@@ -170,4 +175,4 @@ def mouse_move(x: int, y: int, absolute: bool = True) -> None:
     system_driver().shift_cursor(x, y)
 
 
-__all__ = ["VIRTUAL_KEYS", "WindowsInputDriver", "mouse_move", "system_driver"]
+__all__ = ["VIRTUAL_KEYS", "WindowsInputDriver", "mouse_move", "system_driver", "system_user32"]

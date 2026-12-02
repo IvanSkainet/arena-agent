@@ -51,6 +51,17 @@ async def _move_mouse(ctx: DesktopHandlerContext, request: web.Request) -> web.R
     return ctx.cors_json_response({"ok": result.get("ok"), "x": int(x), "y": int(y), "absolute": absolute, "tool": tool})
 
 
+def _why_not_typed(text: object) -> str | None:
+    """Why the Windows backend cannot type this text, or None when it can."""
+    from arena.desktop.backends.windows_typing import code_units
+
+    try:
+        code_units(text)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def make_desktop_input_handlers(ctx: DesktopHandlerContext):
     async def _check_required_title(body):
         require_title = body.get("require_active_title")
@@ -159,6 +170,12 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
 
         # v4.81.0: native Windows path.
         if env.get("has_win32_input"):  # pragma: no cover
+            # Asked before Ctrl+A: a refusal that says "nothing was typed" must
+            # not have selected the field's content first (#681).
+            refused = _why_not_typed(text)
+            if refused:
+                ctx.record_request(is_error=True, count_request=False)
+                return ctx.cors_json_response({"ok": False, "error": refused}, status=400)
             try:
                 from arena.desktop.backends import windows as _win
                 if clear:

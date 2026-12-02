@@ -179,9 +179,10 @@ class INPUT(ctypes.Structure):
 
 
 def _send_input(*inputs):
+    """Send the events; returns how many of them the system took."""
     n = len(inputs)
     arr = (INPUT * n)(*inputs)
-    user32.SendInput(n, arr, ctypes.sizeof(INPUT))
+    return user32.SendInput(n, arr, ctypes.sizeof(INPUT))
 
 
 # ---------------------------------------------------------------------------
@@ -215,18 +216,25 @@ def do_move(x: int, y: int) -> dict:
     return {"ok": True, "action": "move", "x": x, "y": y}
 
 
+def _unicode_key(unit: int, flags: int) -> INPUT:
+    """One key event that carries a UTF-16 code unit."""
+    event = INPUT(type=INPUT_KEYBOARD)
+    event.ii.ki.wScan = unit
+    event.ii.ki.dwFlags = KEYEVENTF_UNICODE | flags
+    return event
+
+
 def do_type(text: str, delay_ms: int = 5) -> dict:
-    for ch in text:
-        code = ord(ch)
-        if code > 0xFFFF:
-            continue
-        inp_down = INPUT(type=INPUT_KEYBOARD)
-        inp_down.ii.ki.wScan = code
-        inp_down.ii.ki.dwFlags = KEYEVENTF_UNICODE
-        inp_up = INPUT(type=INPUT_KEYBOARD)
-        inp_up.ii.ki.wScan = code
-        inp_up.ii.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-        _send_input(inp_down, inp_up)
+    """Type the text; a character above U+FFFF goes as its surrogate pair (#681)."""
+    for index, ch in enumerate(text):
+        # `surrogatepass`: half a pair in the text is sent as it is, as before.
+        raw = ch.encode("utf-16-le", "surrogatepass")
+        units = [int.from_bytes(raw[at:at + 2], "little") for at in range(0, len(raw), 2)]
+        events = [_unicode_key(unit, flags) for unit in units for flags in (0, KEYEVENTF_KEYUP)]
+        taken = _send_input(*events)
+        if taken != len(events):
+            return {"ok": False, "action": "type", "typed": index, "length": len(text),
+                    "error": f"SendInput took {taken} of {len(events)} events at character {index + 1} of {len(text)}"}
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
     return {"ok": True, "action": "type", "length": len(text)}
