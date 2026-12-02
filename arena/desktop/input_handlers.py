@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from typing import Any
 
 from aiohttp import web
 
@@ -62,7 +63,7 @@ def _why_not_typed(text: object) -> str | None:
     return None
 
 
-async def _windows_type(ctx: DesktopHandlerContext, text: object, asked: dict) -> web.Response:
+async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, Any]) -> web.Response:
     """Type through user32; text that cannot be typed is refused before anything is selected (#681)."""
     # Asked before Ctrl+A: a refusal that says "nothing was typed" must not
     # have selected the field's content first.
