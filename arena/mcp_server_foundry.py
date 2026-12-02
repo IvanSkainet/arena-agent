@@ -31,8 +31,8 @@ def _server_dir(name: str) -> Path:
 
 
 def _safe_rel(path: str) -> Path:
-    rel = Path(str(path).replace("\\", "/"))
-    if not str(path).strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
+    rel = Path(path.replace("\\", "/"))
+    if not path.strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
         raise ValueError(f"unsafe server path: {path!r}")
     return rel
 

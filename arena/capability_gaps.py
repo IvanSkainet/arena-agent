@@ -71,7 +71,7 @@ def list_gaps(*, status: str = "", limit: int = 50) -> dict[str, Any]:
     items = _load()
     if status:
         items = [g for g in items if str(g.get("status")) == status]
-    items = sorted(items, key=lambda g: str(g.get("updated_at", "")), reverse=True)[: max(1, int(limit or 50))]
+    items = sorted(items, key=lambda g: str(g.get("updated_at", "")), reverse=True)[: max(1, limit or 50)]
     return {"ok": True, "count": len(items), "gaps": items, "path": str(_path())}
 
 
@@ -151,7 +151,7 @@ def promote(*, gap_id: str, goal: str = "", steps: Any = None, run_now: bool = F
 def gap_report(*, limit: int = 50) -> dict[str, Any]:
     """Generate a structured report of all gaps grouped by status and severity."""
     items = _load()
-    items = sorted(items, key=lambda g: str(g.get("updated_at", "")), reverse=True)[:max(1, int(limit or 50))]
+    items = sorted(items, key=lambda g: str(g.get("updated_at", "")), reverse=True)[:max(1, limit or 50)]
 
     by_status: dict[str, list[dict[str, Any]]] = {}
     by_severity: dict[str, int] = {}

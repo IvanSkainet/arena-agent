@@ -288,7 +288,7 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
     hwnd_p = wt.HWND(hwnd)
     if not user32.IsWindow(hwnd_p):
         return False
-    return bool(user32.SetWindowPos(hwnd_p, wt.HWND(0), int(x), int(y), int(w), int(h), SWP_SHOWWINDOW))
+    return bool(user32.SetWindowPos(hwnd_p, wt.HWND(0), x, y, w, h, SWP_SHOWWINDOW))
 
 
 # ---------------------------------------------------------------------------
@@ -397,8 +397,8 @@ def sync_click_and_verify(
         "backend": "windows",
         "tool": "user32",
         "focused_hwnd": focus_hwnd if focused else None,
-        "x": int(x),
-        "y": int(y),
+        "x": x,
+        "y": y,
         "button": button,
         "double": double,
     }

@@ -109,7 +109,7 @@ def _static_tool_names() -> set[str]:
 
 
 def normalize_name(name: str) -> str:
-    n = str(name or "").strip()
+    n = (name or "").strip()
     if not n:
         return ""
     return n if n.startswith(PREFIX) else PREFIX + n
@@ -117,7 +117,7 @@ def normalize_name(name: str) -> str:
 
 def _classify(tool: str) -> str:
     from arena.extension_bridge.policy import classify_tool_risk
-    return classify_tool_risk(str(tool or "").strip())
+    return classify_tool_risk((tool or "").strip())
 
 
 def _body_tool_names(spec: dict[str, Any]) -> list[str]:
@@ -382,7 +382,7 @@ def create_tool(name: str, description: str, input_schema: dict[str, Any],
     if not has_call and not has_steps:
         return {"ok": False, "error": "provide 'call' (single) or 'steps' (pipeline)"}
 
-    desc = str(description or "").strip()
+    desc = (description or "").strip()
     if has_call:
         # `has_call` is exactly "call is a non-empty mapping"; the check above
         # already returned when neither call nor steps was supplied.

@@ -118,7 +118,7 @@ async def resolve_window_target(*, window_id: str | None = None, max_candidates:
     candidates = [] if chosen and not any(filters.values()) else window_candidates(windows, **filters)
     if not chosen and candidates:
         chosen = candidates[0]
-    return {"listing": listing, "target": chosen, "candidates": candidates[: max(1, int(max_candidates or 5))]}
+    return {"listing": listing, "target": chosen, "candidates": candidates[: max(1, max_candidates or 5)]}
 
 
 async def list_desktop_windows(*, desktop_exec, detect_env, kwin_windows_via_script) -> dict[str, Any]:

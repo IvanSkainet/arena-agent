@@ -329,9 +329,9 @@ def write_file(session_id: str, path: str, content: str, *, encoding: str = "utf
         target = sess.cwd / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         if encoding == "base64":
-            target.write_bytes(base64.b64decode(str(content)))
+            target.write_bytes(base64.b64decode(content))
         else:
-            target.write_text(str(content), encoding="utf-8")
+            target.write_text(content, encoding="utf-8")
         sess.last_used_at = time.time()
         return {"ok": True, "session_id": session_id, "path": rel.as_posix(), "bytes": target.stat().st_size}
     except Exception as e:

@@ -161,7 +161,7 @@ def _mcp_call(port: int, token: str, tool: str, arguments: dict[str, Any], timeo
 
 def list_runs(limit: int = 20) -> dict[str, Any]:
     runs = []
-    for p in sorted(_runs_dir().glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[: max(1, int(limit or 20))]:
+    for p in sorted(_runs_dir().glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[: max(1, limit or 20)]:
         try:
             obj = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
@@ -316,7 +316,7 @@ def from_goal(
     """
     if not goal:
         return {"ok": False, "error": "goal is required"}
-    planned_steps = _plan_from_goal(goal)[:max(1, min(int(max_steps or 12), 60))]
+    planned_steps = _plan_from_goal(goal)[:max(1, min(max_steps or 12, 60))]
     result = start(
         goal=goal,
         steps=planned_steps,

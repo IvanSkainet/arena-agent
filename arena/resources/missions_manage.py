@@ -44,7 +44,7 @@ def _slug(text: str) -> str:
     listed afterwards -- written successfully, addressable by nothing.
     A leading dot goes for the same reason.
     """
-    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(text or "").strip())
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip())
     slug = re.sub(r"\.{2,}", ".", slug).strip("-.").lower()
     return slug or "mission"
 
@@ -165,7 +165,7 @@ def run_mission(*, root_agent: Path, mission_id: str, step: int | None = None, t
 
 
 def rerun_mission(*, root_agent: Path, missions_dir: Path, mission_id: str, failed_only: bool = False, step: int | None = None, timeout: int = 180, subprocess_kwargs: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    mission_id = str(mission_id or "").strip()
+    mission_id = (mission_id or "").strip()
     if not mission_id:
         return {"ok": False, "error": "missing mission_id", "status": 400}
     inferred = infer_rerun_step(missions_dir, mission_id, failed_only=failed_only)
@@ -174,7 +174,7 @@ def rerun_mission(*, root_agent: Path, missions_dir: Path, mission_id: str, fail
     effective_step = step if step is not None else inferred.get("step")
     result = run_mission(root_agent=root_agent, mission_id=mission_id, step=effective_step, timeout=timeout, subprocess_kwargs=subprocess_kwargs)
     result["rerun"] = True
-    result["failed_only"] = bool(failed_only)
+    result["failed_only"] = failed_only
     return result
 
 

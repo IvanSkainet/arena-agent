@@ -124,7 +124,7 @@ def _agent_halt_block_for_tool(name: str) -> dict | None:
     if reason is None:
         return None
     from arena.extension_bridge.policy import classify_tool_risk  # lazy: no cycle
-    risk = classify_tool_risk(str(name or "").strip())
+    risk = classify_tool_risk((name or "").strip())
     if risk == "safe" and name not in _SAFE_BUT_BLOCKS_WHEN_HALTED:
         return None
     block = dict(reason)

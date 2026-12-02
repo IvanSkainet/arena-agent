@@ -90,7 +90,7 @@ def _resolve_runtime(lang: str) -> str | None:
 def _is_windowsapps_alias(path: str | None) -> bool:
     if not path:
         return False
-    return "\\microsoft\\windowsapps\\" in str(path).replace("/", "\\").lower()
+    return "\\microsoft\\windowsapps\\" in path.replace("/", "\\").lower()
 
 
 def _resolve_win32_runtime(lang: str) -> str | None:

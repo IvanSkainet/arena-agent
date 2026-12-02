@@ -30,7 +30,7 @@ def _on_linux() -> bool:
 
 
 def _check(name: str, ok: bool, *, severity: str = "fail", detail: Any = None) -> dict[str, Any]:
-    return {"name": name, "ok": bool(ok), "severity": severity, "detail": detail}
+    return {"name": name, "ok": ok, "severity": severity, "detail": detail}
 
 
 def _safe(name: str, fn):

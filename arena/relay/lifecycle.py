@@ -142,7 +142,7 @@ def mark_busy(
     current = resume_claimed(root, message_id)
     if current is None:
         raise ValueError(f"claimed relay message is not resumable: {message_id}")
-    normalized_kind = str(kind or "").strip().lower()
+    normalized_kind = (kind or "").strip().lower()
     if normalized_kind not in {"", "message", "turn", "repair"}:
         raise ValueError(f"unsupported relay message kind: {kind}")
     meta_updates = {"kind": normalized_kind} if normalized_kind else None
@@ -151,7 +151,7 @@ def mark_busy(
         message_id,
         lifecycle="busy",
         busy_at=time.time(),
-        claimed_by=str(claimed_by or "")[:128],
+        claimed_by=(claimed_by or "")[:128],
         meta_updates=meta_updates,
     )
 
@@ -307,7 +307,7 @@ def relay_snapshot(root: Path, *, limit: int = 50) -> dict[str, Any]:
     )
     for item in summaries:
         counts[item["lifecycle"]] += 1
-    bounded = summaries[: max(0, min(int(limit), 200))]
+    bounded = summaries[: max(0, min(limit, 200))]
     poll_age = store.agent_poll_age(root)
     return {
         "queued_depth": counts["queued"],
