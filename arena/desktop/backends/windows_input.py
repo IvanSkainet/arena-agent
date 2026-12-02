@@ -145,7 +145,7 @@ class WindowsInputDriver:
 
 
 def system_user32() -> Any:  # pragma: no cover -- needs a real user32
-    """This machine's user32, with the prototypes SendInput needs."""
+    """Return user32 of this machine, with the prototypes SendInput needs."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
     user32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
     user32.SendInput.restype = wt.UINT
