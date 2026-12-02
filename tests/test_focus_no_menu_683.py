@@ -12,18 +12,42 @@ ALT, NO_MEANING, UP = 0x12, 0xE8, 0x0002
 TARGET, OTHER = 10, 20
 
 
+class _Keyboard:
+    """Every key event, and whether a released Alt was a lone one."""
+
+    def __init__(self):
+        self.keys: list = []
+        self.alt_pressed_ever = False
+        self._window = None    # the window in front when Alt went down
+        self._lone = False     # Alt is down and no other key has been pressed since
+
+    def event(self, key, flags, front):
+        """Record one event; return the window a lone Alt has just been completed for, else None."""
+        self.keys.append((key, flags))
+        if key != ALT:
+            self._lone = False
+        elif not flags & UP:
+            self.alt_pressed_ever, self._window, self._lone = True, front, True
+        elif self._lone:
+            self._lone = False
+            return self._window
+        return None
+
+
 class _Desktop:
     """`lock`: "open" lets any switch through, "until alt" only after Alt was pressed, "closed" never."""
 
-    def __init__(self, front, lock="open", minimized=(), answer=None):
-        self.front, self.lock, self.minimized = front, lock, set(minimized)
-        self.answer = answer   # what SetForegroundWindow says whatever it did; None: the truth
+    def __init__(self, front, lock="open"):
+        self.front, self.lock = front, lock
+        self.minimized: set = set()
+        self.answer = None     # what SetForegroundWindow says whatever it did; None: the truth
         self.menu: set = set()
-        self.keys: list = []
         self.calls: list = []
-        self._alt_pressed_ever = False
-        self._alt_went_to = None
-        self._key_inside = False
+        self._keyboard = _Keyboard()
+
+    @property
+    def keys(self):
+        return self._keyboard.keys
 
     def IsWindow(self, handle):  # noqa: N802
         return handle.value in (TARGET, OTHER)
@@ -46,27 +70,24 @@ class _Desktop:
 
     def SetForegroundWindow(self, handle):  # noqa: N802
         self.calls.append(("SetForegroundWindow", handle.value))
-        allowed = self.lock == "open" or (self.lock == "until alt" and self._alt_pressed_ever)
+        allowed = self.lock == "open" or (self.lock == "until alt" and self._keyboard.alt_pressed_ever)
         if allowed and self.front != handle.value:
             self.menu.discard(self.front)   # a window that leaves the front leaves its menu
             self.front = handle.value
         return int(allowed if self.answer is None else self.answer)
 
-    def keybd_event(self, key, _scan, flags, _extra):
-        self.keys.append((key, flags))
-        if key != ALT:
-            self._key_inside = True
-        elif not flags & UP:
-            self._alt_pressed_ever, self._alt_went_to, self._key_inside = True, self.front, False
-        elif not self._key_inside and self.front is not None and self._alt_went_to == self.front:
-            self.menu ^= {self.front}       # a lone Alt: the menu bar of the window in front, on or off
+    def keybd_event(self, key, *rest):
+        _scan, flags, _extra = rest    # the real function takes exactly four arguments
+        window = self._keyboard.event(key, flags, self.front)
+        if window is not None and window == self.front:
+            self.menu ^= {window}      # a lone Alt: the menu bar of the window in front, on or off
 
     def asked(self):
         return [call for call in self.calls if call[0] == "SetForegroundWindow"]
 
 
-@pytest.fixture
-def focus(monkeypatch):
+@pytest.fixture(name="focus")
+def _focus(monkeypatch):
     slept: list = []
     monkeypatch.setattr(windows, "_IS_WINDOWS", True)
     monkeypatch.setattr("time.sleep", slept.append)
@@ -127,7 +148,8 @@ def test_a_switch_that_never_happens_is_reported(focus):
 
 def test_the_first_answer_is_checked_against_the_window_in_front(focus):
     """`SetForegroundWindow` can answer yes and only flash the taskbar button: the retry goes by who is in front."""
-    desktop = _Desktop(OTHER, "closed", answer=True)
+    desktop = _Desktop(OTHER, "closed")
+    desktop.answer = True
     result = focus(desktop)
     assert len(desktop.asked()) == 2, "the yes was believed without looking"
     assert desktop.keys == [(ALT, 0), (NO_MEANING, 0), (NO_MEANING, UP), (ALT, UP)]
@@ -135,13 +157,15 @@ def test_the_first_answer_is_checked_against_the_window_in_front(focus):
 
 
 def test_a_no_from_the_system_does_not_outweigh_the_window_being_in_front(focus):
-    desktop = _Desktop(OTHER, "until alt", answer=False)
+    desktop = _Desktop(OTHER, "until alt")
+    desktop.answer = False
     assert focus(desktop) is True
     assert desktop.front == TARGET
 
 
 def test_a_minimized_window_is_restored_before_anything_else(focus):
-    desktop = _Desktop(OTHER, "open", minimized=[TARGET])
+    desktop = _Desktop(OTHER, "open")
+    desktop.minimized.add(TARGET)
     assert focus(desktop) is True
     assert desktop.calls[0] == ("ShowWindow", TARGET, 9)
     assert focus.slept[0] == 0.1
@@ -166,6 +190,11 @@ def test_the_model_itself_opens_a_menu_on_a_lone_alt():
     desktop.keybd_event(ALT, 0, 0, None)
     desktop.keybd_event(ALT, 0, UP, None)
     assert desktop.menu == {TARGET}
+    desktop.keybd_event(ALT, 0, UP, None)   # a second release with no press is not another lone Alt
+    assert desktop.menu == {TARGET}
+    desktop = _Desktop(None)
+    desktop.keybd_event(NO_MEANING, 0, 0, None)
+    assert desktop.menu == set(), "with no window in front there is no menu to open"
     desktop = _Desktop(TARGET)
     for key, flags in [(ALT, 0), (NO_MEANING, 0), (NO_MEANING, UP), (ALT, UP)]:
         desktop.keybd_event(key, 0, flags, None)
