@@ -105,12 +105,15 @@ def run_in_job(
             # that is still armed ends it, so that wait cannot be an endless one.
             with contextlib.closing(_held(proc, new_job)) as job:
                 code = _outcome(proc, job, timeout)
+        # A stream cut mid-character at the kill must not cost the answer: the
+        # timeout path decodes leniently, a completed command keeps the policy.
+        read_as = decoding if code is not None else {**decoding, "errors": "replace"}
         # semgrep asks for a flush before a temporary file's name is used. This process
         # writes nothing to the two files, the command does, through its own handles:
         # there is nothing to flush.
         written = (
-            _read_back(out.name, decoding),  # nosemgrep: tempfile-without-flush
-            _read_back(err.name, decoding),  # nosemgrep: tempfile-without-flush
+            _read_back(out.name, read_as),  # nosemgrep: tempfile-without-flush
+            _read_back(err.name, read_as),  # nosemgrep: tempfile-without-flush
         )
     if code is None:
         # The audit rule matches any call into `subprocess`. This one builds an exception.

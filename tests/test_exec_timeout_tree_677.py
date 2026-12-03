@@ -317,16 +317,34 @@ def test_the_limits_of_the_two_streams_are_the_ones_exec_had():
     assert (exec_answer.STDOUT_LIMIT, exec_answer.STDERR_LIMIT) == (15000, 5000)
 
 
+def test_a_stream_cut_mid_character_at_the_timeout_still_carries_the_answer(monkeypatch):
+    run = _Run(monkeypatch, [None, 1], wrote=(b"out \xff", b""))
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        run(encoding="utf-8", errors="strict")
+    assert caught.value.output.startswith("out "), caught.value.output
+    assert "�" in caught.value.output, caught.value.output
+
+
+def test_a_completed_command_keeps_the_callers_decoding_policy(monkeypatch):
+    run = _Run(monkeypatch, [0], wrote=(b"\xff", b""))
+    with pytest.raises(UnicodeDecodeError):
+        run(encoding="utf-8", errors="strict")
+
+
 # --- real processes, Windows only -------------------------------------------------
 
 def _real_run_sd(tmp_path):
-    return tool_utils.make_run_sd(bin_dir=tmp_path, subprocess_kwargs=lambda: {"creationflags": 0x08000000})
+    spawn = {"creationflags": 0x08000000, "cwd": str(tmp_path)}
+    return tool_utils.make_run_sd(bin_dir=tmp_path, subprocess_kwargs=lambda: spawn)
 
 
 def _alive(pid):
-    listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],  # nosec B603 B607
-                            capture_output=True, text=True, check=False).stdout
-    return f'"{pid}"' in listed
+    done = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],  # nosec B603 B607
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        # A failed query is not proof of exit: the process counts as alive.
+        return True
+    return f'"{pid}"' in done.stdout
 
 
 def _until(condition, seconds):
@@ -339,10 +357,9 @@ def _until(condition, seconds):
 
 
 def _powershell(script):
-    # No quotes around the path: a quoted argument does not reach cmd.exe as written
-    # (a separate defect), and the temporary directory of pytest has no space in it.
-    assert " " not in str(script), script
-    return f"powershell -NoProfile -ExecutionPolicy Bypass -File {script}"
+    # The bare file name with the child's cwd as the temporary directory: the
+    # script runs whatever `--basetemp` looks like (spaces, non-ASCII names).
+    return f"powershell -NoProfile -ExecutionPolicy Bypass -File {script.name}"
 
 
 @windows_only
@@ -365,7 +382,11 @@ def test_windows_the_timeout_ends_a_grandchild_and_returns_what_it_wrote(tmp_pat
 def test_windows_a_program_started_to_stay_neither_holds_the_call_nor_dies_with_it(tmp_path):
     proof = tmp_path / "proof.txt"
     script = tmp_path / "stays.ps1"
-    script.write_text(f"Start-Sleep -Seconds 8\nSet-Content -Path '{proof}' -Value 'still here'\n", encoding="ascii")
+    # The proof is named next to the script itself: no absolute path in the
+    # source, so a temporary directory of any name works.
+    script.write_text("Start-Sleep -Seconds 8\n"
+                      "Set-Content -Path (Join-Path $PSScriptRoot 'proof.txt') -Value 'still here'\n",
+                      encoding="ascii")
     started = time.monotonic()
     got = _exec(_real_run_sd(tmp_path), cmd="start /b " + _powershell(script), timeout=60)
     elapsed = time.monotonic() - started
