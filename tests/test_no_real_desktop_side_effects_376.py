@@ -403,23 +403,27 @@ def _fixture_name(func: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     return func.name
 
 
+def _is_setattr_call(node: ast.AST) -> bool:
+    """`<something>.setattr(...)`."""
+    func = getattr(node, "func", None)
+    return isinstance(node, ast.Call) and isinstance(func, ast.Attribute) and func.attr == "setattr"
+
+
 def _replaces_backend_user32(node: ast.AST) -> bool:
     """`monkeypatch.setattr(windows, "user32", stand_in)`: the backend by name, the attribute by its literal."""
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setattr"):
+    if not _is_setattr_call(node):
         return False
-    owner, name = (*node.args, None, None)[:2]
+    owner, name = (*getattr(node, "args", ()), None, None)[:2]
     return getattr(owner, "id", "") in _BACKENDS_WITH_USER32 and isinstance(name, ast.Constant) and name.value == "user32"
 
 
+# A test of `windows.click` against a stand-in screen moves nothing, on Linux
+# or on a Windows desktop, and has no position to put back (#721). The
+# replacement has to be the fixture's own `setattr` on the backend, for the
+# same reason as with the notifier above: a word in a comment is not a
+# replacement.
 def _stand_in_fixtures(tree: ast.AST) -> set[str]:
-    """Fixtures of this module that put a stand-in where the backend's `user32` is (#721).
-
-    A test of `windows.click` against a stand-in screen moves nothing, on
-    Linux or on a Windows desktop, and has no position to put back. The
-    replacement has to be the fixture's own `setattr` on the backend, for
-    the same reason as with the notifier above: a word in a comment is not
-    a replacement.
-    """
+    """Fixtures of this module that put a stand-in where the backend's `user32` is."""
     return {
         _fixture_name(func)
         for func in ast.walk(tree)
@@ -435,13 +439,11 @@ def _goes_through_the_backend(node: ast.AST) -> bool:
             and getattr(func.value, "id", "") in _BACKENDS_WITH_USER32)
 
 
+# With a stand-in fixture among the arguments the calls through the backend
+# are out; a raw `SetCursorPos`, the input helper and the `SendInput` driver
+# have a `user32` of their own and still count.
 def _moves_the_real_pointer(func: ast.FunctionDef | ast.AsyncFunctionDef, stand_ins: set[str]) -> bool:
-    """True if a call in `func` can reach the real pointer.
-
-    With a stand-in fixture among the arguments the calls through the
-    backend are out; a raw `SetCursorPos`, the input helper and the
-    `SendInput` driver have a `user32` of their own and still count.
-    """
+    """True if a call in `func` can reach the real pointer."""
     arguments = {arg.arg for arg in (*func.args.args, *func.args.kwonlyargs)}
     covered = bool(arguments & stand_ins)
     return any(_is_pointer_call(node) and not (covered and _goes_through_the_backend(node)) for node in _live_calls(func))

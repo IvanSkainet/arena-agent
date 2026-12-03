@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 
 import pytest
 
@@ -15,46 +16,60 @@ from arena.desktop.click_point import Click, click_point
 LEFT, RIGHT, MIDDLE = (0x0002, 0x0004), (0x0008, 0x0010), (0x0020, 0x0040)
 
 
+@dataclasses.dataclass
+class _Faults:
+    """What goes wrong on the stand-in screen when a test says so."""
+
+    refuses: bool = False            # SetCursorPos answers no and moves nothing
+    blind: bool = False              # GetCursorPos answers no
+    hand: tuple | None = None        # where a person puts the pointer during the next 30 ms pause
+    early: int = 0                   # how many looks after a move still show the point before it (measured: up to one frame)
+
+
+@dataclasses.dataclass
+class _Seen:
+    """What the stand-in screen was asked for."""
+
+    asked: list = dataclasses.field(default_factory=list)
+    presses: list = dataclasses.field(default_factory=list)
+    slept: list = dataclasses.field(default_factory=list)
+
+
 class _Screen:
     """A 2560x1440 screen that starts at `left`; the pointer goes to the nearest allowed point and the answer is yes."""
 
     def __init__(self, left=0):
         self.bounds = (left, 0, left + 2559, 1439)
         self.clip = None        # (left, top, right, bottom), inclusive: what a program clipped the pointer to
-        self.refuses = False    # SetCursorPos answers no and moves nothing
-        self.blind = False      # GetCursorPos answers no
-        self.hand = None        # where a person puts the pointer during the next 30 ms pause
-        self.early = 0          # how many looks after a move still show the point before it (measured: up to one frame)
+        self.faults = _Faults()
+        self.seen = _Seen()
         self._before = None
         self.at = (5, 5)
-        self.presses: list = []
-        self.asked: list = []
-        self.slept: list = []
 
     def SetCursorPos(self, x, y):
-        self.asked.append((x, y))
-        if self.refuses:
+        self.seen.asked.append((x, y))
+        if self.faults.refuses:
             return 0
         left, top, right, bottom = self.clip or self.bounds
         self._before, self.at = self.at, (min(max(x, left), right), min(max(y, top), bottom))
         return 1
 
     def GetCursorPos(self, reference):
-        if self.blind:
+        if self.faults.blind:
             return 0
         shown = self.at
-        if self.early:
-            self.early, shown = self.early - 1, self._before
+        if self.faults.early:
+            self.faults.early, shown = self.faults.early - 1, self._before
         reference._obj.x, reference._obj.y = shown
         return 1
 
     def mouse_event(self, flags, *_rest):
-        self.presses.append((flags, self.at))
+        self.seen.presses.append((flags, self.at))
 
     def sleep(self, seconds):
-        self.slept.append(seconds)
-        if self.hand is not None and seconds == 0.03:
-            self.at, self.hand = self.hand, None
+        self.seen.slept.append(seconds)
+        if self.faults.hand is not None and seconds == 0.03:
+            self.at, self.faults.hand = self.faults.hand, None
 
 
 @pytest.fixture(name="screen")
@@ -68,102 +83,102 @@ def _screen(monkeypatch):
 
 def test_a_click_on_the_screen_is_pressed_and_released_on_the_point(screen):
     windows.click(300, 400)
-    assert screen.presses == [(LEFT[0], (300, 400)), (LEFT[1], (300, 400))]
-    assert screen.asked == [(300, 400)]
-    assert screen.slept == [0.03, 0.03]
+    assert screen.seen.presses == [(LEFT[0], (300, 400)), (LEFT[1], (300, 400))]
+    assert screen.seen.asked == [(300, 400)]
+    assert screen.seen.slept == [0.03, 0.03]
 
 
 def test_a_double_click_is_two_presses_on_the_point(screen):
     windows.click(300, 400, double=True)
-    assert [flags for flags, _at in screen.presses] == [LEFT[0], LEFT[1], LEFT[0], LEFT[1]]
-    assert {at for _flags, at in screen.presses} == {(300, 400)}
-    assert screen.slept == [0.03, 0.03, 0.05, 0.03]
+    assert [flags for flags, _at in screen.seen.presses] == [LEFT[0], LEFT[1], LEFT[0], LEFT[1]]
+    assert {at for _flags, at in screen.seen.presses} == {(300, 400)}
+    assert screen.seen.slept == [0.03, 0.03, 0.05, 0.03]
 
 
 @pytest.mark.parametrize(("button", "flags"), [("left", LEFT), ("right", RIGHT), ("middle", MIDDLE)])
 def test_the_button_asked_for_is_the_button_pressed(screen, button, flags):
     windows.click(10, 20, button=button)
-    assert screen.presses == [(flags[0], (10, 20)), (flags[1], (10, 20))]
+    assert screen.seen.presses == [(flags[0], (10, 20)), (flags[1], (10, 20))]
 
 
 @pytest.mark.parametrize(("asked", "lands"), [
     ((3060, 50), (2559, 50)), ((2560, 1440), (2559, 1439)), ((-1, 100), (0, 100)), ((50, 1940), (50, 1439)), ((10 ** 6, 10 ** 6), (2559, 1439)),
 ])
 def test_a_point_outside_the_screen_is_an_error_and_nothing_is_pressed(screen, asked, lands):
-    with pytest.raises(OSError, match=r"the pointer is at \(%d, %d\), not at \(%d, %d\)" % (*lands, *asked)):
+    with pytest.raises(OSError, match=rf"the pointer is at \({lands[0]}, {lands[1]}\), not at \({asked[0]}, {asked[1]}\)"):
         windows.click(*asked)
-    assert screen.presses == []
-    assert screen.slept == [0.005] * 10, "ten more looks 5 ms apart, and no 30 ms pause before a press that will not come"
+    assert screen.seen.presses == []
+    assert screen.seen.slept == [0.005] * 10, "ten more looks 5 ms apart, and no 30 ms pause before a press that will not come"
 
 
 def test_a_pointer_clipped_by_a_program_is_an_error_and_nothing_is_pressed(screen):
     screen.clip = (351, 385, 790, 724)
     with pytest.raises(OSError, match=r"the pointer is at \(790, 545\), not at \(1531, 545\)"):
         windows.click(1531, 545)
-    assert screen.presses == []
+    assert screen.seen.presses == []
 
 
 def test_a_point_inside_the_clip_is_clicked(screen):
     screen.clip = (351, 385, 790, 724)
     windows.click(790, 385)
-    assert [at for _flags, at in screen.presses] == [(790, 385)] * 2
+    assert [at for _flags, at in screen.seen.presses] == [(790, 385)] * 2
 
 
 def test_a_refused_move_is_an_error_even_when_the_pointer_is_already_on_the_point(screen):
-    screen.at, screen.refuses = (300, 400), True
+    screen.at, screen.faults.refuses = (300, 400), True
     with pytest.raises(OSError, match=r"the system refused to move the pointer to \(300, 400\)"):
         windows.click(300, 400)
-    assert screen.presses == []
+    assert screen.seen.presses == []
 
 
 def test_a_pointer_moved_away_during_the_pause_is_an_error_and_nothing_is_pressed(screen):
-    screen.hand = (301, 400)
+    screen.faults.hand = (301, 400)
     with pytest.raises(OSError, match=r"the pointer is at \(301, 400\), not at \(300, 400\)"):
         windows.click(300, 400)
-    assert screen.presses == []
-    assert screen.slept == [0.03]
+    assert screen.seen.presses == []
+    assert screen.seen.slept == [0.03]
 
 
 @pytest.mark.parametrize("early", [1, 2, 10])
 def test_a_pointer_still_read_at_the_earlier_point_for_a_few_looks_is_waited_for(screen, early):
     """Measured: after two moves close together the pointer was read at the earlier point for up to one frame."""
-    screen.early = early
+    screen.faults.early = early
     windows.click(300, 400)
-    assert [at for _flags, at in screen.presses] == [(300, 400)] * 2
-    assert screen.slept == [0.005] * early + [0.03, 0.03]
+    assert [at for _flags, at in screen.seen.presses] == [(300, 400)] * 2
+    assert screen.seen.slept == [0.005] * early + [0.03, 0.03]
 
 
 def test_a_pointer_still_elsewhere_after_all_the_looks_is_an_error(screen):
-    screen.early = 11
+    screen.faults.early = 11
     with pytest.raises(OSError, match=r"the pointer is at \(5, 5\), not at \(300, 400\)"):
         windows.click(300, 400)
-    assert screen.presses == []
-    assert screen.slept == [0.005] * 10
+    assert screen.seen.presses == []
+    assert screen.seen.slept == [0.005] * 10
 
 
 def test_a_pointer_that_cannot_be_read_is_an_error_and_nothing_is_pressed(screen):
-    screen.blind = True
+    screen.faults.blind = True
     with pytest.raises(OSError, match="the pointer position is not available"):
         windows.click(300, 400)
-    assert screen.presses == []
+    assert screen.seen.presses == []
 
 
 def test_a_point_on_a_monitor_to_the_left_is_clicked(screen):
     screen.bounds = (-1920, 0, 2559, 1439)
     windows.click(-1900, 30)
-    assert [at for _flags, at in screen.presses] == [(-1900, 30)] * 2
+    assert [at for _flags, at in screen.seen.presses] == [(-1900, 30)] * 2
 
 
 def test_a_coordinate_with_a_fraction_is_cut_once_and_compared_as_cut(screen):
     windows.click(100.9, 50.2)
-    assert screen.asked == [(100, 50)]
-    assert [at for _flags, at in screen.presses] == [(100, 50)] * 2
+    assert screen.seen.asked == [(100, 50)]
+    assert [at for _flags, at in screen.seen.presses] == [(100, 50)] * 2
 
 
 def test_the_edges_of_the_screen_are_points_of_the_screen(screen):
     for point in ((0, 0), (2559, 0), (0, 1439), (2559, 1439)):
         windows.click(*point)
-    assert len(screen.presses) == 8
+    assert len(screen.seen.presses) == 8
 
 
 # --- mouse_move -------------------------------------------------------------
@@ -172,23 +187,23 @@ def test_the_edges_of_the_screen_are_points_of_the_screen(screen):
 def test_a_move_on_the_screen_moves_and_presses_nothing(screen):
     windows.mouse_move(700, 800)
     assert screen.at == (700, 800)
-    assert screen.presses == [] and screen.slept == []
+    assert screen.seen.presses == [] and screen.seen.slept == []
 
 
 def test_a_move_to_a_point_outside_the_screen_is_an_error(screen):
     with pytest.raises(OSError, match=r"the pointer is at \(2559, 50\), not at \(3060, 50\)"):
         windows.mouse_move(3060, 50)
-    assert screen.slept == [0.005] * 10
+    assert screen.seen.slept == [0.005] * 10
 
 
 def test_a_move_waits_for_a_pointer_still_read_at_the_earlier_point(screen):
-    screen.early = 3
+    screen.faults.early = 3
     windows.mouse_move(700, 800)
-    assert screen.slept == [0.005] * 3
+    assert screen.seen.slept == [0.005] * 3
 
 
 def test_a_refused_move_is_an_error(screen):
-    screen.refuses = True
+    screen.faults.refuses = True
     with pytest.raises(OSError, match="the system refused to move the pointer"):
         windows.mouse_move(700, 800)
     assert screen.at == (5, 5)
@@ -196,7 +211,7 @@ def test_a_refused_move_is_an_error(screen):
 
 def test_a_move_cuts_a_fraction_once(screen):
     windows.mouse_move(700.7, 800.2)
-    assert screen.asked == [(700, 800)] and screen.at == (700, 800)
+    assert screen.seen.asked == [(700, 800)] and screen.at == (700, 800)
 
 
 def test_the_absolute_move_of_the_mouse_route_goes_through_the_same_check(screen):
@@ -220,7 +235,7 @@ def test_require_pointer_at_passes_on_the_point_and_names_both_points_otherwise(
     screen.at = (12, 34)
     windows_pointer.require_pointer_at(screen, 12, 34)
     for wrong in ((13, 34), (12, 35)):
-        with pytest.raises(OSError, match=r"the pointer is at \(12, 34\), not at \(%d, %d\)" % wrong):
+        with pytest.raises(OSError, match=rf"the pointer is at \(12, 34\), not at \({wrong[0]}, {wrong[1]}\)"):
             windows_pointer.require_pointer_at(screen, *wrong)
 
 
@@ -233,7 +248,7 @@ def test_the_click_route_answers_500_with_both_points_and_does_not_say_ok(screen
 
     done = asyncio.run(click_point({"has_win32_input": True}, Click(3060, 50), shell))
     assert done == {"ok": False, "status": 500, "error": "Windows click failed: the pointer is at (2559, 50), not at (3060, 50)"}
-    assert screen.presses == []
+    assert screen.seen.presses == []
 
 
 def test_the_click_route_still_answers_ok_for_a_point_on_the_screen(screen):
@@ -242,4 +257,4 @@ def test_the_click_route_still_answers_ok_for_a_point_on_the_screen(screen):
 
     done = asyncio.run(click_point({"has_win32_input": True}, Click(300, 400), shell))
     assert done == {"ok": True, "tool": "user32", "backend": "windows"}
-    assert [at for _flags, at in screen.presses] == [(300, 400)] * 2
+    assert [at for _flags, at in screen.seen.presses] == [(300, 400)] * 2
