@@ -1,13 +1,12 @@
 """MCP basic/exec tools."""
 from __future__ import annotations
 
-import json
 import os
 import platform
 from typing import Any
 
-from arena.clipped_output import clipped
 from arena.exec.request_shape import unusable_shell_command
+from arena.mcp.exec_answer import exec_answer
 from arena.mcp.tool_utils import text_content
 from arena.security_commands import command_allowlist_reason
 
@@ -52,8 +51,5 @@ def handle_exec_tool(name: str, args: dict[str, Any], *, ctx, run_sd) -> dict[st
         policy_reason = command_allowlist_reason(cmd, fw, ctx.cautious_allow)
         if policy_reason:
             return {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {policy_reason}"}]}
-    if platform.system() == "Windows":
-        rc, out, err = run_sd(["cmd", "/c", cmd], timeout=args.get("timeout", 60))
-    else:
-        rc, out, err = run_sd(["bash", "-lc", cmd], timeout=args.get("timeout", 60))
-    return text_content(json.dumps({"exit": rc, **clipped("stdout", out, 15000), **clipped("stderr", err, 5000)}, ensure_ascii=False))
+    shell = ["cmd", "/c"] if platform.system() == "Windows" else ["bash", "-lc"]
+    return text_content(exec_answer(run_sd, [*shell, cmd], args.get("timeout", 60)))

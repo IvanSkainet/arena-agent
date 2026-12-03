@@ -46,21 +46,49 @@ from arena.mcp.tool_utils import make_run_sd
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "arena" / "mcp" / "tool_utils.py"
+# Since #677 the Windows branch of `run_sd` is `run_in_job`, in a module of its
+# own. It is the same call with the same caller-controlled argv, so everything
+# this file holds about `make_run_sd` it holds about `run_in_job` too.
+JOB_RUN = ROOT / "arena" / "exec" / "job_run.py"
+# The one suppression these lines may carry, and only on `run_in_job`'s spawn.
+# B603 and semgrep's audit rule say "argv may be untrusted input". There it is
+# the operator's command, and running it is what `exec.exec` is for: the finding
+# is true and accepted, which is what the two markers record. What they could
+# hide, a shell, is checked by the tests below from the syntax tree, whatever
+# the comment says.
+ACCEPTED_ON_THE_JOB_SPAWN = "# nosec B603  # nosemgrep: dangerous-subprocess-use-audit"
 
 
-def _run_sd_calls() -> list[ast.Call]:
-    """Every subprocess call inside `make_run_sd`."""
-    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
-    func = next(
-        n for n in ast.walk(tree)
-        if isinstance(n, ast.FunctionDef) and n.name == "make_run_sd"
-    )
+def _function(path: pathlib.Path, name: str) -> ast.FunctionDef:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
+
+
+def _spawns(path: pathlib.Path, name: str) -> list[ast.Call]:
     spawners = ("subprocess.run", "subprocess.Popen", "subprocess.call",
                 "subprocess.check_call", "subprocess.check_output")
     return [
-        n for n in ast.walk(func)
+        n for n in ast.walk(_function(path, name))
         if isinstance(n, ast.Call) and ast.unparse(n.func) in spawners
     ]
+
+
+def _spawn_lines(path: pathlib.Path, name: str) -> list[tuple[int, str]]:
+    """Every source line of every subprocess call in the function, with its number."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    numbers = [n for call in _spawns(path, name) for n in range(call.lineno, (call.end_lineno or call.lineno) + 1)]
+    return [(n, lines[n - 1]) for n in numbers]
+
+
+def _suppressed(line: str, accepted: str) -> list[str]:
+    """The suppression markers on the line, once the accepted one is taken out."""
+    text = (line.replace(accepted, "") if accepted else line).lower()
+    return [marker for marker in ("nosec", "nosemgrep", "noqa: s6", "type: ignore") if marker in text]
+
+
+def _run_sd_calls() -> list[ast.Call]:
+    """Every subprocess call `run_sd` makes: in `make_run_sd` and in `run_in_job`."""
+    return _spawns(SOURCE, "make_run_sd") + _spawns(JOB_RUN, "run_in_job")
 
 
 def test_run_sd_never_asks_for_a_shell():
@@ -98,15 +126,9 @@ def test_no_suppression_survives_on_the_subprocess_lines():
     outright. If one is ever genuinely needed, this test is the place to
     argue for it.
     """
-    lines = SOURCE.read_text(encoding="utf-8").splitlines()
-    for call in _run_sd_calls():
-        for lineno in range(call.lineno, (call.end_lineno or call.lineno) + 1):
-            text = lines[lineno - 1].lower()
-            for marker in ("nosec", "nosemgrep", "noqa: s6", "type: ignore"):
-                assert marker not in text, (
-                    f"line {lineno} suppresses an analyser on a subprocess "
-                    f"call: {lines[lineno - 1].strip()[:90]}"
-                )
+    for path, name, accepted in ((SOURCE, "make_run_sd", ""), (JOB_RUN, "run_in_job", ACCEPTED_ON_THE_JOB_SPAWN)):
+        found = [(n, line.strip()[:90]) for n, line in _spawn_lines(path, name) if _suppressed(line, accepted)]
+        assert not found, f"{name} suppresses an analyser on a subprocess call: {found}"
 
 
 def test_the_docstring_does_not_reassert_the_false_claim():
@@ -130,6 +152,25 @@ def test_the_windows_branch_and_the_posix_branch_agree_on_shape():
         )
 
 
+def test_the_windows_branch_hands_its_argv_to_the_job_untouched():
+    """`run_sd` -> `run_in_job` -> `Popen`: the same list at each step, never a string."""
+    handed = [
+        n for n in ast.walk(_function(SOURCE, "make_run_sd"))
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "run_in_job"
+    ]
+    assert [ast.unparse(call.args[0]) for call in handed] == ["argv"]
+    spawn, = _spawns(JOB_RUN, "run_in_job")
+    assert ast.unparse(spawn.func) == "subprocess.Popen"
+    assert ast.unparse(spawn.args[0]) == "argv"
+    # `argv` is the parameter itself: nothing in the function assigns to it.
+    assigned = [
+        ast.unparse(target) for n in ast.walk(_function(JOB_RUN, "run_in_job"))
+        if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+        for target in (n.targets if isinstance(n, ast.Assign) else [n.target])
+    ]
+    assert "argv" not in assigned
+
+
 # --- the behaviour itself, on whatever platform is running -----------------
 
 def test_a_metacharacter_in_an_argument_stays_an_argument(tmp_path):
@@ -142,39 +183,44 @@ def test_a_metacharacter_in_an_argument_stays_an_argument(tmp_path):
     """
     marker = tmp_path / "pwned.txt"
     evil = f"http://x/?a=1&echo.PWNED>{marker}"
+    echo = [sys.executable, "-c", "import sys; print(sys.argv[1])", evil]
+    run_sd = make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=dict)
 
+    if sys.platform == "win32":
+        # Since #677 the Windows branch starts the command itself, in a job:
+        # nothing stands in for it here, the real `run_sd` runs the real child.
+        rc, out, err = run_sd(echo, timeout=30)
+        assert rc == 0, err
+    else:
+        out = _through_a_stand_in_for_sd_exec(run_sd, echo)
+
+    assert not marker.exists(), (
+        "the shell executed the tail of the URL as a second command"
+    )
+    assert evil in out, f"the argument did not arrive intact: {out!r}"
+
+
+def _through_a_stand_in_for_sd_exec(run_sd, echo) -> str:
+    """Run `run_sd` on POSIX with the child in place of `sd-exec`, which a test host need not have."""
     seen = []
-
-    def fake_kwargs():
-        return {}
-
-    run_sd = make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=fake_kwargs)
-
     real_run = subprocess.run
 
     def spy(argv, **kwargs):
         seen.append((argv, kwargs))
-        return real_run(
-            [sys.executable, "-c", "import sys; print(sys.argv[1])", evil],
-            capture_output=True, text=True, timeout=30,
-        )
+        return real_run(echo, capture_output=True, text=True, timeout=30, check=False)
 
     import arena.mcp.tool_utils as mod
 
     original = mod.subprocess.run
     mod.subprocess.run = spy
     try:
-        rc, out, err = run_sd([sys.executable, "-c", "pass", evil], timeout=10)
+        _rc, out, _err = run_sd(echo, timeout=10)
     finally:
         mod.subprocess.run = original
-
-    assert not marker.exists(), (
-        "the shell executed the tail of the URL as a second command"
-    )
-    assert evil in out, f"the argument did not arrive intact: {out!r}"
     assert seen and "shell" not in seen[0][1], (
         f"run_sd asked for a shell: {seen[0][1]}"
     )
+    return out
 
 
 def test_the_navigation_policy_does_not_make_the_url_shell_safe(resolves_public_names):
