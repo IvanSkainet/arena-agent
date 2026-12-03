@@ -144,13 +144,16 @@ Keep the same source tree, dependencies and seed for sequential comparisons.
     every cached result's fingerprint, so a change to it, or to the pytest
     arguments it holds, makes all recorded results stale. If the gate is
     interrupted, it puts the original source file back.
-- The gate starts mutmut through `scripts/mutmut_process.py`, as the leader of
-    a process group, and ends the whole group before it puts the source file
-    back. mutmut tests its mutants in worker processes; killed alone at the time
-    limit it left them running, and they went on writing mutants into the file
-    (#636). The gate also refuses a mutmut exit status outside its result bits
-    and results with an untested mutant: a run that died half way read as no
-    survivors. The sweep does not do either yet (#655).
+- The gate and the sweep start mutmut through `scripts/mutmut_process.py`, as
+    the leader of a process group, and end the whole group before they put the
+    source file back. mutmut tests its mutants in worker processes; killed alone
+    at the time limit it left them running, and they went on writing mutants
+    into the file, in the sweep while the next file was being measured (#636,
+    #655). Both also refuse a mutmut exit status outside its result bits and
+    results with an untested mutant: a run that died half way read as no
+    survivors. The wait for the killed group has limits (10 s for mutmut
+    itself, then 10 s for the rest of the group); past them both stop with an
+    error instead of waiting (#656).
 
 ## Measured result and limits
 

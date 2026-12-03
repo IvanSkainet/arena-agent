@@ -13,7 +13,7 @@ from pathlib import Path
 
 from arena.home import agent_home, token_path
 
-VERSION = "4.171.0"
+VERSION = "4.172.0"
 AUDIT_CMD_LIMIT = 4000
 
 # Directory containing unified_bridge.py (the install/repo root).

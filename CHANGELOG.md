@@ -1,3 +1,97 @@
+## v4.172.0 — 2026-12-01
+
+### Desktop: input an agent can time, and waiting on the host
+
+- New `POST /v1/desktop/sequence` and MCP `desktop.sequence`: key and mouse
+    button holds, raw relative mouse motion, the wheel and waits, run in one
+    call on the bridge host. A sequence names the window it is for and stops
+    when another window is in front, when the control lease is paused, when
+    its limit passes on the clock or when its request is cancelled. Whatever
+    it pressed is released, and `release_failed` names what the system would
+    not let go. One sequence runs at a time. Windows only (SendInput);
+    elsewhere the route answers 501 (#616).
+- **Behaviour change.** `desktop.mouse` with `absolute: false` now moves the
+    cursor by that many pixels on Windows and with xdotool. It used to jump
+    to the point and answer `absolute: false` all the same (#617).
+- New `POST /v1/desktop/wait` and MCP `desktop.wait`: wait for a window to be
+    present, absent or in front, for the screen or a region to change or to
+    hold still, or for text to be present or absent, with `timeout_ms` and
+    `poll_ms`. Running out of time is 200 with `happened: false`; a desktop
+    that could not be looked at is 503 or 500, never "it did not happen"
+    (#621). Known gaps: a window class filter on wmctrl and xdotool hosts
+    (#632), "nothing in front" against "could not find out" (#633).
+- MCP: a screenshot comes back as an image block next to a text block that
+    describes the capture; `format: "base64"` keeps the JSON-only answer. New
+    MCP tool `desktop.screenshot`: one display (the active one by default) or
+    one region, scaled to 1280 pixels wide unless the caller says otherwise.
+    The answer says which desktop rectangle the picture shows (#552).
+
+### Fixed
+
+- Windows: `desktop.window_action` answered `ok: false` for a window that was
+    exactly where it had been put, because the result was compared with the
+    visible frame and not with the rectangle that was set. A move or resize
+    with at least one number is now compared with that rectangle, and the
+    answer carries it as `window_rect` (#622). Whether the visible frame
+    should land on the request instead is open (#651).
+- Desktop OCR finds tesseract outside `PATH`: `~/.local/bin` and the Windows
+    install directories are looked at as well (#619).
+- MCP `desktop.*`, desktop input and `desktop_app` tools return a route's
+    refusal as `isError: true` with the route's JSON, instead of
+    `ERROR: HTTPError: HTTP Error 503` (#620).
+- `mcp_server.install` passes `test_arguments` as given, and `{}` when none
+    are given. It used to call the test tool with the sample echo server's
+    `{"text": "install-proof"}`, which a server that checks its input
+    refused (#623).
+- `scenario.record`, `scenario.records` and `scenario.flight_report`: the 404
+    for a name that was never saved now carries a hint that names
+    `scenario.save` and what to pass to it (#624).
+- File routes: a path too long for the filesystem is refused with 400.
+    Download, view, edit and create used to answer 500, and create and upload
+    accepted a too-long directory name and failed later (#650).
+- Windows: every command runs in a Job Object. A command that timed out, was
+    cancelled or was closed mid-stream leaves nothing running; a command that
+    completed keeps its background programs (#516).
+- A command stream closed with its output backed up closes its pipes (#593),
+    and a stream handler cancelled while it closes the command gives its slot
+    back (#571).
+- The cloudflared quick tunnel is stopped when the bridge exits, and a
+    starting bridge stops quick tunnels an earlier bridge left for its port.
+    `ARENA_TUNNEL_ORPHAN_SWEEP=0` turns the sweep off (#540).
+- Subagents: a monitor that fails writes the reason to `monitor-error.log`
+    in the run directory and ends the run as failed, so `rm` and `prune` no
+    longer refuse it (#602). On Windows a state file that a reader has open
+    for a moment is still replaced, with retries for at most 2 seconds (#581).
+- The GitHub token file used for updates is written the way the bridge's own
+    token is; a `.github_token.tmp` left by a version up to 4.171.0 is
+    removed on save and on clear (#611).
+- A ship smoke run writes its record into the agent home it started in (#555).
+
+### Dependencies
+
+- Runtime dependencies: a group of 11 updates (#564).
+
+### Tests and CI
+
+- The mutation gate reads every way a test run can fail as "caught", its
+    cached results are checked on every pull request, and 20 stale results
+    were measured again (#630, #636).
+- Every hash-locked requirements file is scanned with osv-scanner; `filelock`
+    and `msgpack` are upgraded in the environment of the security tools
+    (#583).
+- Jobs that GitHub never started are run again when CI completes (#576,
+    #579).
+
+### Upgrade notes
+
+- Existing operator state is retained on upgrade from 4.171.0.
+- `mcp_server.install(name, test_tool="echo")` on the sample echo server now
+    sends no arguments; the call still succeeds.
+- Not covered by this release: a screenshot of an exclusive-fullscreen window
+    on Windows can still be a stale frame (#618); the bridge does not notice
+    input from the person at the machine (#625); desktop OCR reads English
+    only (#628).
+
 ## v4.171.0 — 2026-11-22
 
 ### Windows desktop: one coordinate space on scaled displays

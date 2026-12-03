@@ -209,11 +209,11 @@ def test_source_is_restored_when_mutmut_is_interrupted(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "CACHE", tmp_path / ".mutmut-cache")
     original = victim.read_bytes()
 
-    def fake_run(argv, **kwargs):
+    def fake_run(argv, _cwd, limit):
         victim.write_bytes(original.replace(b'"ok"', b'"XXokXX"', 1))
-        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 1))
+        raise subprocess.TimeoutExpired(argv, limit)
 
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(mod, "run_group", fake_run)
     try:
         outcome = mod._run_one(
             "arena/admin/auto_update.py", ("tests/test_auto_update.py",),
