@@ -71,7 +71,8 @@ jobs:
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::invalid release tag: $TAG"; exit 1
           fi
-          if ! gh attestation verify --help | grep -q -- '--source-digest'; then
+          attestation_help=$(gh attestation verify --help)
+          if [[ "$attestation_help" != *"--source-digest"* ]]; then
             echo "::error::GitHub CLI v2.68.0+ is required"; exit 1
           fi
           source_digest=$(gh api \
