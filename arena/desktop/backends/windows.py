@@ -18,9 +18,10 @@ Design notes:
 
 * We never call ``AttachThreadInput`` between an elevated and
   a non-elevated thread. Windows blocks that transition and
-  returns False silently. Instead, ``focus_window`` uses the
-  well-known "press ALT once, then SetForegroundWindow" trick
-  that releases the foreground lock.
+  returns False silently. Instead, ``focus_window`` asks for the
+  switch and, only when it is refused, presses Alt with a key inside
+  before asking again: Alt releases the foreground lock, the key
+  inside keeps menus closed (#683).
 * ``MainWindowHandle`` from ``Get-Process`` lies for Delphi /
   Lazarus / LCL apps (Cheat Engine, Delphi installers,
   Rad Studio). The real user-facing window is a ``TCustomForm``
@@ -48,7 +49,7 @@ import sys
 import time
 from typing import Any
 
-from arena.desktop.backends import _win32_api as _api, windows_pointer
+from arena.desktop.backends import _win32_api as _api, windows_focus, windows_pointer
 
 # Re-exported so `windows.py` keeps its public surface after #351 moved
 # enumeration into a sibling module: callers, tests and the backend
@@ -96,7 +97,6 @@ MOUSEEVENTF_MIDDLEDOWN = _api.MOUSEEVENTF_MIDDLEDOWN
 MOUSEEVENTF_MIDDLEUP = _api.MOUSEEVENTF_MIDDLEUP
 KEYEVENTF_KEYUP = _api.KEYEVENTF_KEYUP
 KEYEVENTF_UNICODE = _api.KEYEVENTF_UNICODE
-VK_LMENU = _api.VK_LMENU
 SM_XVIRTUALSCREEN = _api.SM_XVIRTUALSCREEN
 SM_YVIRTUALSCREEN = _api.SM_YVIRTUALSCREEN
 SM_CXVIRTUALSCREEN = _api.SM_CXVIRTUALSCREEN
@@ -253,32 +253,14 @@ def find_window_by_title(needle: str, *, exact: bool = False) -> dict[str, Any] 
 # Window focus / geometry
 # ---------------------------------------------------------------------------
 def focus_window(hwnd: int) -> bool:
-    """Bring ``hwnd`` to the foreground, restoring it if minimized.
-
-    Uses the well-known "press ALT once, then SetForegroundWindow"
-    trick to release the Windows foreground lock that otherwise
-    blocks the transition when the current foreground app is a
-    different process (or a different elevation level).
-    """
+    """Bring ``hwnd`` to the foreground, restoring it if minimized."""
+    # A window that is in front already is left alone. Otherwise the
+    # switch is requested as it is, and only when the system refuses it
+    # (the foreground lock) is Alt pressed, with a key inside so that no
+    # menu opens (#683). See `windows_focus`.
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
-    hwnd_p = wt.HWND(hwnd)
-    if not user32.IsWindow(hwnd_p):
-        return False
-    if user32.IsIconic(hwnd_p):
-        user32.ShowWindow(hwnd_p, SW_RESTORE)
-        time.sleep(0.1)
-    else:
-        user32.ShowWindow(hwnd_p, SW_SHOW)
-
-    user32.keybd_event(VK_LMENU, 0, 0, None)
-    user32.keybd_event(VK_LMENU, 0, KEYEVENTF_KEYUP, None)
-    time.sleep(0.03)
-
-    user32.BringWindowToTop(hwnd_p)
-    ok = bool(user32.SetForegroundWindow(hwnd_p))
-    time.sleep(0.05)
-    return ok or user32.GetForegroundWindow() == hwnd
+    return windows_focus.take_foreground(user32, hwnd)
 
 
 def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
