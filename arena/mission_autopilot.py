@@ -139,7 +139,7 @@ def _plan_from_goal(goal: str) -> list[dict[str, Any]]:
     return steps
 
 
-def _mcp_call(port: int, token: str, tool: str, arguments: dict[str, Any], timeout: int) -> dict[str, Any]:
+def _mcp_call(port: int | float | str, token: str, tool: str, arguments: dict[str, Any], timeout: int | float | str) -> dict[str, Any]:
     payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}
     req = urllib.request.Request(
         f"http://127.0.0.1:{int(port)}/mcp",
@@ -345,7 +345,7 @@ def start(
     goal: str,
     steps: list[dict[str, Any]] | None,
     constraints: list[str] | None,
-    max_steps: int,
+    max_steps: int | float | str,
     timeout_per_step: int,
     create_record: bool,
     scenario_name: str,
@@ -440,7 +440,7 @@ def start_async(
     goal: str,
     steps: list[dict[str, Any]] | None = None,
     constraints: list[str] | None = None,
-    max_steps: int = 12,
+    max_steps: int | float | str = 12,
     timeout_per_step: int = 60,
     create_record: bool = True,
     scenario_name: str = "",

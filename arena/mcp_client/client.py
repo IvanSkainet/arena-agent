@@ -348,8 +348,8 @@ class McpClientManager:
                 return
             rec = {
                 "name": name,
-                "pid": int(pid),
-                "bridge_pid": int(os.getpid()),
+                "pid": pid,
+                "bridge_pid": os.getpid(),
                 "started": _now(),
                 "command": client.command,
             }

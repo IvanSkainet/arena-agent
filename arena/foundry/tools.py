@@ -162,7 +162,7 @@ def list_candidates() -> dict[str, Any]:
         row = {"project": p.get("name"), "has_manifest": has_manifest, "manifest_path": DEFAULT_MANIFEST if has_manifest else None}
         if has_manifest:
             doc, err = _load_manifest(str(p.get("name") or ""), DEFAULT_MANIFEST)
-            row["valid_shape"] = bool(doc is not None and not _validate_manifest_shape(doc))
+            row["valid_shape"] = doc is not None and not _validate_manifest_shape(doc)
             if doc:
                 row["tool"] = _tool_name(doc)
             if err:

@@ -22,7 +22,7 @@ def runs_root() -> Path:
     return p
 
 
-def safe_run_id(run_id: str) -> str:
+def safe_run_id(run_id: object) -> str:
     rid = str(run_id or "").strip()
     if not rid or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in rid):
         raise ValueError("invalid run_id")

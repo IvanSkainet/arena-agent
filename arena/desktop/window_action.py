@@ -27,7 +27,7 @@ async def perform_window_action(
     height=None,
     target_display: str = "",
     verify: bool = True,
-    verify_timeout_ms: int = 1000,
+    verify_timeout_ms: int | float | str = 1000,
     desktop_exec,
     detect_env,
     kwin_windows_via_script,

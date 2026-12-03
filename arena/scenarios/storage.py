@@ -29,7 +29,7 @@ class ScenarioNotFound(FileNotFoundError):
     """Raised when a scenario name/mission_id cannot be resolved."""
 
 
-def validate_name(name: str) -> str:
+def validate_name(name: object) -> str:
     n = str(name or "").strip().lower()
     if not _NAME_RE.match(n):
         raise InvalidScenario(

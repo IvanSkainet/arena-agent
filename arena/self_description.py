@@ -129,7 +129,7 @@ def categories(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def guards(*, profile: str, yolo: bool, halted: bool,
+def guards(*, profile: str, yolo: object, halted: object,
            posture: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Every gate, its live state, and what it actually blocks.
 

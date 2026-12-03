@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -139,7 +140,7 @@ def _runtime_grant_dir(exe: str) -> str:
     return str(p.parent)
 
 
-def _runtime_invocation(lang: str, command: str, code_path: Path, runtime_args: list[str] | None = None) -> list[str]:
+def _runtime_invocation(lang: str, command: str, code_path: Path, runtime_args: Sequence[object] | None = None) -> list[str]:
     args = [str(a) for a in (runtime_args or [])]
     if lang == "go":
         return [command, "run", str(code_path), *args]
@@ -357,7 +358,7 @@ def _scrub_env() -> dict[str, str]:
     return clean
 
 
-def _safe_rel_path(value: str) -> Path:
+def _safe_rel_path(value: object) -> Path:
     rel = Path(str(value).replace("\\", "/"))
     if not str(value).strip() or rel.is_absolute() or any(part in ("..", "") for part in rel.parts):
         raise ValueError(f"unsafe relative path: {value!r}")
@@ -398,7 +399,7 @@ def _persist_artifacts(run_id: str, scratch: Path, items: list[dict[str, Any]]) 
         return items
 
 
-def _artifact_manifest(scratch: Path, patterns: list[str] | None, *, max_each: int = 64 * 1024,
+def _artifact_manifest(scratch: Path, patterns: Sequence[object] | None, *, max_each: int = 64 * 1024,
                        max_count: int = 20) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[Path] = set()
@@ -428,11 +429,11 @@ def _artifact_manifest(scratch: Path, patterns: list[str] | None, *, max_each: i
 
 
 def run_code_sync(code: str, lang: str, posture: dict[str, Any], *,
-                  timeout: int | None = None, platform: str | None = None,
+                  timeout: float | None = None, platform: str | None = None,
                   env: dict[str, str] | None = None,
                   files: list[dict[str, Any]] | None = None,
                   entry: str | None = None,
-                  argv: list[str] | None = None,
+                  argv: Sequence[object] | None = None,
                   stdin: str | None = None,
                   artifacts: list[str] | None = None,
                   deps: dict[str, Any] | None = None,

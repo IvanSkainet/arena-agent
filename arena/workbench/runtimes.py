@@ -277,7 +277,7 @@ def install_deno(version: str | None = None, sha256: str | None = None) -> dict[
     return {"ok": True, "runtime": "deno", "version": ver, "path": str(exe), "sha256": got, "probe": _run_version(str(exe), ["--version"])}
 
 
-def _lua_version_digits(version: str | None = None) -> str:
+def _lua_version_digits(version: object = None) -> str:
     v = str(version or "5.4").strip().lower().lstrip("v")
     if v in {"5.1", "51", "lua51"}:
         return "54".replace("54", "51")

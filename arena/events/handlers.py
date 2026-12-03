@@ -74,7 +74,7 @@ async def _upgraded_socket(
     try:
         await ws.prepare(request)
     except web.HTTPException as exc:
-        return None, _needs_upgrade(ctx, str(exc.text or exc.reason))
+        return None, _needs_upgrade(ctx, exc.text or exc.reason)
     return ws, None
 
 

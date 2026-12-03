@@ -155,7 +155,7 @@ def make_relay_handlers(ctx) -> RelayHandlers:
                 ctx.executor,
                 lambda: store.record_agent_poll(
                     root,
-                    session_id=str(request.query.get("session_id") or ""),
+                    session_id=request.query.get("session_id") or "",
                 ),
             )
         msg = await loop.run_in_executor(

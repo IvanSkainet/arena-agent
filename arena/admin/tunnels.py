@@ -333,7 +333,7 @@ def _parse_url_host_port(url: str, default_port: int = 8765) -> tuple[str, int]:
         u = urlparse(url)
         host = u.hostname or ""
         if u.port:
-            return host, int(u.port)
+            return host, u.port
         # Fall back on scheme default so `https://foo/` reports 443.
         scheme_defaults = {"http": 80, "https": 443, "ws": 80, "wss": 443}
         if u.scheme in scheme_defaults:

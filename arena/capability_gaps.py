@@ -26,7 +26,7 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def _slug(text: str) -> str:
+def _slug(text: object) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]+", "-", str(text or "").strip()).strip("-").lower()[:64] or "gap"
 
 

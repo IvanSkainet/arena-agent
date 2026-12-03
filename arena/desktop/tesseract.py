@@ -84,7 +84,7 @@ def command_line(argv: list[str], *, windows: bool | None = None) -> str:
     return shlex.join(argv)
 
 
-def tesseract_command(binary: str, image: str, psm: int) -> str:
+def tesseract_command(binary: str, image: str, psm: int | float | str) -> str:
     """The command that reads `image` and prints TSV."""
     # No `--tessdata-dir`: it outranks TESSDATA_PREFIX inside tesseract, and
     # what that variable means differs between tesseract 3 and 4. A tesseract

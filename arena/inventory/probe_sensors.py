@@ -19,6 +19,8 @@ Cross-platform expectations:
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from arena.inventory.probe_common import (
     Any,
     Path,
@@ -85,7 +87,8 @@ def get_battery() -> dict:
             batteries: list[dict[str, Any]] = []
             for ps in sorted(base.glob("BAT*")):
                 bat: dict[str, Any] = {"name": ps.name}
-                for field, cast in (
+                # Each sysfs file is read as text; the second column says what the value becomes.
+                fields: tuple[tuple[str, Callable[[str], object]], ...] = (
                     ("manufacturer", str),
                     ("model_name", str),
                     ("serial_number", str),
@@ -97,7 +100,8 @@ def get_battery() -> dict:
                     ("energy_full_design", int),
                     ("voltage_now", int),
                     ("current_now", int),
-                ):
+                )
+                for field, cast in fields:
                     try:
                         raw = (ps / field).read_text().strip()
                         bat[field] = cast(raw)

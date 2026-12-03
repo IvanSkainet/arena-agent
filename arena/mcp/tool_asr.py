@@ -418,7 +418,7 @@ def _copy_whisper_dir(zip_path: Path, dest_dir: Path) -> dict[str, Any]:
     return {"ok": True, "dest": str(dest_dir), "copied": sorted(copied)}
 
 
-def _model_filename(model: str) -> str:
+def _model_filename(model: object) -> str:
     m = str(model or _DEFAULT_BOOTSTRAP_MODEL).strip().lower()
     if m.startswith("ggml-") and m.endswith(".bin"):
         return m

@@ -195,7 +195,7 @@ def resume_claimed(root: Path, message_id: str = "") -> store.RelayMessage | Non
         if target:
             replied_targets.add(target)
 
-    wanted = str(message_id or "").strip()
+    wanted = (message_id or "").strip()
     if wanted:
         exact = _claimed_message_path(root, wanted)
         candidates = [exact] if exact is not None else []

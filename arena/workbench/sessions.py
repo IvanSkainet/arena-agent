@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -76,14 +77,14 @@ def _sessions_root() -> Path:
 
 
 
-def _safe_rel(path: str) -> Path:
+def _safe_rel(path: object) -> Path:
     rel = Path(str(path).replace("\\", "/"))
     if not str(path).strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
         raise ValueError(f"unsafe session path: {path!r}")
     return rel
 
 
-def _get_session(session_id: str) -> tuple[Session | None, dict[str, Any] | None]:
+def _get_session(session_id: object) -> tuple[Session | None, dict[str, Any] | None]:
     _cleanup_dead()
     sess = _SESSIONS.get(str(session_id))
     if not sess:
@@ -281,7 +282,7 @@ def start(*, lang: str = "python3", name: str = "", cwd: str | None = None,
 
 def exec_code(session_id: str, code: str, *, timeout: float = 30, artifacts: list[str] | None = None) -> dict[str, Any]:
     _cleanup_dead()
-    sess = _SESSIONS.get(str(session_id))
+    sess = _SESSIONS.get(session_id)
     if not sess:
         return {"ok": False, "error": "session not found"}
     if not sess.alive():
@@ -374,7 +375,7 @@ def list_files(session_id: str, *, max_files: int = 200) -> dict[str, Any]:
     return {"ok": True, "session_id": session_id, "cwd": str(sess.cwd), "count": len(rows), "files": rows, "truncated": len(rows) >= max_files}
 
 
-def session_artifacts(session_id: str, patterns: list[str] | None = None) -> dict[str, Any]:
+def session_artifacts(session_id: object, patterns: Sequence[object] | None = None) -> dict[str, Any]:
     sess, err = _get_session(session_id)
     if err:
         return err
@@ -399,7 +400,7 @@ def list_sessions() -> dict[str, Any]:
     return {"ok": True, "count": len(rows), "max_sessions": _max_sessions(), "sessions": rows}
 
 
-def stop(session_id: str, *, kill_after: float = 5.0) -> dict[str, Any]:
+def stop(session_id: object, *, kill_after: float = 5.0) -> dict[str, Any]:
     with _SESSIONS_LOCK:
         sess = _SESSIONS.pop(str(session_id), None)
     if not sess:

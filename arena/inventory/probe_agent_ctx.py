@@ -330,7 +330,7 @@ def get_crontab_entries() -> dict:
 
 # ------------------------------------------------------------------ recent_activity
 
-def get_recent_activity(window_minutes: int = 60, limit: int = 30) -> dict:
+def get_recent_activity(window_minutes: int | float | str = 60, limit: int | float | str = 30) -> dict:
     """Recently-modified files under a small set of user-owned roots.
 
     Rationale: agents planning work benefit enormously from knowing
@@ -470,7 +470,7 @@ def get_recent_activity(window_minutes: int = 60, limit: int = 30) -> dict:
             "path": str(fp),
             "mtime_iso": mtime_iso,
             "age_seconds": max(0, int(now - mtime)),
-            "size_bytes": int(size),
+            "size_bytes": size,
         })
 
     ext_counter: Counter = Counter()

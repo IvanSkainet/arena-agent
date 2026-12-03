@@ -28,7 +28,7 @@ _SHUTTER_CACHE: dict[str, tuple[int, int, float]] = {}
 _SHUTTER_CACHE_TTL_SEC = 300.0
 
 
-def _remember_shutter(serial: str, x: int, y: int) -> None:
+def _remember_shutter(serial: str, x: int | float | str, y: int | float | str) -> None:
     _SHUTTER_CACHE[serial] = (int(x), int(y), time.time())
 
 

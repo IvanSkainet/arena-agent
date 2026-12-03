@@ -68,7 +68,7 @@ def unavailable_result(error: MissingTool) -> dict[str, Any]:
     return {"ok": False, "error": str(error), UNAVAILABLE: list(error.needs)}
 
 
-def builder_refusal(error: MissingTool | str) -> tuple[dict[str, Any], int]:
+def builder_refusal(error: MissingTool | str | None) -> tuple[dict[str, Any], int]:
     """The body and status for an error a `build_*_command` handed back.
 
     Two kinds arrive here and they are not the same thing:

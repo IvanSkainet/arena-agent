@@ -194,10 +194,10 @@ def perform(serial: str, gesture: str) -> dict[str, Any]:
     size = _screen_size(serial) or (1080, 2400)
     width, height = size
     fx1, fy1, fx2, fy2, dur = _RECIPES[key]
-    x1 = max(0, min(width - 1, int(round(fx1 * width))))
-    y1 = max(0, min(height - 1, int(round(fy1 * height))))
-    x2 = max(0, min(width - 1, int(round(fx2 * width))))
-    y2 = max(0, min(height - 1, int(round(fy2 * height))))
+    x1 = max(0, min(width - 1, round(fx1 * width)))
+    y1 = max(0, min(height - 1, round(fy1 * height)))
+    x2 = max(0, min(width - 1, round(fx2 * width)))
+    y2 = max(0, min(height - 1, round(fy2 * height)))
 
     try:
         res = _low_swipe(serial, x1, y1, x2, y2, duration_ms=dur)

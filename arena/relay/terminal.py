@@ -85,7 +85,7 @@ def raw_terminal_input() -> Generator[bool, None, None]:
         if handle in (None, 0, invalid_handle) or not kernel32.GetConsoleMode(handle, ctypes.byref(original)):
             yield False
             return
-        changed = windows_raw_input_mode(int(original.value))
+        changed = windows_raw_input_mode(original.value)
         if not kernel32.SetConsoleMode(handle, wintypes.DWORD(changed)):
             yield False
             return

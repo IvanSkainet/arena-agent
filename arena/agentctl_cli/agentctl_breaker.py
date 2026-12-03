@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from typing import Any
 
 from arena.agentctl_cli.agentctl_common import bridge_get, bridge_post
@@ -101,7 +102,7 @@ def _print_summary_footer(summary: dict[str, Any]) -> None:
     print("summary: " + " ".join(parts))
 
 
-def _summarize(snapshot: dict[str, dict]) -> dict[str, Any]:
+def _summarize(snapshot: Mapping[Any, Any]) -> dict[str, Any]:
     """Local mirror of arena.admin.tunnels_breaker.summarize_snapshot
     so the CLI works even against an old bridge that doesn't yet
     embed breaker_summary in /v1/agent/config. Same rules
@@ -115,7 +116,7 @@ def _summarize(snapshot: dict[str, dict]) -> dict[str, Any]:
         fails = 0
         if isinstance(rec, dict):
             raw = rec.get("consecutive_failures", 0)
-            fails = int(raw) if isinstance(raw, int) else 0
+            fails = raw if isinstance(raw, int) else 0
         if state == "open":
             open_p.add(provider)
         elif fails > 0:

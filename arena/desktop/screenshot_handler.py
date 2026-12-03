@@ -65,7 +65,7 @@ def make_desktop_screenshot_handler(ctx: DesktopHandlerContext):
                 "width": query_int(request, "region_width", default=None),
                 "height": query_int(request, "region_height", default=None),
             }
-            if None in crop_region.values() or int(crop_region.get("width") or 0) <= 0 or int(crop_region.get("height") or 0) <= 0:
+            if None in crop_region.values() or (crop_region.get("width") or 0) <= 0 or (crop_region.get("height") or 0) <= 0:
                 ctx.record_request(is_error=True, count_request=False)
                 return ctx.cors_json_response({"ok": False, "error": "explicit screenshot crop requires integer region_x, region_y, region_width > 0, and region_height > 0"}, status=400)
         shot = await ctx.capture_screenshot(

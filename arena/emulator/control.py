@@ -45,7 +45,7 @@ def _resolve(provider_id: str) -> tuple[EmulatorProvider, str] | dict[str, Any]:
     return provider, binary
 
 
-def _run(argv: list[str], timeout: int) -> dict[str, Any]:
+def _run(argv: list[str], timeout: int | float | str) -> dict[str, Any]:
     """Run argv directly. No shell, no string interpolation."""
     try:
         cp = subprocess.run(  # nosec B603 -- argv list from a static provider table; shell is never used.

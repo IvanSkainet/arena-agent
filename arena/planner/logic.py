@@ -1,6 +1,7 @@
 """Goal-to-plan heuristics for the first built-in planner."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from arena.memory.profiles import normalize_memory_profile
@@ -53,10 +54,10 @@ def _step(step_id: int, title: str, reason: str, tools: list[str], *, confirm: b
 
 def build_plan(
     *,
-    goal: str,
-    context: str = "",
-    constraints: list[str] | None = None,
-    max_steps: int = 8,
+    goal: object,
+    context: object = "",
+    constraints: Sequence[object] | None = None,
+    max_steps: int | float | str = 8,
     memory_profile: str | None = None,
 ) -> dict[str, Any]:
     goal = str(goal or "").strip()

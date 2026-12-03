@@ -31,7 +31,7 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def _slug(value: str, fallback: str = "autopilot") -> str:
+def _slug(value: object, fallback: str = "autopilot") -> str:
     s = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(value or "").strip()).strip("-").lower()
     return s[:70] or fallback
 

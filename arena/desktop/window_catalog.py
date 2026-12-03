@@ -42,7 +42,10 @@ def annotate_windows_with_displays(windows: list[dict[str, Any]], displays: list
 
 
 
-def _window_matches(window: dict[str, Any], *, title: str = "", class_contains: str = "", desktop_file: str = "", resource_name: str = "", pid: int | None = None, display: str = "", active_only: bool = False) -> bool:
+def _window_matches(
+    window: dict[str, Any], *, title: str = "", class_contains: str = "", desktop_file: str = "",
+    resource_name: str = "", pid: int | float | str | None = None, display: str = "", active_only: bool = False,
+) -> bool:
     if active_only and not window.get("active"):
         return False
     if pid is not None and int(window.get("pid") or -1) != int(pid):
@@ -65,7 +68,7 @@ def _geometry_area(window: dict[str, Any]) -> int:
     geometry = coerce_geometry(window.get("geometry"))
     if not geometry:
         return 0
-    return max(0, int(geometry.get("width") or 0)) * max(0, int(geometry.get("height") or 0))
+    return max(0, geometry.get("width") or 0) * max(0, geometry.get("height") or 0)
 
 
 def window_candidates(windows: list[dict[str, Any]], **filters: Any) -> list[dict[str, Any]]:
@@ -103,7 +106,7 @@ def window_candidates(windows: list[dict[str, Any]], **filters: Any) -> list[dic
 
 
 
-def find_window_by_id(windows: list[dict[str, Any]], window_id: str | None) -> dict[str, Any] | None:
+def find_window_by_id(windows: list[dict[str, Any]], window_id: object) -> dict[str, Any] | None:
     target = str(window_id or "").strip()
     for window in windows:
         if str(window.get("id")) == target or str(window.get("internal_id")) == target:

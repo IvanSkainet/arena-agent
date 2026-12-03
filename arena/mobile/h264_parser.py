@@ -138,7 +138,7 @@ class AnnexBSplitter:
         # closes cleanly.
         for nal in iter_annexb_nals(head + b"\x00\x00\x00\x01"):
             if nal:
-                self._nals.append(bytes(nal))
+                self._nals.append(nal)
         self._buf = bytearray(tail)
 
     def pop(self) -> bytes | None:

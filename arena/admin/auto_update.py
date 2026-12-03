@@ -425,7 +425,7 @@ def check_updates(*, current_version: str | None = None,
 def apply_update(*, asset_url: str, asset_name: str,
                  tag: str, expected_sha256: str | None = None,
                  consent: str,
-                 restart: bool = True,
+                 restart: object = True,
                  accept_no_verification: bool = False) -> dict[str, Any]:
     """Download + install + (optionally) restart. Never re-execs on
     Windows -- returns `restart_pending=True` so a supervisor (or the

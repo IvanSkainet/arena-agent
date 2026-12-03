@@ -19,7 +19,7 @@ def root() -> Path:
     return p
 
 
-def _safe_name(name: str) -> str:
+def _safe_name(name: object) -> str:
     n = str(name or "").strip()
     if not n or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for c in n) or n in {".", ".."}:
         raise ValueError("project name must use only letters, digits, dot, underscore and dash")
@@ -30,7 +30,7 @@ def _project_dir(name: str) -> Path:
     return root() / _safe_name(name)
 
 
-def _safe_rel(path: str) -> Path:
+def _safe_rel(path: object) -> Path:
     rel = Path(str(path).replace("\\", "/"))
     if not str(path).strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
         raise ValueError(f"unsafe project path: {path!r}")
@@ -62,7 +62,7 @@ def list_projects() -> dict[str, Any]:
     return {"ok": True, "count": len(projects), "projects": projects}
 
 
-def write(name: str, path: str, content: str, *, encoding: str = "utf-8") -> dict[str, Any]:
+def write(name: str, path: str, content: object, *, encoding: str = "utf-8") -> dict[str, Any]:
     d = _project_dir(name)
     d.mkdir(parents=True, exist_ok=True)
     rel = _safe_rel(path)

@@ -192,7 +192,7 @@ def catalog_missions(
     state: str = "",
     template: str = "",
     query: str = "",
-    has_report: bool | None = None,
+    has_report: object = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -231,7 +231,7 @@ def catalog_missions(
     states: dict[str, int] = {}
     templates: dict[str, int] = {}
     for item in items:
-        item["child_count"] = int(children_by_parent.get(mission_item_id(item), 0))
+        item["child_count"] = children_by_parent.get(mission_item_id(item), 0)
         states[item.get("state", "unknown")] = states.get(item.get("state", "unknown"), 0) + 1
         key = item.get("template", "") or "unknown"
         templates[key] = templates.get(key, 0) + 1

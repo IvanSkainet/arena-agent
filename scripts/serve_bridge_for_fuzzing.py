@@ -82,11 +82,11 @@ class _NoFailedAuthMemory(dict):
     Every other key behaves normally.
     """
 
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: object, value: Any) -> None:
         if not str(key).startswith("auth_fail:"):
             super().__setitem__(key, value)
 
-    def __getitem__(self, key: str) -> Any:
+    def __getitem__(self, key: object) -> Any:
         if str(key).startswith("auth_fail:"):
             return []
         return super().__getitem__(key)

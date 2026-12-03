@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -60,9 +60,9 @@ def make_file_watch_runtime(ctx: FileWatchRuntimeContext) -> FileWatchRuntime:
         *,
         path: str,
         root: str | Path | None = None,
-        recursive: bool = True,
-        patterns: list[str] | None = None,
-        label: str = "",
+        recursive: object = True,
+        patterns: Sequence[object] | None = None,
+        label: object = "",
         created_at: str = "",
     ) -> dict[str, Any]:
         registration = WatchRegistration(path, root, recursive, patterns, label, created_at)
@@ -87,7 +87,7 @@ def make_file_watch_runtime(ctx: FileWatchRuntimeContext) -> FileWatchRuntime:
     return FileWatchRuntime(list_sync=list_sync, add_sync=add_sync, remove_sync=remove_sync, loop=loop, state=state)
 
 
-def _clean_patterns(patterns: list[str] | None) -> list[str]:
+def _clean_patterns(patterns: Sequence[object] | None) -> list[str]:
     return [str(pattern).strip() for pattern in (patterns or []) if str(pattern).strip()][:20]
 
 
@@ -95,9 +95,9 @@ def _clean_patterns(patterns: list[str] | None) -> list[str]:
 class WatchRegistration:
     path: str
     root: str | Path | None
-    recursive: bool
-    patterns: list[str] | None
-    label: str
+    recursive: object
+    patterns: Sequence[object] | None
+    label: object
     created_at: str
 
 

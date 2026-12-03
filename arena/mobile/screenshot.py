@@ -269,7 +269,7 @@ def _capture_png(
 
 def _postprocess(
     partial: dict[str, Any], *,
-    max_width, max_size, quality: int, format: str,
+    max_width, max_size, quality: int | float | str, format: str,
 ) -> dict[str, Any]:
     """Common downscale + re-encode stage for raw and PNG paths."""
     img = partial.pop("_pil_image")

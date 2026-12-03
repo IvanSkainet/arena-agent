@@ -305,7 +305,7 @@ def latest_photo(serial: str) -> dict[str, Any]:
 
 
 def pull_photo(serial: str, path: str, *,
-               max_size: int | None = None,
+               max_size: int | float | str | None = None,
                format: str = "jpeg",
                quality: int = 85) -> dict[str, Any]:
     """Fetch a photo/video from the phone. For images, optionally

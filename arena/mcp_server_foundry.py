@@ -19,7 +19,7 @@ def root() -> Path:
     return p
 
 
-def _safe_name(name: str) -> str:
+def _safe_name(name: object) -> str:
     n = str(name or "").strip()
     if not n or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for c in n) or n in {".", ".."}:
         raise ValueError("server name must use only letters, digits, dot, underscore and dash")
@@ -101,7 +101,7 @@ def _meta_path(name: str) -> Path:
 
 
 def create(name: str, *, files: list[dict[str, Any]] | None = None,
-           command: str | None = None, args: list[str] | None = None,
+           command: object = None, args: object = None,
            entry: str = "server.py", overwrite: bool = False) -> dict[str, Any]:
     safe = _safe_name(name)
     d = _server_dir(safe)
