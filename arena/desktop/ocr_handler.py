@@ -1,13 +1,11 @@
 """Desktop OCR endpoint handlers."""
 from __future__ import annotations
 
-import shutil
-
 from aiohttp import web
 
-from arena.desktop.availability import builder_refusal, failure_response
+from arena.desktop.availability import failure_response
+from arena.desktop.click_point import Click, click_failure, click_point
 from arena.desktop.display_lookup import choose_display, get_displays
-from arena.desktop.input import build_click_command
 from arena.handler_context import DesktopHandlerContext
 from arena.handler_helpers import authed, body_int, controlled, json_object_body
 from arena.handler_params import body_float
@@ -160,27 +158,18 @@ def make_desktop_ocr_handlers(ctx: DesktopHandlerContext) -> DesktopOcrHandlers:
         }
         if data.get("dry_run", False):
             return ctx.cors_json_response({**response, "clicked": False, "dry_run": True})
-        env = ctx.detect_desktop_env()
-        cmd, click_tool, err = build_click_command(
-            env=env,
-            x=x,
-            y=y,
+        click = Click(
+            x, y,
             button=str(data.get("button", "left") or "left"),
             double=bool(data.get("double", False)),
             activate=bool(data.get("activate", True)),
-            has_kdotool=shutil.which("kdotool") is not None,
         )
-        if err:
-            body_, status = builder_refusal(err)
-            return ctx.cors_json_response(body_, status=status)
-        exec_result = await ctx.desktop_exec(cmd, timeout=10)
-        if not exec_result.get("ok"):
-            ctx.record_request(is_error=True, count_request=False)
-            return ctx.cors_json_response(
-                {"ok": False, "error": f"Click failed ({click_tool}): {exec_result.get('stderr', exec_result.get('error', ''))}"},
-                status=500,
-            )
+        # The same choice of tool as desktop.click: on Windows this route used
+        # to ask for ydotool and answer 503 after finding the text (#682).
+        done = await click_point(ctx.detect_desktop_env(), click, ctx.desktop_exec)
+        if not done["ok"]:
+            return click_failure(ctx, done)
         ctx.control_record_agent_action()
-        return ctx.cors_json_response({**response, "clicked": True, "dry_run": False, "click_tool": click_tool})
+        return ctx.cors_json_response({**response, "clicked": True, "dry_run": False, "click_tool": done["tool"]})
 
     return DesktopOcrHandlers(ocr=handle_v1_desktop_ocr, find_text=handle_v1_desktop_find_text, click_text=handle_v1_desktop_click_text)
