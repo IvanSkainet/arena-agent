@@ -280,7 +280,7 @@ async def parse_json_body(
     ``tuple[dict | None, Response | None]``: the two states are mutually
     exclusive, so a caller that has checked the error holds a real dict.
 
-    Honest caveat, measured rather than assumed: pyrefly 1.2.0 does *not*
+    Honest caveat, measured rather than assumed: pyrefly (1.2.0, and 1.5.2) does *not*
     yet benefit from this. It reads the signature correctly, but the moment
     the result is unpacked (``data, err = await ...``) it collapses the union
     to ``dict | None`` and loses the correlation between the two elements --
