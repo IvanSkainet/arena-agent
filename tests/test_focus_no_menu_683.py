@@ -146,14 +146,15 @@ def test_a_switch_that_never_happens_is_reported(focus):
     assert desktop.menu == set()
 
 
-def test_the_first_answer_is_checked_against_the_window_in_front(focus):
-    """`SetForegroundWindow` can answer yes and only flash the taskbar button: the retry goes by who is in front."""
+def test_a_yes_from_the_system_is_checked_against_the_window_in_front_both_times(focus):
+    """`SetForegroundWindow` can answer yes and only flash the taskbar button: who is in front decides, after the retry too."""
     desktop = _Desktop(OTHER, "closed")
     desktop.answer = True
     result = focus(desktop)
-    assert len(desktop.asked()) == 2, "the yes was believed without looking"
+    assert len(desktop.asked()) == 2, "the first yes was believed without looking"
     assert desktop.keys == [(ALT, 0), (NO_MEANING, 0), (NO_MEANING, UP), (ALT, UP)]
-    assert result is True   # the last answer is the system's own, as it was before #683
+    assert desktop.front == OTHER
+    assert result is False, "the last yes was believed while another window is in front"
 
 
 def test_a_no_from_the_system_does_not_outweigh_the_window_being_in_front(focus):

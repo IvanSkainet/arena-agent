@@ -27,11 +27,10 @@ def _in_front(user32: Any, hwnd: int) -> bool:
     return (user32.GetForegroundWindow() or 0) == hwnd
 
 
-def _ask(user32: Any, handle: Any) -> bool:
+def _ask(user32: Any, handle: Any) -> None:
     user32.BringWindowToTop(handle)
-    answer = bool(user32.SetForegroundWindow(handle))
+    user32.SetForegroundWindow(handle)
     time.sleep(0.05)
-    return answer
 
 
 def _alt_with_a_key_inside(user32: Any) -> None:
@@ -53,12 +52,13 @@ def take_foreground(user32: Any, hwnd: int) -> bool:
         user32.ShowWindow(handle, _api.SW_SHOW)
     if _in_front(user32, hwnd):
         return True
-    # The answer of the first request is not believed: the system can say yes
-    # and only flash the taskbar button. Who is in front decides.
+    # The answer of a request is not believed, the first time or the second:
+    # the system can say yes and only flash the taskbar button. Who is in
+    # front decides, because that is where the keys typed next will go.
     _ask(user32, handle)
     if _in_front(user32, hwnd):
         return True
     _alt_with_a_key_inside(user32)
     time.sleep(0.03)
-    answer = _ask(user32, handle)
-    return answer or _in_front(user32, hwnd)
+    _ask(user32, handle)
+    return _in_front(user32, hwnd)
