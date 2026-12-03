@@ -48,7 +48,7 @@ import sys
 import time
 from typing import Any
 
-from arena.desktop.backends import _win32_api as _api
+from arena.desktop.backends import _win32_api as _api, windows_pointer
 
 # Re-exported so `windows.py` keeps its public surface after #351 moved
 # enumeration into a sibling module: callers, tests and the backend
@@ -295,11 +295,14 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
 # Mouse input
 # ---------------------------------------------------------------------------
 def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
-    """Send a synthetic mouse click at absolute screen coords (physical pixels)."""
+    """Send a synthetic mouse click at absolute screen coords (physical pixels); `OSError` and no press if the pointer is not there (#721)."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
-    user32.SetCursorPos(int(x), int(y))
+    # #721: no press unless the pointer is on the point, and still on it after
+    # the pause (a hand on the mouse moves it too).
+    windows_pointer.put_pointer(user32, int(x), int(y))
     time.sleep(0.03)
+    windows_pointer.require_pointer_at(user32, int(x), int(y))
 
     down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
     if button == "right":
@@ -318,10 +321,10 @@ def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None
 
 
 def mouse_move(x: int, y: int) -> None:
-    """Move the cursor to absolute screen coords (physical pixels)."""
+    """Move the cursor to absolute screen coords (physical pixels); `OSError` if it did not get there (#721)."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
-    user32.SetCursorPos(int(x), int(y))
+    windows_pointer.put_pointer(user32, int(x), int(y))
 
 
 def cursor_position() -> tuple[int, int]:
