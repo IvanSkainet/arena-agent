@@ -32,6 +32,7 @@ master token restores full access.
 """
 from __future__ import annotations
 
+import builtins
 import hashlib
 import hmac
 import secrets
@@ -146,7 +147,7 @@ class AgentRegistry:
                 return None
             return self._by_id.get(found)
 
-    def list(self) -> list[AgentRecord]:
+    def list(self) -> builtins.list[AgentRecord]:
         with self._lock:
             return list(self._by_id.values())
 

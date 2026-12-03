@@ -71,7 +71,7 @@ def _quietly(*steps: Callable[[], None]) -> bool:
 # run, so nothing it starts can be outside the job. A command that cannot be
 # held is not run at all: letting it run would bring back the survivors this
 # exists to prevent, and would do it silently.
-async def _spawn_shell(cmd: str, cwd: Path, env: dict[str, str]) -> Any:
+async def _spawn_shell(cmd: str, cwd: Path, env: dict[str, str]) -> asyncio.subprocess.Process:
     """Start the command. On Windows it starts inside a job it cannot leave."""
     job = _new_job()
     kwargs = _process_group_kwargs()

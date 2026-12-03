@@ -47,7 +47,7 @@ def get_mission_family(missions_dir: Path, name: str) -> dict[str, Any]:
     states: dict[str, int] = {}
     templates: dict[str, int] = {}
     origins: dict[str, int] = {}
-    branches = []
+    branches: list[dict[str, Any]] = []
     for item in members:
         states[item.get("state", "unknown")] = states.get(item.get("state", "unknown"), 0) + 1
         templates[item.get("template", "") or "unknown"] = templates.get(item.get("template", "") or "unknown", 0) + 1

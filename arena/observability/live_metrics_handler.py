@@ -64,14 +64,14 @@ def make_live_metrics_handlers(ctx):
     # WebSocket: @authed is intentionally NOT used -- we need to
     # own the response object so we can return a WebSocketResponse
     # on success, but still enforce auth manually first.
-    async def handle_v1_live_metrics_stream(request: web.Request) -> web.WebSocketResponse:
+    async def handle_v1_live_metrics_stream(request: web.Request) -> web.StreamResponse:
         """GET /v1/live-metrics/stream -- 1Hz WebSocket push."""
         auth_err = ctx.require_auth(request)
         if auth_err is not None:
             # Return the auth error as a plain JSON response --
             # aiohttp lets a WebSocket route return a Response
             # instead of upgrading if it wants.
-            return auth_err  # type: ignore[return-value]
+            return auth_err
 
         global _ACTIVE_STREAM_CLIENTS
         if _ACTIVE_STREAM_CLIENTS >= _MAX_STREAM_CLIENTS:
@@ -80,7 +80,7 @@ def make_live_metrics_handlers(ctx):
                 f"too many live-metrics stream clients ({_ACTIVE_STREAM_CLIENTS}); "
                 f"cap is {_MAX_STREAM_CLIENTS}",
                 status=429,
-            )  # type: ignore[return-value]
+            )
 
         ctx.record_request()
 
