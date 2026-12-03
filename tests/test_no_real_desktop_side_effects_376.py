@@ -417,6 +417,15 @@ def _replaces_backend_user32(node: ast.AST) -> bool:
     return getattr(owner, "id", "") in _BACKENDS_WITH_USER32 and isinstance(name, ast.Constant) and name.value == "user32"
 
 
+# What a fixture does after its `yield` happens after the test: a replacement
+# there covers nothing the test did (review of #726).
+def _replaces_before_the_test(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True if the fixture replaces the backend's `user32` above its first `yield`, or has none."""
+    first_yield = min((node.lineno for node in ast.walk(func) if isinstance(node, (ast.Yield, ast.YieldFrom))), default=None)
+    rows = [node.lineno for node in ast.walk(func) if _replaces_backend_user32(node)]
+    return any(first_yield is None or row < first_yield for row in rows)
+
+
 # A test of `windows.click` against a stand-in screen moves nothing, on Linux
 # or on a Windows desktop, and has no position to put back (#721). The
 # replacement has to be the fixture's own `setattr` on the backend, for the
@@ -428,7 +437,7 @@ def _stand_in_fixtures(tree: ast.AST) -> set[str]:
         _fixture_name(func)
         for func in ast.walk(tree)
         if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_fixture(func)
-        and any(_replaces_backend_user32(node) for node in ast.walk(func))
+        and _replaces_before_the_test(func)
     }
 
 
@@ -520,6 +529,25 @@ def scoped(monkeypatch):
 def looks():
     inspect.getattr_static(windows, "user32", None)
 
+@pytest.fixture
+def late(monkeypatch):
+    yield
+    monkeypatch.setattr(windows, "user32", object())
+
+@pytest.fixture
+def between(monkeypatch, request):
+    if request.param:
+        yield 1
+        monkeypatch.setattr(windows, "user32", object())
+    else:
+        yield 2
+
+@pytest.fixture
+def early(monkeypatch):
+    monkeypatch.setattr(windows, "user32", object())
+    yield
+    monkeypatch.undo()
+
 def test_covered_click(screen):
     windows.click(1, 2)
 
@@ -537,6 +565,15 @@ def test_covered_by_a_scoped_fixture(scoped):
 
 def test_another_name_on_the_backend(screen):
     windows.system_driver()
+
+def test_with_a_fixture_that_replaces_after_the_test(late):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_replaces_between_two_yields(between):
+    windows.click(1, 2)
+
+def test_covered_by_a_fixture_that_yields(early):
+    windows.click(1, 2)
 
 def test_with_a_fixture_that_only_reads(looks):
     windows.click(1, 2)
@@ -577,6 +614,8 @@ def test_a_stand_in_for_the_backend_user32_is_not_the_real_pointer() -> None:
         "test_the_helper_beside_the_fixture",
         "test_with_a_fixture_for_another_module",
         "test_with_a_fixture_that_only_reads",
+        "test_with_a_fixture_that_replaces_after_the_test",
+        "test_with_a_fixture_that_replaces_between_two_yields",
         "test_with_a_fixture_that_replaces_something_else",
         "test_with_a_plain_function_of_that_name",
         "test_without_the_fixture",
