@@ -40,6 +40,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from arena.clipped_output import clipped
 from arena.mcp.tool_utils import text_content
 from arena.security_http import open_public_url
 from arena.security_ssrf import _validate_url
@@ -263,8 +264,8 @@ def _handle_sudo_run(args: dict[str, Any], *, ctx, run_sd) -> dict[str, Any]:
     return {
         "ok": rc == 0,
         "exit": rc,
-        "stdout": out[-15000:],
-        "stderr": err[-5000:],
+        **clipped("stdout", out, 15000),
+        **clipped("stderr", err, 5000),
         "sudo_hint": (
             "sudo requires NOPASSWD for the target command in /etc/sudoers "
             "(or /etc/sudoers.d/) so `sudo -n` can succeed non-interactively"
@@ -320,8 +321,8 @@ def _handle_admin_run(args: dict[str, Any], *, ctx) -> dict[str, Any]:
         return {
             "ok": proc.returncode == 0,
             "exit": proc.returncode,
-            "stdout": proc.stdout[-15000:],
-            "stderr": proc.stderr[-5000:],
+            **clipped("stdout", proc.stdout, 15000),
+            **clipped("stderr", proc.stderr, 5000),
             "platform": "darwin",
             "prompt_shown": "Touch ID / password (via osascript)",
         }
@@ -345,8 +346,8 @@ def _handle_admin_run(args: dict[str, Any], *, ctx) -> dict[str, Any]:
             return {
                 "ok": proc.returncode == 0,
                 "exit": proc.returncode,
-                "stdout": proc.stdout[-15000:],
-                "stderr": proc.stderr[-5000:],
+                **clipped("stdout", proc.stdout, 15000),
+                **clipped("stderr", proc.stderr, 5000),
                 "platform": "windows",
                 "elevated": True,
                 "note": "process was already elevated; ran directly without UAC prompt",
@@ -377,8 +378,8 @@ def _handle_admin_run(args: dict[str, Any], *, ctx) -> dict[str, Any]:
         return {
             "ok": elevated_exit == 0,
             "exit": elevated_exit if elevated_exit is not None else proc.returncode,
-            "stdout": proc.stdout[-15000:],
-            "stderr": proc.stderr[-5000:],
+            **clipped("stdout", proc.stdout, 15000),
+            **clipped("stderr", proc.stderr, 5000),
             "platform": "windows",
             "elevated": False,
             "prompt_shown": "UAC (Windows)",

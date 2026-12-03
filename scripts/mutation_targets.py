@@ -27,6 +27,8 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_multiple_root_security.py",
         "tests/test_sandbox_symlink_security.py",
         _GATE_630_TESTS,
+        # #650: the refusal of a path that is too long for the filesystem.
+        "tests/test_long_file_name_650.py",
     ),
     # v4.169.34: BrowserAct discovery helpers, 155/196 survivors before the
     # parity file existed -- every probe was env-dependent and nearly no

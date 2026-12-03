@@ -8,6 +8,7 @@ from typing import Any
 
 from arena.files.safe_edit import apply_preview, create_preview, rollback_change
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
+from arena.mcp.fs_write import WriteRefused, store, wanted_bytes
 from arena.mcp.tool_utils import text_content
 
 _MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
@@ -78,29 +79,12 @@ def handle_fs_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | 
             with open(path, "rb") as f:
                 data = f.read(args.get("max_bytes", 200000))
             return text_content(data.decode("utf-8", "replace"))
-        if name == "fs.write":
-            content = args.get("content", "")
-            os.makedirs(os.path.dirname(str(path)) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(content)
-            return text_content(f"wrote {len(content)} bytes to {path}")
-
-        if name == "fs.write_base64":
-            import base64 as _b64
-            raw = str(args.get("base64", "") or "")
-            try:
-                data = _b64.b64decode(raw, validate=True)
-            except Exception:
-                try:
-                    data = _b64.b64decode(raw)
-                except Exception as exc:
-                    return {"isError": True, "content": [{"type": "text", "text": f"ERROR: invalid base64: {exc}"}]}
-            os.makedirs(os.path.dirname(str(path)) or ".", exist_ok=True)
-            with open(path, "wb") as f:
-                f.write(data)
-            return text_content(f"wrote {len(data)} bytes to {path}")
+        if name in {"fs.write", "fs.write_base64"}:
+            return store(path, wanted_bytes(name, args))
         if name == "fs.list":
             return text_content(json.dumps(sorted(os.listdir(path))))
+    except WriteRefused as refused:
+        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {refused}"}]}
     except PermissionError:
         return {"isError": True, "content": [{"type": "text", "text": "ERROR: permission denied"}]}
     except FileNotFoundError:
