@@ -8,6 +8,8 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from arena.exec.job_run import run_in_job
+
 # Decoding options for children we know print UTF-8: our own helper scripts,
 # which force it on their side (see `bin/py_browser.py` and #127).
 #
@@ -152,8 +154,9 @@ def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]
         `shell=True`, `cmd /c echo hello` came back as `hello"`.
         """
         if platform.system() == "Windows":
-            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **subprocess_kwargs())
-            return p.returncode, p.stdout, p.stderr
+            # Not subprocess.run: its timeout does not end the call while a
+            # descendant holds the pipe (#677).
+            return run_in_job(argv, timeout, subprocess_kwargs())
         sd = os.path.join(bin_dir, "sd-exec")
         p = subprocess.run([sd, "--timeout", str(timeout), "--"] + argv,
                            capture_output=True, text=True, timeout=timeout + 10, **subprocess_kwargs())
