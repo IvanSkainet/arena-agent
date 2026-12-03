@@ -57,7 +57,10 @@ DESKTOP_INPUT_MCP_TOOLS = [
     {
         "name": "desktop.type",
         "description": (
-            "Type text into the focused window. `ensure_latin` (default true) "
+            "Type text into the focused window. On Windows each character is "
+            "sent as Unicode key events, whatever the keyboard layout, and "
+            "`ensure_latin` has no effect; text that cannot be sent is an "
+            "error. On Linux `ensure_latin` (default true) "
             "switches KDE keyboard layout to 0 first so shortcuts and English "
             "URLs work regardless of current layout. `clear` selects all + "
             "deletes before typing. `delay` ms between keys."

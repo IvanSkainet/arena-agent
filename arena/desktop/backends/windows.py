@@ -340,14 +340,11 @@ def type_text(text: str, *, delay_ms: int = 5) -> None:
     """Type unicode text into the currently-focused window."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
-    for ch in text:
-        code = ord(ch)
-        if code > 0xFFFF:
-            continue
-        user32.keybd_event(0, code, KEYEVENTF_UNICODE, None)
-        user32.keybd_event(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, None)
-        if delay_ms > 0:
-            time.sleep(delay_ms / 1000.0)
+    # Through SendInput, whose scan-code field is a WORD. `keybd_event` takes a
+    # BYTE there, and the low byte of a code point is another character (#681).
+    from arena.desktop.backends import windows_input, windows_typing
+
+    windows_typing.type_text(windows_input.system_user32(), text, delay_ms)
 
 
 def key(name: str, *, modifiers: list[str] | None = None) -> bool:
