@@ -1,0 +1,122 @@
+"""Run one command on Windows with a time limit that is a limit (#677)."""
+# `subprocess.run(argv, capture_output=True, timeout=t)` is not one there. When
+# the time is up it kills the process it started and then reads the two pipes
+# to the end, and the end comes only when every process that inherited them is
+# gone: PowerShell under `cmd /c`, a program started with `start`. A 60 s limit
+# held `exec.exec` for more than 90 s, and `start` of a program that stays held
+# it until the limit, after which the answer was an error.
+#
+# Two things are different here.
+#
+# The command runs in a Job Object. When the time is up the job is terminated,
+# which ends the whole tree, and `TimeoutExpired` carries what had been written
+# by then. A command that finishes leaves the job disarmed: what it started in
+# order to stay (`start`, a GUI program) stays.
+#
+# The output goes to two temporary files, not to pipes. A file has no reader
+# that waits for the last writer: the call returns when the command itself
+# exits, whoever still holds a handle. The files are delete-on-close and go
+# when the last holder does.
+from __future__ import annotations
+
+import contextlib
+import os
+import subprocess  # nosec B404 -- the one place the MCP tools start the operator's command on Windows
+import tempfile
+from collections.abc import Callable
+from typing import Any
+
+from arena.exec import win_job
+
+_CREATE_SUSPENDED = 0x00000004
+# The leader is a member of the job that was just terminated, so this bounds
+# the system, not the command.
+_AFTER_KILL_SECONDS = 10
+
+
+def _read_back(path: str, decoding: dict[str, Any]) -> str:
+    """Return what has been written to the file, decoded as `text=True` decodes a pipe."""
+    # Through a handle of its own. The one the command writes through is shared
+    # with every copy its descendants inherited, position included: a seek on
+    # it would move the place where a program that stayed writes next.
+    # O_TEMPORARY is what lets a delete-on-close file be opened a second time.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0)
+    with open(os.open(path, flags), encoding=decoding["encoding"], errors=decoding["errors"]) as stream:
+        return stream.read()
+
+
+def _outcome(proc: Any, job: Any, timeout: float) -> int | None:
+    """Return the exit code, or None when the time was up and the tree was ended."""
+    try:
+        code = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            job.terminate()
+        except OSError:
+            # At least the process that was started; closing the job, still
+            # armed, ends the rest.
+            proc.kill()
+        # The answer is "the time was up" whether or not the system has
+        # finished with the tree.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=_AFTER_KILL_SECONDS)
+        return None
+    # A failure to disarm leaves the job armed, and closing it then ends what
+    # the command left running: of the two mistakes, the one that leaks nothing.
+    with contextlib.suppress(OSError):
+        job.disarm()
+    return code
+
+
+def _held(proc: Any, new_job: Callable[[], Any]) -> Any:
+    """Return a job that holds the process, which then runs; on failure the process is killed."""
+    # It was created suspended and has executed nothing, so there is nothing
+    # it could have started outside the job, and nothing is lost by killing it.
+    try:
+        job = new_job()
+    except OSError:
+        proc.kill()
+        raise
+    try:
+        job.hold(proc.pid)
+    except OSError:
+        proc.kill()
+        job.close()
+        raise
+    return job
+
+
+def run_in_job(
+    argv: list[str], timeout: float, kwargs: dict[str, Any], *,
+    new_job: Callable[[], Any] = win_job.CommandJob.create,
+) -> tuple[int, str, str]:
+    """Run the command to its end or to the limit; at the limit raise `TimeoutExpired` with the output so far."""
+    spawn = dict(kwargs)
+    decoding = {key: spawn.pop(key, None) for key in ("encoding", "errors")}
+    spawn["creationflags"] = spawn.get("creationflags", 0) | _CREATE_SUSPENDED
+    with tempfile.NamedTemporaryFile() as out, tempfile.NamedTemporaryFile() as err:
+        # B603 and the semgrep audit rule say "argv may be untrusted input". It is the
+        # operator's command, and running it is what `exec.exec` is for. What the two
+        # markers could hide, a shell, tests/test_run_sd_no_shell_injection_622.py
+        # checks from the syntax tree: the list goes in as it came, and never `shell=`.
+        with subprocess.Popen(  # nosec B603  # nosemgrep: dangerous-subprocess-use-audit
+                argv, stdout=out, stderr=err, **spawn) as proc:
+            # Closing the job comes before Popen waits for the process: a job
+            # that is still armed ends it, so that wait cannot be an endless one.
+            with contextlib.closing(_held(proc, new_job)) as job:
+                code = _outcome(proc, job, timeout)
+        # A stream cut mid-character at the kill must not cost the answer: the
+        # timeout path decodes leniently, a completed command keeps the policy.
+        read_as = decoding if code is not None else {**decoding, "errors": "replace"}
+        # semgrep asks for a flush before a temporary file's name is used. This process
+        # writes nothing to the two files, the command does, through its own handles:
+        # there is nothing to flush.
+        written = (
+            _read_back(out.name, read_as),  # nosemgrep: tempfile-without-flush
+            _read_back(err.name, read_as),  # nosemgrep: tempfile-without-flush
+        )
+    if code is None:
+        # The audit rule matches any call into `subprocess`. This one builds an exception.
+        raise subprocess.TimeoutExpired(  # nosemgrep: dangerous-subprocess-use-audit
+            argv, timeout, output=written[0], stderr=written[1])
+    return code, written[0], written[1]
