@@ -6,5 +6,4 @@ only for external code that deliberately wants the old broad import surface.
 from __future__ import annotations
 
 from arena.runtime_deps import *  # noqa: F401,F403
-
-__all__ = [name for name in globals() if not name.startswith("__")]
+from arena.runtime_deps import __all__  # noqa: F401  the same surface, name for name
