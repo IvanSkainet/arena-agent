@@ -210,16 +210,13 @@ def test_output_one_over_the_limit_is_marked_at_every_place(place, env):
 
 def test_the_nine_places_no_longer_slice_the_tail_themselves():
     sliced = re.compile(r"(?:out|err|stdout|stderr)\[-\d+:\]")
-    for rel in ("arena/mcp/tool_exec.py", "arena/mcp/standalone_tools.py", "arena/mcp/tool_net.py", "arena/skills/runner.py"):
+    # `exec.exec`, MCP and standalone, builds its answer in exec_answer.py since #677.
+    places = (
+        "arena/mcp/exec_answer.py", "arena/mcp/standalone_tools.py",
+        "arena/mcp/tool_net.py", "arena/skills/runner.py",
+    )
+    for rel in places:
         source = (ROOT / rel).read_text(encoding="utf-8")
         assert not sliced.findall(source), rel
         assert "clipped(" in source, rel
-
-
-def test_a_timeout_is_still_an_exception_for_the_caller_to_report():
-    # Not part of #675 (that is #677); pinned so that this change does not hide it.
-    def run_sd(*_a, **_k):
-        raise subprocess.TimeoutExpired(["x"], 3)
-
-    with pytest.raises(subprocess.TimeoutExpired):
-        tool_exec.handle_exec_tool("exec.exec", {"cmd": "x"}, ctx=_Ctx(), run_sd=run_sd)
+    assert not sliced.findall((ROOT / "arena/mcp/tool_exec.py").read_text(encoding="utf-8"))
