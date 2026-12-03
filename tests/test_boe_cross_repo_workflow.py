@@ -144,8 +144,11 @@ def test_every_cross_repo_action_is_commit_pinned_and_runtime_recorded() -> None
     for ref in refs:
         assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), ref
         assert ref in runtime_map, ref
-    setup_dotnet = "actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68"
-    assert runtime_map[setup_dotnet] == "node24"
+    # The pin is read from the workflow: a version bump changes it, and a copy
+    # of the old one here made every such bump fail (#570).
+    setup_dotnet = [ref for ref in refs if ref.startswith("actions/setup-dotnet@")]
+    assert len(setup_dotnet) == 1, setup_dotnet
+    assert runtime_map[setup_dotnet[0]] == "node24"
 
 
 def test_release_candidate_is_independent_of_optional_game_diagnostic() -> None:
