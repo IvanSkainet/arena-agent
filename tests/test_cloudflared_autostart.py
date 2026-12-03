@@ -13,6 +13,8 @@ installed in CI.
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -235,10 +237,17 @@ def test_run_autostart_measures_duration(tmp_path, monkeypatch):
 # (v4.22.1 lesson from the workspace-sandbox rules).
 # ---------------------------------------------------------------------------
 def test_marker_never_lives_under_tmp(tmp_path):
-    """The marker path is a pure function of ``root_agent`` — it
-    never escapes to /tmp/ or hard-codes a system-global path."""
+    """The marker is a direct child of the root it was given, wherever the temporary directory is (#715)."""
+    # Compared as directories, with symlinks resolved. A search for "/tmp/" in
+    # the text of the path failed under TMPDIR=/var/tmp/pt.
     p = marker_path(tmp_path)
-    resolved = str(p.resolve())
-    assert "/tmp/" not in resolved or str(tmp_path.resolve()).startswith("/tmp/")
-    # Explicit: what we return is always inside the root we asked for.
+    assert p.resolve().parent == tmp_path.resolve()
     assert p.is_relative_to(tmp_path)
+
+
+def test_marker_of_a_root_outside_the_temporary_directory_has_nothing_of_it():
+    """A root that is not a temporary directory gets a marker that names no temporary directory either."""
+    root = Path("srv") / "arena-agent"
+    p = marker_path(root)
+    assert p == root / MARKER_FILENAME
+    assert Path(tempfile.gettempdir()).name not in p.parts
