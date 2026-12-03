@@ -37,7 +37,7 @@ def pointer_position(user32: Any) -> tuple[int, int]:
     here = wt.POINT()
     if not user32.GetCursorPos(ctypes.byref(here)):
         raise OSError("the pointer position is not available to this process")
-    return (int(here.x), int(here.y))
+    return (here.x, here.y)
 
 
 def require_pointer_at(user32: Any, x: int, y: int) -> None:
