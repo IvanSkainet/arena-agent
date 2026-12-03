@@ -7,6 +7,7 @@ from arena.browser.navigation_policy import NavigationRejected, check_navigation
 from arena.clipped_output import clipped
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES as _BLOCKED_BASENAMES, _sensitivity_error
 from arena.home import agent_home
+from arena.mcp.exec_answer import exec_answer
 from arena.mcp.fs_write import store, wanted_bytes
 from arena.mcp.standalone_common import (
     BIN,
@@ -94,8 +95,7 @@ def _tool_exec_echo(args: dict) -> dict:
 
 
 def _tool_exec_exec(args: dict) -> dict:
-    rc, out, err = run_sd(["bash", "-lc", args["cmd"]], timeout=args.get("timeout", 60))
-    return text_content(json.dumps({"exit": rc, **clipped("stdout", out, 15000), **clipped("stderr", err, 5000)}, ensure_ascii=False))
+    return text_content(exec_answer(run_sd, ["bash", "-lc", args["cmd"]], args.get("timeout", 60)))
 
 
 def _tool_fs_read(args: dict) -> dict:
