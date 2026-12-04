@@ -41,8 +41,12 @@ class _Context:
     def __init__(self, certificate):
         self._certificate = certificate
         self.minimum_version = None
+        self.version_at_wrap = None
+        self.wrap_calls = 0
 
     def wrap_socket(self, sock, server_hostname):
+        self.wrap_calls += 1
+        self.version_at_wrap = self.minimum_version
         return _Peer(self._certificate)
 
 
@@ -93,8 +97,10 @@ def test_a_certificate_is_still_described(script, function, monkeypatch):
 
 @pytest.mark.parametrize("script, function", [("recon_lab", "tls_check"), ("recon_domain", "tls_info")])
 def test_tls_minimum_version_is_at_least_1_2(script, function, monkeypatch):
-    """Both recon scripts enforce TLS 1.2+ to avoid negotiating TLSv1/TLSv1.1 (CodeQL #645/#646)."""
+    """Both recon scripts enforce TLS 1.2+ before wrap_socket (CodeQL #645/#646)."""
     module = _load(script, monkeypatch)
+    monkeypatch.setattr(module.time, "time", lambda: 1000.0)
     ctx = _connect_to(module, monkeypatch, None)
     getattr(module, function)("host.example")
-    assert ctx.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert ctx.wrap_calls == 1
+    assert ctx.version_at_wrap == ssl.TLSVersion.TLSv1_2
