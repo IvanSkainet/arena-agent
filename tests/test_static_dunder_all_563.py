@@ -48,7 +48,7 @@ def test_the_list_is_every_name_without_two_leading_underscores(module):
     exported, by_rule = _in_a_fresh_interpreter(module)
     missing = sorted(set(by_rule) - set(exported))
     extra = sorted(set(exported) - set(by_rule))
-    assert not missing and not extra, (
+    assert (missing, extra) == ([], []), (
         f"{MODULES[module]}: __all__ is out of step with the module.\n"
         f"  add to __all__: {missing}\n  remove from __all__ (not defined): {extra}")
 

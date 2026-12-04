@@ -43,7 +43,7 @@ def test_create_list_and_remove_go_through_the_dispatcher(home):
     created = _answer(ct.handle_custom_tool("custom.create", _reader(), ctx=_ctx()))
     assert created["ok"] is True, created
     listed = _answer(ct.handle_custom_tool("custom.list", {}, ctx=_ctx()))
-    assert listed["count"] == 1 and listed["tools"][0]["name"] == "custom.reader", listed
+    assert (listed["count"], listed["tools"][0]["name"]) == (1, "custom.reader"), listed
     removed = _answer(ct.handle_custom_tool("custom.remove", {"name": "reader"}, ctx=_ctx()))
     assert removed["ok"] is True, removed
     assert _answer(ct.handle_custom_tool("custom.list", {}, ctx=_ctx()))["count"] == 0
@@ -52,7 +52,8 @@ def test_create_list_and_remove_go_through_the_dispatcher(home):
 def test_a_management_name_is_not_looked_up_as_a_stored_tool(home):
     """`custom.remove` of a tool that does not exist is an answer, not a fall through to the next handler."""
     response = ct.handle_custom_tool("custom.remove", {"name": "nobody"}, ctx=_ctx())
-    assert response is not None and _answer(response)["ok"] is False
+    assert response is not None
+    assert _answer(response)["ok"] is False
 
 
 def test_only_the_three_names_are_management(home):
@@ -70,7 +71,7 @@ def test_the_nesting_count_is_back_after_a_call(home):
     ct.handle_custom_tool("custom.create", _reader(), ctx=_ctx())
     seen = []
     ct.handle_custom_tool("custom.reader", {"path": "a"}, ctx=_ctx(lambda name, args: seen.append(ct._custom_depth.get())))
-    assert seen == [1] and ct._custom_depth.get() == 0
+    assert (seen, ct._custom_depth.get()) == ([1], 0)
 
 
 def test_the_nesting_count_is_back_after_a_call_that_raised(home):
@@ -79,8 +80,9 @@ def test_the_nesting_count_is_back_after_a_call_that_raised(home):
     def boom(name, args):
         raise RuntimeError("the wrapped tool failed")
 
+    failing = _ctx(boom)
     with pytest.raises(RuntimeError):
-        ct.handle_custom_tool("custom.reader", {"path": "a"}, ctx=_ctx(boom))
+        ct.handle_custom_tool("custom.reader", {"path": "a"}, ctx=failing)
     assert ct._custom_depth.get() == 0
 
 
@@ -106,7 +108,7 @@ def _argv(result: dict) -> list[str]:
 def test_run_mission_passes_the_step_and_the_timeout_it_was_given(agent_root):
     result = _run(agent_root(), mission_id="m1", step=3, timeout=45)
     assert _argv(result) == ["run", "m1", "--timeout", "45", "--step", "3"]
-    assert result["step"] == 3 and result["mission_id"] == "m1"
+    assert (result["step"], result["mission_id"]) == (3, "m1")
 
 
 def test_run_mission_without_a_step_names_none_and_zero_means_the_default_timeout(agent_root):
@@ -123,7 +125,7 @@ def test_run_mission_reports_a_manager_that_failed_instead_of_raising(tmp_path):
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "mission_manager.py").write_text("import sys\nprint('half done')\nsys.exit(3)\n", encoding="utf-8")
     result = _run(tmp_path, mission_id="m1")
-    assert result["ok"] is False and result["exit_code"] == 3 and "half done" in result["stdout"], result
+    assert (result["ok"], result["exit_code"], "half done" in result["stdout"]) == (False, 3, True), result
 
 
 @pytest.mark.parametrize("mission_id", ["", "   ", "\t\n"])
@@ -136,7 +138,8 @@ def test_resume_takes_the_id_with_spaces_around_it(tmp_path):
     sent = store.send_message(tmp_path, "work")
     assert store.claim_next(tmp_path) is not None
     resumed = lifecycle.resume_claimed(tmp_path, f"  {sent.id}\n")
-    assert resumed is not None and resumed.id == sent.id
+    assert resumed is not None
+    assert resumed.id == sent.id
 
 
 def test_resume_with_an_empty_id_takes_the_oldest_claimed_message(tmp_path):
@@ -144,4 +147,5 @@ def test_resume_with_an_empty_id_takes_the_oldest_claimed_message(tmp_path):
     assert store.claim_next(tmp_path) is not None
     for blank in ("", "   "):
         resumed = lifecycle.resume_claimed(tmp_path, blank)
-        assert resumed is not None and resumed.id == sent.id
+        assert resumed is not None
+        assert resumed.id == sent.id

@@ -84,4 +84,4 @@ def test_a_certificate_is_still_described(script, function, monkeypatch):
     _connect_to(module, monkeypatch, certificate)
     result = getattr(module, function)("host.example")
     assert "error" not in result, result
-    assert result["subject"] == certificate["subject"] and result["version"] == "TLSv1.3"
+    assert (result["subject"], result["version"]) == (certificate["subject"], "TLSv1.3")

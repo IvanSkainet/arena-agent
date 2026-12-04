@@ -58,14 +58,14 @@ def _timed(start):
 def test_bore_start_returns_the_url_the_monitor_wrote_without_waiting(bore_state, monkeypatch):
     monkeypatch.setattr(bore, "_start_monitor", lambda proc, port: bore_state.update(url=URL))
     result, took = _timed(lambda: bore._start_bore("bore", 8765, subprocess_kwargs=dict))
-    assert result["ok"] is True and result["url"] == URL
+    assert (result["ok"], result["url"]) == (True, URL)
     assert took < PROMPT, f"the start waited {took:.1f} s although the monitor had the URL at once"
 
 
 def test_ngrok_start_returns_the_url_the_monitor_wrote_without_waiting(ngrok_state, monkeypatch):
     monkeypatch.setattr(ngrok, "_ngrok_monitor_thread", lambda proc, port: ngrok_state.update(url=URL))
     result, took = _timed(lambda: ngrok._start_ngrok("ngrok", 8765, subprocess_kwargs=dict))
-    assert result["ok"] is True and result["url"] == URL
+    assert (result["ok"], result["url"]) == (True, URL)
     assert took < PROMPT, f"the start waited {took:.1f} s although the monitor had the URL at once"
 
 
@@ -84,5 +84,6 @@ def test_the_start_clears_a_url_left_from_an_earlier_tunnel(bore_state, monkeypa
     monkeypatch.setattr(bore, "_url_wait_seconds", lambda: 0.05)
     monkeypatch.setattr(bore, "_start_monitor", lambda proc, port: None)
     result = bore._start_bore("bore", 8765, subprocess_kwargs=dict)
-    assert result.get("url") != "stale" and bore_state["url"] == NOTHING, result
+    assert result.get("url") != "stale", result
+    assert bore_state["url"] == NOTHING, result
     assert result["ok"] is False, result

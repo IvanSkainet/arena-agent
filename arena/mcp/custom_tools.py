@@ -495,9 +495,9 @@ def risk_of(name: str) -> str | None:
 
 def _manage(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Answer one of the three management tools."""
-    if name == "custom.list":
+    if name == MGMT_LIST:
         return {"ok": True, "count": len(list_tools()), "tools": list_tools()}
-    if name == "custom.create":
+    if name == MGMT_CREATE:
         return create_tool(
             str(args.get("name", "") or ""),
             str(args.get("description", "") or ""),
@@ -505,7 +505,7 @@ def _manage(name: str, args: dict[str, Any]) -> dict[str, Any]:
             call=args.get("call"),
             steps=args.get("steps"),
         )
-    if name == "custom.remove":
+    if name == MGMT_REMOVE:
         return remove_tool(str(args.get("name", "") or ""))
     raise ValueError(f"not a management tool: {name}")
 
@@ -533,6 +533,8 @@ def handle_custom_tool(name: object, args: dict[str, Any], *, ctx) -> dict[str, 
     n = str(name or "").strip()
     if not n.startswith(PREFIX):
         return None
+    # Written out, not `MGMT_NAMES`: scripts/handler_namespace_consistency.py finds the
+    # handler of a namespace by the tool names spelled in it.
     if n in ("custom.list", "custom.create", "custom.remove"):
         return text_content(json.dumps(_manage(n, args), ensure_ascii=False))
     spec = get_tool(n)
