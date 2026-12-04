@@ -93,8 +93,18 @@ def test_clear_is_refused_where_no_tool_can_do_it(env: dict[str, Any], text: str
     assert err.needs == ("ydotool", "xdotool")
 
 
-def test_clear_with_no_tool_at_all_says_no_tool_not_clear() -> None:
-    cmd, tool, err = build_type_command(env={"session_type": "wayland"}, text="x", clear=True)
+@pytest.mark.parametrize("session", ["wayland", "x11"])
+def test_clear_with_no_tool_at_all_names_only_the_tools_that_can_clear(session: str) -> None:
+    """Found by CodeRabbit: the refusal named wtype, and installing wtype would not make `clear` work."""
+    cmd, tool, err = build_type_command(env={"session_type": session}, text="x", clear=True)
+    assert (cmd, tool) == (None, "none")
+    assert isinstance(err, MissingTool)
+    assert str(err).startswith("clear=True requires ydotool, or xdotool in an X11 session")
+    assert err.needs == ("ydotool", "xdotool")
+
+
+def test_typing_with_no_tool_at_all_still_names_all_three() -> None:
+    cmd, tool, err = build_type_command(env={"session_type": "wayland"}, text="x")
     assert (cmd, tool) == (None, "none")
     assert isinstance(err, MissingTool)
     assert str(err).startswith("No type tool available")

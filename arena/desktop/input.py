@@ -161,8 +161,8 @@ def _wayland_session(env: dict[str, Any]) -> bool:
 
 def _pick_clear_tool(env: dict[str, Any]) -> tuple[str, MissingTool | None]:
     """Without ydotool, `clear` is xdotool's Ctrl+A, and only in an X11 session (#718)."""
-    if not (env.get("has_wtype") or env.get("has_xdotool")):
-        return "none", _NO_TYPE_TOOL
+    # With no tool at all the refusal is this one too: the general "no type
+    # tool" names wtype, and installing wtype would not make `clear` work.
     if env.get("has_xdotool") and not _wayland_session(env):
         return "xdotool", None
     # Refused, not sent through xdotool: on Wayland its keys go to X11 clients
