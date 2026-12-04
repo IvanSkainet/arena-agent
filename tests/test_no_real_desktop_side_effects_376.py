@@ -420,14 +420,26 @@ def _replaces_backend_user32(node: ast.AST) -> bool:
 # A function or a lambda written inside a fixture runs when something calls
 # it, if anything does: its `yield` is not the fixture's, and a replacement
 # in it is not made by the fixture's setup. A class body does run where it
-# stands (second review of #726).
+# stands (second review of #726). A generator expression runs when something
+# iterates it; only its first iterable is evaluated where it is written
+# (third review).
+#
+# This reads syntax, not a run: a replacement under a condition that turns
+# out false, or one undone before the test, still counts. The guard is for a
+# test that reaches the real pointer by oversight, not for a fixture written
+# to get past it.
+_RUNS_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
 def _runs_with(func: ast.AST) -> Iterator[ast.AST]:
-    """The nodes that run when `func` runs: its body without the bodies of functions and lambdas defined in it."""
+    """The nodes that run when `func` runs: its body without what functions, lambdas and generator expressions in it put off."""
     waiting = list(ast.iter_child_nodes(func))
     while waiting:
         node = waiting.pop()
         yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        if isinstance(node, ast.GeneratorExp):
+            waiting.append(node.generators[0].iter)
+        elif not isinstance(node, _RUNS_LATER):
             waiting.extend(ast.iter_child_nodes(node))
 
 
@@ -587,6 +599,23 @@ def handed_lambda(monkeypatch):
     return lambda: monkeypatch.setattr(windows, "user32", object())
 
 @pytest.fixture
+def put_off(monkeypatch):
+    pending = (monkeypatch.setattr(windows, "user32", object()) for _ in [0])
+    yield pending
+
+@pytest.fixture
+def first_iterable(monkeypatch):
+    return (n for n in [monkeypatch.setattr(windows, "user32", object())])
+
+@pytest.fixture
+def second_iterable(monkeypatch):
+    return (n for m in [0] for n in [monkeypatch.setattr(windows, "user32", object())])
+
+@pytest.fixture
+def in_a_list(monkeypatch):
+    return [monkeypatch.setattr(windows, "user32", object()) for _ in [0]]
+
+@pytest.fixture
 def in_a_class(monkeypatch):
     class Later:
         monkeypatch.setattr(windows, "user32", object())
@@ -631,6 +660,18 @@ def test_with_a_fixture_that_hands_out_the_replacement_as_a_coroutine(handed_asy
     windows.click(1, 2)
 
 def test_with_a_fixture_that_hands_out_the_replacement_as_a_lambda(handed_lambda):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_puts_the_replacement_off_in_a_generator_expression(put_off):
+    windows.mouse_move(1, 2)
+
+def test_covered_by_the_first_iterable_of_a_generator_expression(first_iterable):
+    windows.click(1, 2)
+
+def test_with_a_replacement_in_a_later_iterable_of_a_generator_expression(second_iterable):
+    windows.click(1, 2)
+
+def test_covered_by_a_list_comprehension_that_runs_in_the_fixture(in_a_list):
     windows.click(1, 2)
 
 def test_covered_by_a_class_body_that_runs_in_the_fixture(in_a_class):
@@ -678,10 +719,12 @@ def test_a_stand_in_for_the_backend_user32_is_not_the_real_pointer() -> None:
         "test_with_a_fixture_that_hands_out_the_replacement_as_a_coroutine",
         "test_with_a_fixture_that_hands_out_the_replacement_as_a_lambda",
         "test_with_a_fixture_that_only_reads",
+        "test_with_a_fixture_that_puts_the_replacement_off_in_a_generator_expression",
         "test_with_a_fixture_that_replaces_after_the_test",
         "test_with_a_fixture_that_replaces_between_two_yields",
         "test_with_a_fixture_that_replaces_something_else",
         "test_with_a_plain_function_of_that_name",
+        "test_with_a_replacement_in_a_later_iterable_of_a_generator_expression",
         "test_without_the_fixture",
     ]
 
