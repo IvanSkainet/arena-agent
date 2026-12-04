@@ -18,10 +18,15 @@ from arena.handler_params import body_float
 async def _windows_mouse(ctx: DesktopHandlerContext, point: tuple[int, int], absolute: bool) -> web.Response:
     """Move the pointer through user32: to a position, or by a delta when not `absolute` (#617)."""
     from arena.desktop.backends import windows_input
+    from arena.desktop.backends.windows_pointer import PointNotOnScreen
 
     x, y = point
     try:
         await asyncio.get_running_loop().run_in_executor(None, lambda: windows_input.mouse_move(x, y, absolute))
+    except PointNotOnScreen as exc:
+        # The caller named a point no screen shows: its mistake, and nothing moved (#721).
+        ctx.record_request(is_error=True, count_request=False)
+        return ctx.cors_json_response({"ok": False, "error": str(exc)}, status=400)
     except Exception as exc:
         ctx.record_request(is_error=True, count_request=False)
         return ctx.cors_json_response({"ok": False, "error": f"Windows mouse move failed: {exc}"}, status=500)

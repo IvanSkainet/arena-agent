@@ -49,7 +49,7 @@ import sys
 import time
 from typing import Any
 
-from arena.desktop.backends import _win32_api as _api, windows_focus
+from arena.desktop.backends import _win32_api as _api, windows_focus, windows_pointer
 
 # Re-exported so `windows.py` keeps its public surface after #351 moved
 # enumeration into a sibling module: callers, tests and the backend
@@ -276,34 +276,51 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
 # ---------------------------------------------------------------------------
 # Mouse input
 # ---------------------------------------------------------------------------
-def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
-    """Send a synthetic mouse click at absolute screen coords (physical pixels)."""
-    if not _IS_WINDOWS:
-        raise NotImplementedError("windows backend not available on this platform")
-    user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.03)
-
-    down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
-    if button == "right":
-        down, up = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
-    elif button == "middle":
-        down, up = MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP
-
+def _press_and_release(buttons: tuple[int, int], point: tuple[int, int], when: str) -> None:
+    """One press and its release; `OSError` after the release if the pointer was not on `point` just before it (#721)."""
+    down, up = buttons
     user32.mouse_event(down, 0, 0, 0, None)
-    time.sleep(0.03)
-    user32.mouse_event(up, 0, 0, 0, None)
-    if double:
-        time.sleep(0.05)
-        user32.mouse_event(down, 0, 0, 0, None)
+    try:
         time.sleep(0.03)
+        windows_pointer.require_pointer_stayed(user32, point, when)
+    finally:
+        # Whatever the look found, a button that went down comes up.
         user32.mouse_event(up, 0, 0, 0, None)
 
 
-def mouse_move(x: int, y: int) -> None:
-    """Move the cursor to absolute screen coords (physical pixels)."""
+_CLICK_EVENTS = {
+    "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+}
+
+
+def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
+    """Send a synthetic mouse click at absolute screen coords (physical pixels); an error and no press if the pointer is not there (#721)."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
-    user32.SetCursorPos(int(x), int(y))
+    # #721: no press unless the pointer is on the point, and still on it after
+    # the pause (a hand on the mouse moves it too). The pointer is looked at
+    # again before each later event, and the error says what was sent by then.
+    point = (int(x), int(y))
+    windows_pointer.put_pointer(user32, *point)
+    time.sleep(0.03)
+    windows_pointer.require_pointer_at(user32, *point)
+
+    buttons = _CLICK_EVENTS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
+    if not double:
+        _press_and_release(buttons, point, "when the button came up")
+        return
+    _press_and_release(buttons, point, "when the button came up; the second click was not made")
+    time.sleep(0.05)
+    windows_pointer.require_pointer_stayed(user32, point, "after the first click; the second click was not made")
+    _press_and_release(buttons, point, "when the button came up for the second click")
+
+
+def mouse_move(x: int, y: int) -> None:
+    """Move the cursor to absolute screen coords (physical pixels); `OSError` if it did not get there (#721)."""
+    if not _IS_WINDOWS:
+        raise NotImplementedError("windows backend not available on this platform")
+    windows_pointer.put_pointer(user32, int(x), int(y))
 
 
 def cursor_position() -> tuple[int, int]:
