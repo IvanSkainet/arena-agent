@@ -81,8 +81,11 @@ async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, 
         from arena.desktop.backends import windows as _win
 
         if asked["clear"]:
-            # Ctrl+A then type — equivalent to the Linux "select all + type" combo.
+            # Ctrl+A then replace; with empty text, Backspace removes the selection (#718).
             _win.key("a", modifiers=["ctrl"])
+            if not text:
+                _win.key("backspace")
+                return
         # round(), not int(): int() truncates, so a 0.6 ms delay asked for by
         # a caller became 0 -- no delay at all -- and every fraction silently
         # lost precision. The Windows backend sleeps `delay_ms / 1000`, so the

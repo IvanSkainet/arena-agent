@@ -139,29 +139,49 @@ def build_click_command(*, env: dict[str, Any], x: int, y: int, button: str = "l
         "No click tool available (need ydotool or xdotool)", ("ydotool", "xdotool"))
 
 
-def build_type_command(*, env: dict[str, Any], text: str, delay: int | float = 50, clear: bool = False) -> tuple[str | None, str, MissingTool | None]:
-    escaped_text = shlex.quote(text)
-    delay = _shell_safe_number(delay, default=50, low=0, high=10_000)
-    disp = display_env()
-    if env.get("has_ydotool"):
-        cmd = f'ydotool type --key-delay {delay} {escaped_text}'
-        tool = "ydotool"
-    elif env.get("has_wtype"):
-        cmd = f'wtype {escaped_text}'
-        tool = "wtype"
-    elif env.get("has_xdotool"):
-        cmd = f'{disp} xdotool type --delay {delay} {escaped_text}'
-        tool = "xdotool"
-    else:
-        return None, "none", MissingTool(
-            "No type tool available (need ydotool, wtype, or xdotool)",
-            ("ydotool", "wtype", "xdotool"))
+def _wrap_clear_command(tool: str, disp: str, text: str, type_cmd: str) -> str:
+    """Prepend Ctrl+A and delete selection with BackSpace when replacement text is empty (#718)."""
+    if tool == "ydotool":
+        tail = type_cmd if text else "ydotool key 14:1 14:0"
+        return f"ydotool key 29:1 30:1 30:0 29:0 && sleep 0.1 && {tail}"
+    tail = type_cmd if text else f"{disp} xdotool key BackSpace"
+    return f"{disp} xdotool key ctrl+a && sleep 0.1 && {tail}"
 
+
+def _pick_type_tool(env: dict[str, Any], *, clear: bool) -> tuple[str, MissingTool | None]:
+    """Select an installed typing tool that supports the requested `clear` option (#718)."""
+    if env.get("has_ydotool"):
+        return "ydotool", None
+    if env.get("has_wtype") and not clear:
+        return "wtype", None
+    if env.get("has_xdotool"):
+        return "xdotool", None
+    if env.get("has_wtype"):
+        return "none", MissingTool(
+            "clear=True requires ydotool or xdotool (wtype does not support clear)",
+            ("ydotool", "xdotool"),
+        )
+    return "none", MissingTool(
+        "No type tool available (need ydotool, wtype, or xdotool)",
+        ("ydotool", "wtype", "xdotool"),
+    )
+
+
+def build_type_command(*, env: dict[str, Any], text: str, delay: int | float = 50, clear: bool = False) -> tuple[str | None, str, MissingTool | None]:
+    tool, err = _pick_type_tool(env, clear=clear)
+    if err is not None:
+        return None, tool, err
+    escaped_text = shlex.quote(text)
+    safe_delay = _shell_safe_number(delay, default=50, low=0, high=10_000)
+    disp = display_env()
+    if tool == "ydotool":
+        cmd = f"ydotool type --key-delay {safe_delay} {escaped_text}"
+    elif tool == "wtype":
+        cmd = f"wtype {escaped_text}"
+    else:
+        cmd = f"{disp} xdotool type --delay {safe_delay} {escaped_text}"
     if clear:
-        if env.get("has_ydotool"):
-            cmd = "ydotool key 29:1 30:1 30:0 29:0 && sleep 0.1 && " + cmd
-        elif env.get("has_xdotool"):
-            cmd = f"{disp} xdotool key ctrl+a && sleep 0.1 && " + cmd
+        cmd = _wrap_clear_command(tool, disp, text, cmd)
     return cmd, tool, None
 
 
