@@ -5,10 +5,13 @@ import os
 import platform
 import subprocess
 import sys
+import weakref
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from arena.exec.job_run import run_cmd_in_job, run_in_job
+
+_WIN_CMD_BY_RUNNER: weakref.WeakKeyDictionary[Any, Callable[..., tuple[int, str, str]]] = weakref.WeakKeyDictionary()
 
 # Decoding options for children we know print UTF-8: our own helper scripts,
 # which force it on their side (see `bin/py_browser.py` and #127).
@@ -162,6 +165,7 @@ def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]
                            capture_output=True, text=True, timeout=timeout + 10, **subprocess_kwargs())
         return p.returncode, p.stdout, p.stderr
 
+    _WIN_CMD_BY_RUNNER[run_sd] = make_run_cmd(subprocess_kwargs=subprocess_kwargs)
     return run_sd
 
 
@@ -171,9 +175,17 @@ def make_run_cmd(*, subprocess_kwargs: Callable[[], dict[str, Any]]):
         """Run one operator shell command on Windows inside a Job Object without list2cmdline escaping."""
         if platform.system() != "Windows":
             raise NotImplementedError("run_cmd is only available on Windows")
-        return run_cmd_in_job(cmd, timeout, subprocess_kwargs())
+        return run_cmd_in_job(cmd.strip(), timeout, subprocess_kwargs())
 
     return run_cmd
+
+
+def win_cmd_runner_for(run_sd: Any) -> Callable[..., tuple[int, str, str]] | None:
+    """Return the Windows verbatim-command runner paired with a `make_run_sd` closure, if any (#700)."""
+    try:
+        return _WIN_CMD_BY_RUNNER.get(run_sd)
+    except TypeError:
+        return None
 
 
 def text_content(s: str) -> dict:

@@ -51,7 +51,7 @@ from arena.mcp.tool_runtime import handle_runtime_tool
 from arena.mcp.tool_scenarios import handle_scenario_tool
 from arena.mcp.tool_service import handle_service_tool
 from arena.mcp.tool_ship import handle_ship_tool
-from arena.mcp.tool_utils import make_run_cmd, make_run_local, make_run_sd, text_content
+from arena.mcp.tool_utils import make_run_local, make_run_sd, text_content
 from arena.mcp.tool_watch import handle_watch_tool
 from arena.mcp.tool_workbench import handle_workbench_tool
 
@@ -155,12 +155,10 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
 def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
     run_local = make_run_local(ctx.subprocess_kwargs, bin_dir=ctx.bin_dir)
     run_sd = make_run_sd(bin_dir=ctx.bin_dir, subprocess_kwargs=ctx.subprocess_kwargs)
-    run_cmd = make_run_cmd(subprocess_kwargs=ctx.subprocess_kwargs)
     # Preserve historical module names for compatibility diagnostics/tests.
     try:
         run_local.__module__ = __name__
         run_sd.__module__ = __name__
-        run_cmd.__module__ = __name__
         text_content.__module__ = __name__
     except Exception:
         pass
@@ -186,7 +184,7 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
                 # this same call_tool (via the ctx, like scenarios) so the
                 # wrapped built-in call keeps its own policy/risk handling.
                 lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
-                lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd, run_cmd=run_cmd),
+                lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
                 lambda: handle_fs_tool(name, args, ctx=ctx),
                 lambda: handle_fs_search_tool(name, args, ctx=ctx),
                 lambda: handle_fs_tree_diff_tool(name, args, ctx=ctx),

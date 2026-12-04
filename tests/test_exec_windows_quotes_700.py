@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import ast
 import json
+import ntpath
 import pathlib
-import subprocess
+import subprocess  # nosec B404 -- used only for TimeoutExpired fixtures and live win32 cmd check
 import sys
 import types
 from typing import Any
@@ -147,7 +148,7 @@ def test_run_cmd_in_job_passes_single_string_with_comspec_and_no_shell(
 
     assert rc == 0
     assert out == '"a b"\n'
-    assert err == ""
+    assert not err
     assert len(calls) == 1
     arg0, kwargs = calls[0]
     assert isinstance(arg0, str)
@@ -158,19 +159,34 @@ def test_run_cmd_in_job_passes_single_string_with_comspec_and_no_shell(
     assert log == ["hold:4242", "disarm", "close"]
 
 
-def test_run_cmd_in_job_falls_back_to_systemroot_when_comspec_missing(
+@pytest.mark.parametrize("bad_comspec", ["", "cmd.exe", r".\cmd.exe", r"\evil\cmd.exe", r"C:cmd.exe"])
+def test_run_cmd_in_job_rejects_relative_or_empty_comspec(
     monkeypatch: pytest.MonkeyPatch,
+    bad_comspec: str,
 ) -> None:
-    """When ComSpec is empty, run_cmd_in_job resolves cmd.exe under SystemRoot."""
-    monkeypatch.delenv("ComSpec", raising=False)
+    """Relative or empty ComSpec falls back to rooted %SystemRoot%\\System32\\cmd.exe."""
+    monkeypatch.setenv("ComSpec", bad_comspec)
     monkeypatch.setenv("SystemRoot", r"D:\Win")
     calls = _install_fake_popen(monkeypatch, outcomes=[0])
 
     job_run.run_cmd_in_job("echo ok", 5, {}, new_job=lambda: _FakeJob([]))
 
     _, kwargs = calls[0]
-    assert kwargs["executable"].endswith("cmd.exe")
-    assert "D:\\Win" in kwargs["executable"]
+    assert kwargs["executable"] == ntpath.join(r"D:\Win", "System32", "cmd.exe")
+
+
+def test_run_cmd_in_job_falls_back_to_default_when_systemroot_is_relative(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When both ComSpec and SystemRoot are relative/missing, default absolute cmd.exe is used."""
+    monkeypatch.delenv("ComSpec", raising=False)
+    monkeypatch.setenv("SystemRoot", r"relative\win")
+    calls = _install_fake_popen(monkeypatch, outcomes=[0])
+
+    job_run.run_cmd_in_job("echo ok", 5, {}, new_job=lambda: _FakeJob([]))
+
+    _, kwargs = calls[0]
+    assert kwargs["executable"] == r"C:\Windows\System32\cmd.exe"
 
 
 def test_run_cmd_in_job_rejects_shell_true() -> None:
@@ -206,7 +222,7 @@ def test_run_cmd_in_job_timeout_terminates_job_and_carries_partial_output(
 def test_make_run_cmd_routes_to_run_cmd_in_job_on_windows_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """make_run_cmd forwards to run_cmd_in_job on Windows and raises on POSIX."""
+    """make_run_cmd strips boundary whitespace, calls run_cmd_in_job on Windows, errors on POSIX."""
     seen: list[tuple[Any, ...]] = []
     monkeypatch.setattr(
         tool_utils, "run_cmd_in_job", lambda *a: seen.append(a) or (0, "ok", "")
@@ -219,112 +235,100 @@ def test_make_run_cmd_routes_to_run_cmd_in_job_on_windows_only(
     assert not seen
 
     monkeypatch.setattr(tool_utils, "platform", types.SimpleNamespace(system=lambda: "Windows"))
-    assert runner('echo "a b"', timeout=7) == (0, "ok", "")
+    assert runner(' \necho "a b"\r\n ', timeout=7) == (0, "ok", "")
     assert seen == [('echo "a b"', 7, {"creationflags": 0x08000000})]
 
 
-def test_handle_exec_tool_uses_run_cmd_on_windows_and_run_sd_on_posix(
+def test_handle_exec_tool_with_real_make_run_sd_uses_run_cmd_in_job_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A standard make_run_sd runner routes Windows exec.exec directly through run_cmd_in_job."""
+    cmd_calls: list[tuple[Any, ...]] = []
+    job_calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        tool_utils, "run_cmd_in_job", lambda *a: cmd_calls.append(a) or (0, '"a b"', "")
+    )
+    monkeypatch.setattr(
+        tool_utils, "run_in_job", lambda *a: job_calls.append(a) or (0, "from_argv", "")
+    )
+    run_sd = tool_utils.make_run_sd(
+        bin_dir=tmp_path, subprocess_kwargs=lambda: {"creationflags": 0x08000000}
+    )
+
+    monkeypatch.setattr(tool_exec, "platform", types.SimpleNamespace(system=lambda: "Windows"))
+    monkeypatch.setattr(tool_utils, "platform", types.SimpleNamespace(system=lambda: "Windows"))
+    win_res = tool_exec.handle_exec_tool(
+        "exec.exec",
+        {"cmd": 'echo "a b"\n', "timeout": 15},
+        ctx=_FakeCtx(),
+        run_sd=run_sd,
+    )
+    assert win_res is not None
+    assert json.loads(win_res["content"][0]["text"])["stdout"] == '"a b"'
+    assert cmd_calls == [('echo "a b"', 15, {"creationflags": 0x08000000})]
+    assert not job_calls
+
+
+def test_handle_exec_tool_on_posix_still_uses_bash_lc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """handle_exec_tool passes raw cmd string to run_cmd on Windows, argv to run_sd on POSIX."""
+    """On POSIX, handle_exec_tool invokes run_sd with ['bash', '-lc', cmd]."""
     sd_calls: list[Any] = []
-    cmd_calls: list[Any] = []
 
     def fake_sd(argv: list[str], timeout: int = 60) -> tuple[int, str, str]:
         sd_calls.append((argv, timeout))
         return 0, "from_sd", ""
 
-    def fake_cmd(cmd: str, timeout: int = 60) -> tuple[int, str, str]:
-        cmd_calls.append((cmd, timeout))
-        return 0, '"a b"', ""
-
-    monkeypatch.setattr(tool_exec, "platform", types.SimpleNamespace(system=lambda: "Windows"))
-    win_res = tool_exec.handle_exec_tool(
-        "exec.exec",
-        {"cmd": 'echo "a b"', "timeout": 15},
-        ctx=_FakeCtx(),
-        run_sd=fake_sd,
-        run_cmd=fake_cmd,
-    )
-    assert win_res is not None
-    assert json.loads(win_res["content"][0]["text"])["stdout"] == '"a b"'
-    assert cmd_calls == [('echo "a b"', 15)]
-    assert not sd_calls
-
     monkeypatch.setattr(tool_exec, "platform", types.SimpleNamespace(system=lambda: "Linux"))
     lin_res = tool_exec.handle_exec_tool(
         "exec.exec",
-        {"cmd": 'echo "a b"', "timeout": 15},
+        {"cmd": 'echo "a b"\n', "timeout": 15},
         ctx=_FakeCtx(),
         run_sd=fake_sd,
-        run_cmd=fake_cmd,
     )
     assert lin_res is not None
     assert json.loads(lin_res["content"][0]["text"])["stdout"] == "from_sd"
     assert sd_calls == [(["bash", "-lc", 'echo "a b"'], 15)]
 
 
-def test_handle_exec_tool_policy_blocks_before_calling_run_cmd(
+def test_handle_exec_tool_policy_blocks_before_calling_run_cmd_in_job(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
 ) -> None:
-    """Blocklist, newline guard, and cautious profile reject before run_cmd runs."""
-    called: list[str] = []
+    """Blocklist, embedded newline guard, and cautious profile reject before run_cmd_in_job runs."""
+    called: list[Any] = []
+    monkeypatch.setattr(
+        tool_utils, "run_cmd_in_job", lambda *a: called.append(a) or (0, "", "")
+    )
     monkeypatch.setattr(tool_exec, "platform", types.SimpleNamespace(system=lambda: "Windows"))
-
-    def fake_cmd(cmd: str, timeout: int = 60) -> tuple[int, str, str]:
-        del timeout
-        called.append(cmd)
-        return 0, "", ""
-
-    def fake_sd(_argv: list[str], timeout: int = 60) -> tuple[int, str, str]:
-        del timeout
-        return 0, "", ""
+    monkeypatch.setattr(tool_utils, "platform", types.SimpleNamespace(system=lambda: "Windows"))
+    run_sd = tool_utils.make_run_sd(bin_dir=tmp_path, subprocess_kwargs=dict)
 
     blocked = tool_exec.handle_exec_tool(
-        "exec.exec",
-        {"cmd": 'echo "hi"'},
-        ctx=_FakeCtx(blocked="denied"),
-        run_sd=fake_sd,
-        run_cmd=fake_cmd,
+        "exec.exec", {"cmd": 'echo "hi"'}, ctx=_FakeCtx(blocked="denied"), run_sd=run_sd
     )
     assert blocked is not None
     assert blocked["isError"] is True
 
     newline = tool_exec.handle_exec_tool(
-        "exec.exec",
-        {"cmd": "echo a\necho b"},
-        ctx=_FakeCtx(),
-        run_sd=fake_sd,
-        run_cmd=fake_cmd,
+        "exec.exec", {"cmd": "echo a\necho b"}, ctx=_FakeCtx(), run_sd=run_sd
     )
     assert newline is not None
     assert newline["isError"] is True
 
     cautious = tool_exec.handle_exec_tool(
-        "exec.exec",
-        {"cmd": 'echo "a" & echo "b"'},
-        ctx=_FakeCtx(profile="cautious"),
-        run_sd=fake_sd,
-        run_cmd=fake_cmd,
+        "exec.exec", {"cmd": 'echo "a" & echo "b"'}, ctx=_FakeCtx(profile="cautious"), run_sd=run_sd
     )
     assert cautious is not None
     assert cautious["isError"] is True
     assert not called
 
 
-def test_tools_py_wires_run_cmd_into_handle_exec_tool() -> None:
-    """arena/mcp/tools.py passes run_cmd= into handle_exec_tool."""
-    source = (ROOT / "arena" / "mcp" / "tools.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    calls = [
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "handle_exec_tool"
-    ]
-    assert len(calls) == 1
-    kw_names = {kw.arg for kw in calls[0].keywords}
-    assert "run_cmd" in kw_names
+def test_win_cmd_runner_for_handles_non_weakrefable_callable() -> None:
+    """win_cmd_runner_for returns None safely for builtins or non-weakrefable objects."""
+    assert tool_utils.win_cmd_runner_for(print) is None
+    assert tool_utils.win_cmd_runner_for(42) is None
 
 
 def test_run_cmd_in_job_never_passes_shell_keyword_in_ast() -> None:
@@ -354,6 +358,6 @@ def test_real_windows_cmd_in_job_preserves_quotes() -> None:
     assert rc2 == 0
     assert out2.strip() == "yes"
 
-    rc3, out3, _ = job_run.run_cmd_in_job('start "" /b cmd /c "echo started_ok"', 10, kwargs)
+    rc3, out3, _ = job_run.run_cmd_in_job('start "" /b /wait cmd /c "echo started_ok"', 10, kwargs)
     assert rc3 == 0
     assert "started_ok" in out3

@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import subprocess  # nosec B404 -- the one place the MCP tools start the operator's command on Windows
 import tempfile
@@ -86,12 +87,21 @@ def _held(proc: Any, new_job: Callable[[], Any]) -> Any:
     return job
 
 
+_DEFAULT_COMSPEC = r"C:\Windows\System32\cmd.exe"
+
+
+def _is_rooted_windows_path(path: str) -> bool:
+    """True when `path` is an absolute Windows path with a drive letter or UNC root."""
+    drive, _ = ntpath.splitdrive(path)
+    return bool(drive) and ntpath.isabs(path)
+
+
 def _read_captured(out_name: str, err_name: str, code: int | None, decoding: dict[str, Any]) -> tuple[str, str]:
     """Read both capture files; decode leniently when killed at timeout so truncated bytes stay readable."""
     read_as = decoding if code is not None else {**decoding, "errors": "replace"}
     return (
-        _read_back(out_name, read_as),  # nosemgrep: tempfile-without-flush
-        _read_back(err_name, read_as),  # nosemgrep: tempfile-without-flush
+        _read_back(out_name, read_as),  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
+        _read_back(err_name, read_as),  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
     )
 
 
@@ -103,12 +113,14 @@ def windows_cmd_line(cmd: str) -> str:
 
 
 def _comspec() -> str:
-    """Return the system `cmd.exe` path from ComSpec (or SystemRoot fallback) so CWD is never searched."""
+    """Return an absolute `cmd.exe` path from ComSpec (or SystemRoot fallback) so CWD is never searched."""
     env_spec = (os.environ.get("ComSpec") or "").strip()
-    if env_spec:
+    if _is_rooted_windows_path(env_spec):
         return env_spec
-    root = (os.environ.get("SystemRoot") or r"C:\Windows").strip() or r"C:\Windows"
-    return os.path.join(root, "System32", "cmd.exe")
+    root = (os.environ.get("SystemRoot") or "").strip()
+    if _is_rooted_windows_path(root):
+        return ntpath.join(root, "System32", "cmd.exe")
+    return _DEFAULT_COMSPEC
 
 
 def run_cmd_in_job(
@@ -126,19 +138,22 @@ def run_cmd_in_job(
     with tempfile.NamedTemporaryFile() as out, tempfile.NamedTemporaryFile() as err:
         # Passing a single string with shell=False hands `line` straight to CreateProcessW
         # without list2cmdline escaping internal `"` into `\"` (which cmd.exe does not treat as quotes).
-        with subprocess.Popen(  # nosec B603 -- policy-gated exec.exec command  # nosemgrep: dangerous-subprocess-use-audit
-                line, stdout=out, stderr=err, **spawn) as proc:
-            with contextlib.closing(_held(proc, new_job)) as job:
-                code = _outcome(proc, job, timeout)
+        with (
+            subprocess.Popen(  # nosec B603 -- policy-gated exec.exec command  # nosemgrep: dangerous-subprocess-use-audit -- policy-gated exec.exec
+                line, stdout=out, stderr=err, **spawn
+            ) as proc,
+            contextlib.closing(_held(proc, new_job)) as job,
+        ):
+            code = _outcome(proc, job, timeout)
         # Same as run_in_job: the child writes via inherited handles; parent writes nothing to flush.
         written = _read_captured(
-            out.name,  # nosemgrep: tempfile-without-flush
-            err.name,  # nosemgrep: tempfile-without-flush
+            out.name,  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
+            err.name,  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
             code,
             decoding,
         )
     if code is None:
-        raise subprocess.TimeoutExpired(  # nosemgrep: dangerous-subprocess-use-audit
+        raise subprocess.TimeoutExpired(  # nosemgrep: dangerous-subprocess-use-audit -- constructs exception only
             line, timeout, output=written[0], stderr=written[1])
     return code, written[0], written[1]
 
