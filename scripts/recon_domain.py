@@ -20,13 +20,19 @@ def dns_records(domain, rtype):
         return {'error': repr(e)}
 def tls_info(host, port=443):
     try:
-        ctx=ssl.create_default_context()
-        with socket.create_connection((host, port), timeout=8) as sock:
-            with ctx.wrap_socket(sock, server_hostname=host) as s:
-                cert=s.getpeercert()
-                if cert is None:   # no certificate from the peer: reported like every other failure here
-                    raise ssl.SSLError('the peer sent no certificate')
-                return {'version': s.version(), 'cipher': s.cipher(), 'subject': cert.get('subject'), 'issuer': cert.get('issuer'), 'notBefore': cert.get('notBefore'), 'notAfter': cert.get('notAfter')}
+        ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        with socket.create_connection((host, port), timeout=8) as sock, ctx.wrap_socket(
+            sock, server_hostname=host
+        ) as s:
+            cert=s.getpeercert()
+            if cert is None:   # no certificate from the peer: reported like every other failure here
+                raise ssl.SSLError('the peer sent no certificate')
+            return {
+                'version': s.version(), 'cipher': s.cipher(),
+                'subject': cert.get('subject'), 'issuer': cert.get('issuer'),
+                'notBefore': cert.get('notBefore'), 'notAfter': cert.get('notAfter'),
+            }
     except Exception as e:
         return {'error': repr(e)}
 def http_probe(url):

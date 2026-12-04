@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import subprocess  # nosec B404 -- the one place the MCP tools start the operator's command on Windows
 import tempfile
@@ -84,6 +85,77 @@ def _held(proc: Any, new_job: Callable[[], Any]) -> Any:
         job.close()
         raise
     return job
+
+
+_DEFAULT_COMSPEC = r"C:\Windows\System32\cmd.exe"
+
+
+def _is_rooted_windows_path(path: str) -> bool:
+    """True when `path` is an absolute Windows path with a drive letter or UNC root."""
+    drive, _ = ntpath.splitdrive(path)
+    return bool(drive) and ntpath.isabs(path)
+
+
+def _read_captured(out_name: str, err_name: str, code: int | None, decoding: dict[str, Any]) -> tuple[str, str]:
+    """Read both capture files; decode leniently when killed at timeout so truncated bytes stay readable."""
+    read_as = decoding if code is not None else {**decoding, "errors": "replace"}
+    return (
+        _read_back(out_name, read_as),  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
+        _read_back(err_name, read_as),  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
+    )
+
+
+def windows_cmd_line(cmd: str) -> str:
+    """Format an operator command as one `cmd /d /s /c "..."` string without list2cmdline quote escaping (#700)."""
+    if not isinstance(cmd, str) or any(ch in cmd for ch in ("\r", "\n", "\x00")):
+        raise ValueError("cmd must be a single-line string without NUL bytes")
+    return f'cmd /d /s /c "{cmd}"'
+
+
+def _comspec() -> str:
+    """Return an absolute `cmd.exe` path from ComSpec (or SystemRoot fallback) so CWD is never searched."""
+    env_spec = (os.environ.get("ComSpec") or "").strip()
+    if _is_rooted_windows_path(env_spec):
+        return env_spec
+    root = (os.environ.get("SystemRoot") or "").strip()
+    if _is_rooted_windows_path(root):
+        return ntpath.join(root, "System32", "cmd.exe")
+    return _DEFAULT_COMSPEC
+
+
+def run_cmd_in_job(
+    cmd: str, timeout: float, kwargs: dict[str, Any], *,
+    new_job: Callable[[], Any] = win_job.CommandJob.create,
+) -> tuple[int, str, str]:
+    """Run one Windows shell command inside a Job Object with verbatim double quotes (#700)."""
+    line = windows_cmd_line(cmd)
+    spawn = dict(kwargs)
+    if spawn.pop("shell", False):
+        raise ValueError("run_cmd_in_job does not accept shell=True")
+    decoding = {key: spawn.pop(key, None) for key in ("encoding", "errors")}
+    spawn.setdefault("executable", _comspec())
+    spawn["creationflags"] = spawn.get("creationflags", 0) | _CREATE_SUSPENDED
+    with tempfile.NamedTemporaryFile() as out, tempfile.NamedTemporaryFile() as err:
+        # Passing a single string with shell=False hands `line` straight to CreateProcessW
+        # without list2cmdline escaping internal `"` into `\"` (which cmd.exe does not treat as quotes).
+        with (
+            subprocess.Popen(  # nosec B603 -- policy-gated exec.exec command  # nosemgrep: dangerous-subprocess-use-audit -- policy-gated exec.exec
+                line, stdout=out, stderr=err, **spawn
+            ) as proc,
+            contextlib.closing(_held(proc, new_job)) as job,
+        ):
+            code = _outcome(proc, job, timeout)
+        # Same as run_in_job: the child writes via inherited handles; parent writes nothing to flush.
+        written = _read_captured(
+            out.name,  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
+            err.name,  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
+            code,
+            decoding,
+        )
+    if code is None:
+        raise subprocess.TimeoutExpired(  # nosemgrep: dangerous-subprocess-use-audit -- constructs exception only
+            line, timeout, output=written[0], stderr=written[1])
+    return code, written[0], written[1]
 
 
 def run_in_job(
