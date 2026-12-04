@@ -1,0 +1,100 @@
+"""Regression tests for #712: CRLF line endings must send one line break on Windows."""
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from arena.desktop.backends import windows_typing
+from arena.input_helper import helper_server
+
+
+def _record_user32(sent: list[int]) -> Any:
+    """Create a fake user32 recording KEYEVENTF_UNICODE key-down scan codes."""
+
+    class _FakeUser32:
+        def SendInput(self, count: int, events: Any, _size: int) -> int:
+            for idx in range(0, count, 2):
+                sent.append(int(events[idx].u.ki.wScan))
+            return count
+
+    return _FakeUser32()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_units"),
+    [
+        ("one\r\ntwo", [ord(c) for c in "one\ntwo"]),
+        ("a\r\n\r\nb", [ord(c) for c in "a\n\nb"]),
+        ("one\ntwo", [ord(c) for c in "one\ntwo"]),
+        ("lone\rcr", [ord(c) for c in "lone\rcr"]),
+        ("\r\r\n", [0x000D, 0x000A]),
+        ("\r\n", [0x000A]),
+    ],
+)
+def test_windows_typing_collapses_crlf_to_single_lf(text: str, expected_units: list[int]) -> None:
+    """windows_typing.type_text drops CR from CRLF pairs while preserving lone CR and LF."""
+    sent: list[int] = []
+    count = windows_typing.type_text(_record_user32(sent), text, delay_ms=0)
+    assert sent == expected_units
+    assert count == len(expected_units)
+
+
+def test_windows_typing_reports_original_index_for_surrogate_after_crlf() -> None:
+    """Lone surrogate error index reflects caller input before CRLF collapsing."""
+    sent: list[int] = []
+    with pytest.raises(ValueError, match="index 3"):
+        windows_typing.type_text(_record_user32(sent), "a\r\n\ud83d", delay_ms=0)
+    assert sent == []
+
+
+def test_code_units_remains_unmodified_for_crlf() -> None:
+    """code_units stays a raw UTF-16 converter without altering CRLF."""
+    assert windows_typing.code_units("a\r\nb") == [[ord("a")], [0x000D], [0x000A], [ord("b")]]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_units"),
+    [
+        ("one\r\ntwo", [ord(c) for c in "one\ntwo"]),
+        ("a\r\n\r\nb", [ord(c) for c in "a\n\nb"]),
+        ("lone\rcr", [ord(c) for c in "lone\rcr"]),
+        ("\r\r\n", [0x000D, 0x000A]),
+    ],
+)
+def test_helper_do_type_collapses_crlf_to_single_lf(
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    expected_units: list[int],
+) -> None:
+    """helper_server.do_type collapses CRLF to LF and reports normalized sent length."""
+    sent: list[int] = []
+
+    def _fake_send(*events: Any) -> int:
+        for idx in range(0, len(events), 2):
+            sent.append(int(events[idx].ii.ki.wScan))
+        return len(events)
+
+    monkeypatch.setattr(helper_server, "_send_input", _fake_send)
+    res = helper_server.do_type(text, delay_ms=0)
+    assert res == {"ok": True, "action": "type", "length": len(expected_units)}
+    assert sent == expected_units
+
+
+def test_helper_do_type_reports_original_index_for_surrogate_after_crlf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """helper_server.do_type preserves the raw surrogate index on refusal after CRLF."""
+    called = False
+
+    def _boom(*_events: Any) -> int:
+        nonlocal called
+        called = True
+        return 0
+
+    monkeypatch.setattr(helper_server, "_send_input", _boom)
+    res = helper_server.do_type("a\r\n\ud83d", delay_ms=0)
+    assert res["ok"] is False
+    assert "index 3" in res["error"]
+    assert res["length"] == 4
+    assert called is False

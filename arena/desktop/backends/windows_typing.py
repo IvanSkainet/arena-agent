@@ -49,7 +49,10 @@ def _press_and_release(units: list[int]) -> Any:
 
 def type_text(user32: Any, text: str, delay_ms: float = 0, sleep: Callable[[float], None] = time.sleep) -> int:
     """Type the text into the focused window and return the number of characters sent."""
-    characters = code_units(text)
+    # Validate raw input first so lone-surrogate error indices match the caller's string;
+    # then drop CR from CRLF pairs so multi-line edit controls insert one line break (#712).
+    raw_units = code_units(text)
+    characters = code_units(text.replace("\r\n", "\n")) if "\r\n" in text else raw_units
     for index, units in enumerate(characters):
         events = _press_and_release(units)
         taken = user32.SendInput(len(events), events, ctypes.sizeof(INPUT))

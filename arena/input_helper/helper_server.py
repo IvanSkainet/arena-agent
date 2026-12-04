@@ -243,17 +243,19 @@ def do_type(text: str, delay_ms: int = 5) -> dict:
     refused = _half_pair(text)
     if refused:
         return {"ok": False, "action": "type", "typed": 0, "length": len(text), "error": refused}
-    for index, ch in enumerate(text):
+    # Drop CR from CRLF pairs so Windows multi-line controls do not insert two Enter keys (#712).
+    normalized = text.replace("\r\n", "\n")
+    for index, ch in enumerate(normalized):
         raw = ch.encode("utf-16-le")
         units = [int.from_bytes(raw[at:at + 2], "little") for at in range(0, len(raw), 2)]
         events = [_unicode_key(unit, flags) for unit in units for flags in (0, KEYEVENTF_KEYUP)]
         taken = _send_input(*events)
         if taken != len(events):
-            return {"ok": False, "action": "type", "typed": index, "length": len(text),
-                    "error": f"SendInput took {taken} of {len(events)} events at character {index + 1} of {len(text)}"}
+            return {"ok": False, "action": "type", "typed": index, "length": len(normalized),
+                    "error": f"SendInput took {taken} of {len(events)} events at character {index + 1} of {len(normalized)}"}
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
-    return {"ok": True, "action": "type", "length": len(text)}
+    return {"ok": True, "action": "type", "length": len(normalized)}
 
 
 def do_key(name: str, modifiers: list[str] | None = None) -> dict:
