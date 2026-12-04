@@ -23,9 +23,7 @@ def validate_memory_profile(profile: object, *, allow_all: bool = False) -> str 
     if profile is not None and not isinstance(profile, str):
         return "profile must be a string"
     value = (profile or "").strip()
-    if not value:
-        return None
-    if allow_all and value in {ALL_MEMORY_PROFILES, "all", "ALL"}:
+    if not value or (allow_all and value in {ALL_MEMORY_PROFILES, "all", "ALL"}):
         return None
     norm = normalize_memory_profile(value)
     if len(norm) > 120:

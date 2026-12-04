@@ -109,10 +109,10 @@ def test_window_action_rejects_fractional_timeout_before_executing() -> None:
         audit=lambda _evt: None,
     )
     handler = make_desktop_window_action_handler(ctx)  # type: ignore[arg-type]
-    req = _json_request({"action": "minimize", "timeout_ms": "12.5"})
-    resp = asyncio.run(handler(req))
-    assert resp.status == 400
-    assert "timeout_ms" in resp.text
+    for bad_timeout in ("12.5", -1, 45_001):
+        resp = asyncio.run(handler(_json_request({"action": "minimize", "timeout_ms": bad_timeout})))
+        assert resp.status == 400
+        assert "timeout_ms" in (resp.text or "")
     assert desktop_exec.await_count == 0
 
 
