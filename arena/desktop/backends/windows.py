@@ -292,6 +292,7 @@ class ClickCancel:
     """What the caller of a click holds to call it off: once `cancel()` has returned, no press is started (#722)."""
 
     def __init__(self) -> None:
+        """Not cancelled, and nothing being sent."""
         # Re-entrant: the thread that is sending an event may itself be the one that cancels.
         self._lock = threading.RLock()
         self._cancelled = False
