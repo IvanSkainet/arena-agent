@@ -94,10 +94,15 @@ async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, 
     except Exception as exc:
         ctx.record_request(is_error=True, count_request=False)
         return ctx.cors_json_response({"ok": False, "error": f"Windows type failed: {exc}"}, status=500)
-    return ctx.cors_json_response({
+    answer = {
         "ok": True, "text": text, "tool": "user32", "backend": "windows",
         "ensure_latin": asked["ensure_latin"], "layout_switched": False,
-    })
+    }
+    pairs = text.count("\r\n")
+    if pairs:
+        # Each CRLF went as one key, not two (#712); `text` above is what was asked for.
+        answer["crlf_collapsed"] = pairs
+    return ctx.cors_json_response(answer)
 
 
 def make_desktop_input_handlers(ctx: DesktopHandlerContext):

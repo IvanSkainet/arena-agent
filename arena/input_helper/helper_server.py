@@ -235,6 +235,14 @@ def _half_pair(text: str) -> str | None:
     return None
 
 
+def _one_break_per_line_end(text: str) -> tuple[str, dict]:
+    """The text with each CRLF as one LF, and what the answer says about it (#712)."""
+    # An edit control takes CR and LF as an Enter each, so CRLF typed as it is
+    # gives two line breaks. The caller is told how many pairs went as one key.
+    pairs = text.count("\r\n")
+    return text.replace("\r\n", "\n"), ({"crlf_collapsed": pairs} if pairs else {})
+
+
 def do_type(text: str, delay_ms: int = 5) -> dict:
     """Type the text; a character above U+FFFF goes as its surrogate pair (#681)."""
     # Asked about the whole text before the first key: the bridge's own route
@@ -243,19 +251,18 @@ def do_type(text: str, delay_ms: int = 5) -> dict:
     refused = _half_pair(text)
     if refused:
         return {"ok": False, "action": "type", "typed": 0, "length": len(text), "error": refused}
-    # Drop CR from CRLF pairs so Windows multi-line controls do not insert two Enter keys (#712).
-    normalized = text.replace("\r\n", "\n")
+    normalized, told = _one_break_per_line_end(text)
     for index, ch in enumerate(normalized):
         raw = ch.encode("utf-16-le")
         units = [int.from_bytes(raw[at:at + 2], "little") for at in range(0, len(raw), 2)]
         events = [_unicode_key(unit, flags) for unit in units for flags in (0, KEYEVENTF_KEYUP)]
         taken = _send_input(*events)
         if taken != len(events):
-            return {"ok": False, "action": "type", "typed": index, "length": len(normalized),
+            return {"ok": False, "action": "type", "typed": index, "length": len(normalized), **told,
                     "error": f"SendInput took {taken} of {len(events)} events at character {index + 1} of {len(normalized)}"}
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
-    return {"ok": True, "action": "type", "length": len(normalized)}
+    return {"ok": True, "action": "type", "length": len(normalized), **told}
 
 
 def do_key(name: str, modifiers: list[str] | None = None) -> dict:

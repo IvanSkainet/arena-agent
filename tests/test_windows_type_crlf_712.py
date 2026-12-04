@@ -7,6 +7,7 @@ import pytest
 
 from arena.desktop.backends import windows_typing
 from arena.input_helper import helper_server
+from tests.test_desktop_type_unicode_681 import _post, _type_handler
 
 
 def _record_user32(sent: list[int]) -> Any:
@@ -44,7 +45,7 @@ def test_windows_typing_reports_original_index_for_surrogate_after_crlf() -> Non
     """Lone surrogate error index reflects caller input before CRLF collapsing."""
     sent: list[int] = []
     fake_user32 = _record_user32(sent)
-    with pytest.raises(ValueError, match="index 3"):
+    with pytest.raises(ValueError, match=r"at index 3 \(U\+D83D\)"):
         windows_typing.type_text(fake_user32, "a\r\n\ud83d", delay_ms=0)
     assert not sent
 
@@ -61,6 +62,8 @@ def test_code_units_remains_unmodified_for_crlf() -> None:
         ("a\r\n\r\nb", [ord(c) for c in "a\n\nb"]),
         ("lone\rcr", [ord(c) for c in "lone\rcr"]),
         ("\r\r\n", [0x000D, 0x000A]),
+        ("one\ntwo", [ord(c) for c in "one\ntwo"]),
+        ("a\nb\r\nc", [ord(c) for c in "a\nb\nc"]),
     ],
 )
 def test_helper_do_type_collapses_crlf_to_single_lf(
@@ -78,7 +81,8 @@ def test_helper_do_type_collapses_crlf_to_single_lf(
 
     monkeypatch.setattr(helper_server, "_send_input", _fake_send)
     res = helper_server.do_type(text, delay_ms=0)
-    assert res == {"ok": True, "action": "type", "length": len(expected_units)}
+    told = {"crlf_collapsed": text.count("\r\n")} if "\r\n" in text else {}
+    assert res == {"ok": True, "action": "type", "length": len(expected_units), **told}
     assert sent == expected_units
 
 
@@ -96,7 +100,7 @@ def test_helper_do_type_reports_original_index_for_surrogate_after_crlf(
     monkeypatch.setattr(helper_server, "_send_input", _boom)
     res = helper_server.do_type("a\r\n\ud83d", delay_ms=0)
     assert res["ok"] is False
-    assert "index 3" in res["error"]
+    assert "at index 3 (U+D83D)" in res["error"]
     assert res["length"] == 4
     assert called is False
 
@@ -125,5 +129,22 @@ def test_helper_do_type_counts_a_refused_key_in_the_characters_it_sends(monkeypa
 
     monkeypatch.setattr(helper_server, "_send_input", _refuses_third_key)
     res = helper_server.do_type("a\r\nb", delay_ms=0)
-    assert res == {"ok": False, "action": "type", "typed": 2, "length": 3,
+    assert res == {"ok": False, "action": "type", "typed": 2, "length": 3, "crlf_collapsed": 1,
                    "error": "SendInput took 0 of 2 events at character 3 of 3"}
+
+
+@pytest.mark.parametrize(("text", "told"), [
+    ("one\r\ntwo\r\n", {"crlf_collapsed": 2}),
+    ("one\ntwo", {}),
+    ("lone\rcr", {}),
+])
+def test_the_route_says_how_many_crlf_went_as_one_key(monkeypatch: pytest.MonkeyPatch, text: str, told: dict) -> None:
+    """Found by Cubic: the answer echoed the text asked for and did not say it was typed otherwise."""
+    typed: list[tuple] = []
+
+    status, answer = _post(_type_handler(monkeypatch, typed), {"text": text})
+
+    assert status == 200
+    assert answer == {"ok": True, "text": text, "tool": "user32", "backend": "windows",
+                      "ensure_latin": True, "layout_switched": False, **told}
+    assert typed == [("type", text)]
