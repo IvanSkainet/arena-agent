@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import platform
+from collections.abc import Callable
 from typing import Any
 
 from arena.exec.request_shape import unusable_shell_command
@@ -11,7 +12,28 @@ from arena.mcp.tool_utils import text_content
 from arena.security_commands import command_allowlist_reason
 
 
-def handle_exec_tool(name: str, args: dict[str, Any], *, ctx, run_sd) -> dict[str, Any] | None:
+def _run_exec(
+    cmd: str,
+    timeout: Any,
+    run_sd: Callable[..., tuple[int, str, str]],
+    run_cmd: Callable[..., tuple[int, str, str]] | None,
+) -> dict[str, Any]:
+    """Execute a validated command via cmd /d /s /c string on Windows or bash -lc on POSIX (#700)."""
+    if platform.system() == "Windows":
+        if run_cmd is not None:
+            return text_content(exec_answer(run_cmd, cmd, timeout))
+        return text_content(exec_answer(run_sd, ["cmd", "/c", cmd], timeout))
+    return text_content(exec_answer(run_sd, ["bash", "-lc", cmd], timeout))
+
+
+def handle_exec_tool(
+    name: str,
+    args: dict[str, Any],
+    *,
+    ctx: Any,
+    run_sd: Callable[..., tuple[int, str, str]],
+    run_cmd: Callable[..., tuple[int, str, str]] | None = None,
+) -> dict[str, Any] | None:
     # v4.75.0: bare names (ping / echo / exec) removed.
     # The v4.69.0 deprecation window has expired. The
     # dispatcher now accepts only the namespaced exec.*
@@ -51,5 +73,4 @@ def handle_exec_tool(name: str, args: dict[str, Any], *, ctx, run_sd) -> dict[st
         policy_reason = command_allowlist_reason(cmd, fw, ctx.cautious_allow)
         if policy_reason:
             return {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {policy_reason}"}]}
-    shell = ["cmd", "/c"] if platform.system() == "Windows" else ["bash", "-lc"]
-    return text_content(exec_answer(run_sd, [*shell, cmd], args.get("timeout", 60)))
+    return _run_exec(cmd, args.get("timeout", 60), run_sd, run_cmd)

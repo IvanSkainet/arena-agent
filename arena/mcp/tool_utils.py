@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from arena.exec.job_run import run_in_job
+from arena.exec.job_run import run_cmd_in_job, run_in_job
 
 # Decoding options for children we know print UTF-8: our own helper scripts,
 # which force it on their side (see `bin/py_browser.py` and #127).
@@ -163,6 +163,17 @@ def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]
         return p.returncode, p.stdout, p.stderr
 
     return run_sd
+
+
+def make_run_cmd(*, subprocess_kwargs: Callable[[], dict[str, Any]]):
+    """Build the Windows-only `exec.exec` runner that preserves double quotes via `cmd /d /s /c` (#700)."""
+    def run_cmd(cmd: str, timeout: int = 60) -> tuple[int, str, str]:
+        """Run one operator shell command on Windows inside a Job Object without list2cmdline escaping."""
+        if platform.system() != "Windows":
+            raise NotImplementedError("run_cmd is only available on Windows")
+        return run_cmd_in_job(cmd, timeout, subprocess_kwargs())
+
+    return run_cmd
 
 
 def text_content(s: str) -> dict:
