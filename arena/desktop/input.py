@@ -148,23 +148,42 @@ def _wrap_clear_command(tool: str, disp: str, text: str, type_cmd: str) -> str:
     return f"{disp} xdotool key ctrl+a && sleep 0.1 && {tail}"
 
 
+_NO_TYPE_TOOL = MissingTool(
+    "No type tool available (need ydotool, wtype, or xdotool)",
+    ("ydotool", "wtype", "xdotool"),
+)
+
+
+def _wayland_session(env: dict[str, Any]) -> bool:
+    """True when the session is Wayland, where xdotool's X11 events do not reach native windows."""
+    return env.get("session_type") == "wayland" or bool(env.get("wayland"))
+
+
+def _pick_clear_tool(env: dict[str, Any]) -> tuple[str, MissingTool | None]:
+    """Without ydotool, `clear` is xdotool's Ctrl+A, and only in an X11 session (#718)."""
+    if not (env.get("has_wtype") or env.get("has_xdotool")):
+        return "none", _NO_TYPE_TOOL
+    if env.get("has_xdotool") and not _wayland_session(env):
+        return "xdotool", None
+    # Refused, not sent through xdotool: on Wayland its keys go to X11 clients
+    # only, the field keeps its text and the answer would still be `ok: true`.
+    return "none", MissingTool(
+        "clear=True requires ydotool, or xdotool in an X11 session (wtype is not used for clear, xdotool does not reach Wayland windows)",
+        ("ydotool", "xdotool"),
+    )
+
+
 def _pick_type_tool(env: dict[str, Any], *, clear: bool) -> tuple[str, MissingTool | None]:
-    """Select an installed typing tool that supports the requested `clear` option (#718)."""
+    """Select an installed typing tool that can do what was asked, `clear` included (#718)."""
     if env.get("has_ydotool"):
         return "ydotool", None
-    if env.get("has_wtype") and not clear:
+    if clear:
+        return _pick_clear_tool(env)
+    if env.get("has_wtype"):
         return "wtype", None
     if env.get("has_xdotool"):
         return "xdotool", None
-    if env.get("has_wtype"):
-        return "none", MissingTool(
-            "clear=True requires ydotool or xdotool (wtype does not support clear)",
-            ("ydotool", "xdotool"),
-        )
-    return "none", MissingTool(
-        "No type tool available (need ydotool, wtype, or xdotool)",
-        ("ydotool", "wtype", "xdotool"),
-    )
+    return "none", _NO_TYPE_TOOL
 
 
 def build_type_command(*, env: dict[str, Any], text: str, delay: int | float = 50, clear: bool = False) -> tuple[str | None, str, MissingTool | None]:

@@ -185,6 +185,11 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
         if env.get("has_win32_input"):
             return await _windows_type(ctx, text, {"delay": delay, "clear": clear, "ensure_latin": ensure_latin})
 
+        # Before the layout switch: a request that is refused changes nothing on the desktop (#718).
+        cmd, tool, err = build_type_command(env=env, text=text, delay=delay, clear=clear)
+        if err:
+            body_, status = builder_refusal(err)
+            return ctx.cors_json_response(body_, status=status)
         layout_switched = False
         if ensure_latin:
             try:
@@ -192,10 +197,6 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
                 layout_switched = bool(res.get("ok"))
             except Exception:
                 layout_switched = False
-        cmd, tool, err = build_type_command(env=env, text=text, delay=delay, clear=clear)
-        if err:
-            body_, status = builder_refusal(err)
-            return ctx.cors_json_response(body_, status=status)
         result = await ctx.desktop_exec(cmd, timeout=15)
         if not result.get("ok"):
             ctx.record_request(is_error=True, count_request=False)
