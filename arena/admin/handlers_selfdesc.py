@@ -40,7 +40,7 @@ def make_self_handlers(ctx):
         yolo = False
         try:
             from arena.autonomy.yolo import is_yolo
-            yolo = bool(is_yolo())
+            yolo = is_yolo()
         except Exception:
             pass
 

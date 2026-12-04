@@ -16,7 +16,7 @@ from arena.constants import BRIDGE_DIR
 
 async def kwin_window_action_via_script(action: str, target_id: str, *, x=None, y=None, width=None, height=None, desktop_exec) -> dict[str, object]:
     qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
-    if not qdbus or not shutil.which("journalctl") or not str(target_id or "").strip():
+    if not qdbus or not shutil.which("journalctl") or not (target_id or "").strip():
         return {"ok": False, "backend": "kwin_window_action", "error": "kwin scripting unavailable"}
     probe = await desktop_exec(f'{shlex.quote(qdbus)} org.kde.KWin /KWin org.kde.KWin.activeOutputName 2>/dev/null', timeout=3)
     if not probe.get("ok") or not (probe.get("stdout") or "").strip():
@@ -30,7 +30,7 @@ async def kwin_window_action_via_script(action: str, target_id: str, *, x=None, 
     except Exception:
         reports_dir = Path(tempfile.gettempdir())
     fd, path = tempfile.mkstemp(prefix="arena_kwin_action_", suffix=".js", dir=str(reports_dir))
-    spec = {"action": str(action), "target_id": str(target_id), "x": x, "y": y, "width": width, "height": height}
+    spec = {"action": action, "target_id": target_id, "x": x, "y": y, "width": width, "height": height}
     try:
         js = r'''
 function val(o, k, d) { try { var v = o[k]; return (v === undefined || v === null) ? d : v; } catch(e) { return d; } }

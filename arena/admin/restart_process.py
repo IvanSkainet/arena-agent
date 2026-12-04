@@ -78,7 +78,7 @@ def _update_mover_pending(install_root: Path | str | None) -> bool:
     return recorded == os.getpid()
 
 
-def restart_process(*, delay_sec: float = 0.5, force: bool = False,
+def restart_process(*, delay_sec: float = 0.5, force: object = False,
                     install_root: Path | str | None = None,
                     relauncher_prepared: bool = False) -> dict[str, Any]:
     """Best-effort restart of the current Python process.

@@ -11,6 +11,7 @@ different invariant and deliberately not blocked here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 # Exact-match (case-insensitive) denylist. These names choose the binary
@@ -50,7 +51,7 @@ _BLOCKED_ENV_EXACT = frozenset({
 _BLOCKED_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "PASSWORD", "KEY", "CREDENTIAL", "BASH_FUNC_")
 
 
-def filter_caller_env(env_extra: dict[str, Any]) -> dict[str, str]:
+def filter_caller_env(env_extra: Mapping[Any, Any]) -> dict[str, str]:
     """Drop env names a caller must not set on a spawned command.
 
     Everything that survives is stringified; the handlers merge it over

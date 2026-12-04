@@ -24,7 +24,7 @@ def _build_recovery_run(mission: dict[str, Any], latest_run: dict[str, Any], fai
 
 
 def _followup_goal(mission: dict[str, Any], failed_steps: list[dict[str, Any]], reflection: dict[str, Any] | None, provided_goal: str) -> str:
-    goal = str(provided_goal or "").strip()
+    goal = (provided_goal or "").strip()
     if goal:
         return goal
     title = mission.get("title") or mission.get("name") or mission.get("id") or "mission"
@@ -64,15 +64,15 @@ def recover_mission_bundle(
     mission_id: str,
     notes: str = "",
     failed_only: bool = True,
-    step: int | None = None,
-    timeout: int = 180,
+    step: int | float | str | None = None,
+    timeout: int | float | str = 180,
     rerun_now: bool = False,
     compose_followup: bool = False,
     create_followup: bool = False,
     followup_goal: str = "",
     followup_title: str = "",
     followup_mission_id: str = "",
-    max_steps: int = 8,
+    max_steps: int | float | str = 8,
     memory_profile: str | None = None,
     template: str = "",
     overwrite: bool = False,
@@ -81,7 +81,7 @@ def recover_mission_bundle(
     create_sync: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     rerun_sync: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    mission_id = str(mission_id or "").strip()
+    mission_id = (mission_id or "").strip()
     if not mission_id:
         return {"ok": False, "error": "missing mission_id", "status": 400}
     status = get_mission_status(missions_dir, mission_id)
@@ -108,13 +108,13 @@ def recover_mission_bundle(
         suggested_action = "rerun_full_mission"
     elif str(mission.get("state", "")) == "done":
         suggested_action = "followup_or_inspect_report"
-    suggested_rerun = {"mission_id": mission_id, "failed_only": bool(failed_only), "step": effective_step, "timeout": int(timeout or 180)}
+    suggested_rerun = {"mission_id": mission_id, "failed_only": failed_only, "step": effective_step, "timeout": int(timeout or 180)}
     result: dict[str, Any] = {"ok": True, "goal": _recovery_reflection_goal(mission), "mission": mission, "history": {"runs_count": len(history.get("runs") or []), "latest_run": latest_run, "failed_steps": failed_steps, "step_logs": history.get("step_logs") or [], "report_excerpt": report_excerpt}, "recovery": {"notes": notes, "reflection": reflection, "suggested_action": suggested_action, "suggested_rerun": suggested_rerun}}
     if compose_followup or create_followup:
         if compose_sync is None:
             return {"ok": False, "error": "compose_sync unavailable", "status": 500, **result}
         next_goal = _followup_goal(mission, failed_steps, reflection, followup_goal)
-        next_title = str(followup_title or "").strip() or f"Follow-up: {mission.get('title') or mission_id}"
+        next_title = (followup_title or "").strip() or f"Follow-up: {mission.get('title') or mission_id}"
         composed = compose_sync({"goal": next_goal, "context": _followup_context(mission, failed_steps, reflection, report_excerpt), "constraints": list(mission.get("constraints") or []), "max_steps": int(max_steps or 8), "memory_profile": memory_profile or mission.get("memory_profile") or "default", "title": next_title, "template": template or mission.get("template") or ""})
         if composed.get("ok") and isinstance(composed.get("draft"), dict):
             composed["draft"]["lineage"] = build_followup_lineage(mission, origin="recover", recovery=result["recovery"])

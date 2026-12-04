@@ -68,7 +68,7 @@ def publish_mover_marker(install_root: Path, pid: int | None = None) -> Path | N
     """
     marker = Path(install_root) / MOVER_PID_MARKER
     try:
-        marker.write_text(f"{os.getpid() if pid is None else int(pid)}\n",
+        marker.write_text(f"{os.getpid() if pid is None else pid}\n",
                           encoding="utf-8")
     except OSError:
         return None

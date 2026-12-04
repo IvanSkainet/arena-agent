@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from typing import Any
 
 from aiohttp import web
 
@@ -55,7 +56,7 @@ def make_update_handlers(ctx):
             "linux":   "GNU/Linux",
             "darwin":  "macOS",
         }
-        payload = {
+        payload: dict[str, Any] = {
             "ok": True,
             "current": VERSION,
             "repo": _upd._repo(),

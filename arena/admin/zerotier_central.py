@@ -31,6 +31,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -301,10 +302,10 @@ def update_member(
     network_id: str,
     node_id: str,
     *,
-    authorized: bool | None = None,
-    name: str | None = None,
-    description: str | None = None,
-    ip_assignments: list[str] | None = None,
+    authorized: object = None,
+    name: object = None,
+    description: object = None,
+    ip_assignments: Sequence[object] | None = None,
 ) -> dict[str, Any]:
     """POST /network/{nwid}/member/{nodeId} — approve/deny/rename/pin IP.
 

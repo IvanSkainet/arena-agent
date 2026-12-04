@@ -192,7 +192,7 @@ def catalog_missions(
     state: str = "",
     template: str = "",
     query: str = "",
-    has_report: bool | None = None,
+    has_report: object = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -204,9 +204,9 @@ def catalog_missions(
         for path in contained_entries(missions_dir)
         if path.is_dir() and contained_child(path, "mission.json") is not None
     ]
-    state_q = str(state or "").strip().lower()
-    template_q = str(template or "").strip().lower()
-    query_q = str(query or "").strip().lower()
+    state_q = (state or "").strip().lower()
+    template_q = (template or "").strip().lower()
+    query_q = (query or "").strip().lower()
     items: list[dict[str, Any]] = []
     for item in all_items:
         if state_q and str(item.get("state", "")).lower() != state_q:
@@ -221,8 +221,8 @@ def catalog_missions(
                 continue
         items.append(item)
     items.sort(key=lambda item: (str(item.get("last_activity_at", "") or ""), str(item.get("created_at", "") or ""), str(item.get("name", "") or "")), reverse=True)
-    offset = max(0, int(offset or 0))
-    limit = max(1, min(200, int(limit or 50)))
+    offset = max(0, offset or 0)
+    limit = max(1, min(200, limit or 50))
     children_by_parent: dict[str, int] = {}
     for item in all_items:
         parent_id = str(item.get("parent_mission_id") or "").strip()
@@ -231,7 +231,7 @@ def catalog_missions(
     states: dict[str, int] = {}
     templates: dict[str, int] = {}
     for item in items:
-        item["child_count"] = int(children_by_parent.get(mission_item_id(item), 0))
+        item["child_count"] = children_by_parent.get(mission_item_id(item), 0)
         states[item.get("state", "unknown")] = states.get(item.get("state", "unknown"), 0) + 1
         key = item.get("template", "") or "unknown"
         templates[key] = templates.get(key, 0) + 1

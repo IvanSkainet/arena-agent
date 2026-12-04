@@ -11,9 +11,10 @@ import glob
 import json
 import os
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from arena.relay import store
 
@@ -49,7 +50,7 @@ def _lifecycle_update_lock(
     *,
     now: Any = time.monotonic,
     sleep: Any = time.sleep,
-) -> Iterator[None]:
+) -> Generator[None, None, None]:
     """Serialize one claimed message's read-modify-write across processes.
 
     The OS releases an advisory lock when a process exits, so a killed Arena
@@ -142,7 +143,7 @@ def mark_busy(
     current = resume_claimed(root, message_id)
     if current is None:
         raise ValueError(f"claimed relay message is not resumable: {message_id}")
-    normalized_kind = str(kind or "").strip().lower()
+    normalized_kind = (kind or "").strip().lower()
     if normalized_kind not in {"", "message", "turn", "repair"}:
         raise ValueError(f"unsupported relay message kind: {kind}")
     meta_updates = {"kind": normalized_kind} if normalized_kind else None
@@ -151,7 +152,7 @@ def mark_busy(
         message_id,
         lifecycle="busy",
         busy_at=time.time(),
-        claimed_by=str(claimed_by or "")[:128],
+        claimed_by=(claimed_by or "")[:128],
         meta_updates=meta_updates,
     )
 
@@ -194,7 +195,7 @@ def resume_claimed(root: Path, message_id: str = "") -> store.RelayMessage | Non
         if target:
             replied_targets.add(target)
 
-    wanted = str(message_id or "").strip()
+    wanted = (message_id or "").strip()
     if wanted:
         exact = _claimed_message_path(root, wanted)
         candidates = [exact] if exact is not None else []
@@ -307,7 +308,7 @@ def relay_snapshot(root: Path, *, limit: int = 50) -> dict[str, Any]:
     )
     for item in summaries:
         counts[item["lifecycle"]] += 1
-    bounded = summaries[: max(0, min(int(limit), 200))]
+    bounded = summaries[: max(0, min(limit, 200))]
     poll_age = store.agent_poll_age(root)
     return {
         "queued_depth": counts["queued"],

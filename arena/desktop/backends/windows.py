@@ -140,10 +140,10 @@ def virtual_screen_rect() -> tuple[int, int, int, int]:
 # ---------------------------------------------------------------------------
 def capture_screenshot(
     *,
-    region_x: int | None = None,
-    region_y: int | None = None,
-    region_width: int | None = None,
-    region_height: int | None = None,
+    region_x: int | float | str | None = None,
+    region_y: int | float | str | None = None,
+    region_width: int | float | str | None = None,
+    region_height: int | float | str | None = None,
 ) -> bytes:
     """Capture the virtual desktop (or a subregion) and return PNG bytes.
 
@@ -270,7 +270,7 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
     hwnd_p = wt.HWND(hwnd)
     if not user32.IsWindow(hwnd_p):
         return False
-    return bool(user32.SetWindowPos(hwnd_p, wt.HWND(0), int(x), int(y), int(w), int(h), SWP_SHOWWINDOW))
+    return bool(user32.SetWindowPos(hwnd_p, wt.HWND(0), x, y, w, h, SWP_SHOWWINDOW))
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +294,7 @@ _CLICK_EVENTS = {
 }
 
 
-def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
+def click(x: int | float | str, y: int | float | str, *, button: str = "left", double: bool = False) -> None:
     """Send a synthetic mouse click at absolute screen coords (physical pixels); an error and no press if the pointer is not there (#721)."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
@@ -316,7 +316,7 @@ def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None
     _press_and_release(buttons, point, "when the button came up for the second click")
 
 
-def mouse_move(x: int, y: int) -> None:
+def mouse_move(x: int | float | str, y: int | float | str) -> None:
     """Move the cursor to absolute screen coords (physical pixels); `OSError` if it did not get there (#721)."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
@@ -329,7 +329,7 @@ def cursor_position() -> tuple[int, int]:
         raise NotImplementedError("windows backend not available on this platform")
     p = wt.POINT()
     user32.GetCursorPos(ctypes.byref(p))
-    return (int(p.x), int(p.y))
+    return (p.x, p.y)
 
 
 # ---------------------------------------------------------------------------
@@ -396,8 +396,8 @@ def sync_click_and_verify(
         "backend": "windows",
         "tool": "user32",
         "focused_hwnd": focus_hwnd if focused else None,
-        "x": int(x),
-        "y": int(y),
+        "x": x,
+        "y": y,
         "button": button,
         "double": double,
     }

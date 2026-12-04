@@ -22,7 +22,7 @@ import codecs
 import contextlib
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
@@ -51,7 +51,7 @@ def _on_windows() -> bool:
 
 
 @contextlib.contextmanager
-def raw_terminal_input() -> Iterator[bool]:
+def raw_terminal_input() -> Generator[bool, None, None]:
     """Temporarily enable raw VT input for a Windows console.
 
     Yields ``True`` only when the mode change succeeded.  Non-Windows systems
@@ -85,7 +85,7 @@ def raw_terminal_input() -> Iterator[bool]:
         if handle in (None, 0, invalid_handle) or not kernel32.GetConsoleMode(handle, ctypes.byref(original)):
             yield False
             return
-        changed = windows_raw_input_mode(int(original.value))
+        changed = windows_raw_input_mode(original.value)
         if not kernel32.SetConsoleMode(handle, wintypes.DWORD(changed)):
             yield False
             return

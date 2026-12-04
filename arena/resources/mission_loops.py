@@ -82,7 +82,7 @@ def followup_mission_bundle(
     recovery_data = recovery.get("recovery") or {}
     failed_steps = list(history.get("failed_steps") or [])
     next_goal = _followup_goal(mission, failed_steps, recovery_data.get("reflection"), goal)
-    next_title = str(title or "").strip() or f"Follow-up: {mission.get('title') or mission.get('name') or mission.get('id') or 'mission'}"
+    next_title = (title or "").strip() or f"Follow-up: {mission.get('title') or mission.get('name') or mission.get('id') or 'mission'}"
     next_context = _followup_context(mission, failed_steps, recovery_data.get("reflection"), str(history.get("report_excerpt", "") or ""))
     final_constraints = _source_constraints(mission, constraints)
     final_profile = _source_profile(mission, memory_profile)

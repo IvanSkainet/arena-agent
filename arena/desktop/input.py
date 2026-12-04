@@ -98,11 +98,11 @@ def build_click_command(*, env: dict[str, Any], x: int, y: int, button: str = "l
     disp = display_env()
     parts: list[str] = []
     if env.get("has_ydotool"):
-        parts.append(f'ydotool mousemove --absolute {int(x)} {int(y)}')
+        parts.append(f'ydotool mousemove --absolute {x} {y}')
         if activate and has_kdotool:
             parts.append(
-                f'kdotool search --position {int(x)} {int(y)} 2>/dev/null && '
-                f'kdotool activate $(kdotool search --position {int(x)} {int(y)} 2>/dev/null | head -1) 2>/dev/null || true'
+                f'kdotool search --position {x} {y} 2>/dev/null && '
+                f'kdotool activate $(kdotool search --position {x} {y} 2>/dev/null | head -1) 2>/dev/null || true'
             )
         parts.append(f'ydotool click {btn_code}')
         if double:
@@ -111,12 +111,12 @@ def build_click_command(*, env: dict[str, Any], x: int, y: int, button: str = "l
     if env.get("has_xdotool"):
         if activate:
             parts.append(
-                f'{disp} xdotool mousemove {int(x)} {int(y)} && '
+                f'{disp} xdotool mousemove {x} {y} && '
                 f'{disp} xdotool getmouselocation --shell 2>/dev/null | grep WINDOW | cut -d= -f2 | '
                 f'xargs -I{{}} {disp} xdotool windowactivate {{}} 2>/dev/null || true'
             )
         else:
-            parts.append(f'{disp} xdotool mousemove {int(x)} {int(y)}')
+            parts.append(f'{disp} xdotool mousemove {x} {y}')
         click_type = "1" if button == "left" else ("2" if button == "middle" else "3")
         click_opt = "--repeat 2" if double else ""
         parts.append(f'{disp} xdotool click {click_opt} {click_type}')
@@ -219,8 +219,8 @@ def build_mouse_command(*, env: dict[str, Any], x: int, y: int, absolute: bool =
     disp = display_env()
     if env.get("has_ydotool"):
         abs_flag = "--absolute" if absolute else ""
-        return f'ydotool mousemove {abs_flag} {int(x)} {int(y)}', "ydotool", None
+        return f'ydotool mousemove {abs_flag} {x} {y}', "ydotool", None
     if env.get("has_xdotool"):
-        return f'{disp} xdotool {_xdotool_mouse_verb(absolute)} {int(x)} {int(y)}', "xdotool", None
+        return f'{disp} xdotool {_xdotool_mouse_verb(absolute)} {x} {y}', "xdotool", None
     return None, "none", MissingTool(
         "No mouse tool available (need ydotool or xdotool)", ("ydotool", "xdotool"))

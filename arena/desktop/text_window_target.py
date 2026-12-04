@@ -36,7 +36,7 @@ async def resolve_text_window_target(
     ocr_desktop,
     audit_fn=None,
 ) -> dict[str, Any]:
-    query = str(query or "").strip()
+    query = (query or "").strip()
     if not query:
         return {"ok": False, "error": "missing query", "status": 400}
 
@@ -117,7 +117,7 @@ async def resolve_text_window_target(
             area = int(window["geometry"]["width"]) * int(window["geometry"]["height"])
             containing.append((not bool(window.get("active")), area, window))
     containing.sort(key=lambda item: (item[0], item[1]))
-    containing_windows = [window for _, _, window in containing[: max(1, int(max_window_candidates or 5))]]
+    containing_windows = [window for _, _, window in containing[: max(1, max_window_candidates or 5)]]
     target_window = containing_windows[0] if containing_windows else None
     result = {
         **ocr_result,
@@ -128,7 +128,7 @@ async def resolve_text_window_target(
         "window_candidates": containing_windows,
         "filtered_window_count": len(filtered_windows),
         "displays": displays,
-        "crop_active_window": bool(crop_active_window),
+        "crop_active_window": crop_active_window,
         "crop_region": crop_geometry,
         "windows_backend": windows_result.get("tool") or windows_result.get("backend"),
     }

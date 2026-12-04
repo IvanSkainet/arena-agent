@@ -51,4 +51,9 @@ DEFAULT_TIMEOUT = 30
 RECONNECT_ATTEMPTS = 3
 RECONNECT_DELAY = 1
 
-__all__ = [name for name in globals() if not name.startswith("__")]
+__all__ = [
+    "Any", "Callable", "DEFAULT_PORT", "DEFAULT_TIMEOUT", "Dict", "HAS_AIOHTTP", "HAS_WEBSOCKETS", "List",
+    "Optional", "Path", "RECONNECT_ATTEMPTS", "RECONNECT_DELAY", "_websockets_mod", "aiohttp", "annotations",
+    "asyncio", "base64", "itertools", "json", "logger", "logging", "os", "platform", "shutil", "socket", "struct",
+    "subprocess", "sys", "tempfile", "time", "traceback", "urllib",
+]

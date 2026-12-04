@@ -113,7 +113,7 @@ def _choice(body: Mapping[str, Any], kind: str, name: str) -> str:
     value = body.get(name, allowed[0])
     if value not in allowed:
         raise WaitError(f"'{name}' must be one of: {', '.join(allowed)}")
-    return str(value)
+    return value
 
 
 def _region(body: Mapping[str, Any]) -> dict[str, int] | None:
@@ -168,7 +168,7 @@ def plan_wait(body: Mapping[str, Any]) -> WaitPlan:
     if not isinstance(kind, str) or kind not in FIELDS:
         raise WaitError(f"'for' must be one of: {', '.join(FIELDS)}")
     known = _COMMON + FIELDS[kind]
-    unknown = sorted(str(name) for name in body if name not in known)
+    unknown = sorted(name for name in body if name not in known)
     if unknown:
         raise WaitError(f"unknown field(s) for a {kind} wait: {', '.join(unknown)}; it takes: {', '.join(known)}")
     # Numbers go through `body_int`, like every number in a request body (#270): a refusal names the field

@@ -5,7 +5,7 @@ import contextlib
 import errno
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 from arena.private_paths import is_linked_path, pinned_directory
@@ -36,7 +36,7 @@ def _unlock(fd: int) -> None:
 
 
 @contextlib.contextmanager
-def cache_lease(path: Path) -> Iterator[bool]:
+def cache_lease(path: Path) -> Generator[bool, None, None]:
     """Never unlink a lease file: all processes must lock the same inode.
 
     Kernel locks are released on crash. A long valid scan cannot lose its
@@ -49,7 +49,7 @@ def cache_lease(path: Path) -> Iterator[bool]:
 
 
 @contextlib.contextmanager
-def lease_in_directory(path: Path, parent_fd: int | None) -> Iterator[bool]:
+def lease_in_directory(path: Path, parent_fd: int | None) -> Generator[bool, None, None]:
     """Lock a leaf relative to the directory the caller keeps pinned."""
     if parent_fd is None and is_linked_path(path):
         raise OSError("refusing a linked lease")
@@ -73,7 +73,7 @@ def lease_in_directory(path: Path, parent_fd: int | None) -> Iterator[bool]:
 
 
 @contextlib.contextmanager
-def _held_lease(fd: int) -> Iterator[bool]:
+def _held_lease(fd: int) -> Generator[bool, None, None]:
     held = False
     try:
         try:

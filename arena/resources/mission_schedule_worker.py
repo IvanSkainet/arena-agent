@@ -29,7 +29,7 @@ class MissionScheduleWorkerRuntime:
 def make_mission_schedule_worker_runtime(ctx: MissionScheduleWorkerContext) -> MissionScheduleWorkerRuntime:
     state: dict[str, Any] = {
         "enabled": True,
-        "interval_seconds": int(ctx.interval_seconds or 60),
+        "interval_seconds": ctx.interval_seconds or 60,
         "started_at": "",
         "last_tick_at": "",
         "last_ok": None,

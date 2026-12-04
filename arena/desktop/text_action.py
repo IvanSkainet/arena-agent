@@ -61,7 +61,7 @@ async def run_text_action(
     kwin_focus_window,
     audit_fn=None,
 ) -> dict[str, Any]:
-    action = str(action or "resolve").strip().lower()
+    action = (action or "resolve").strip().lower()
     resolved = await resolve_text_window_target(
         query=query,
         display=display,

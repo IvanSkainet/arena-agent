@@ -12,7 +12,7 @@ from arena.handler_params import body_float
 
 
 def _truthy(value: str | None) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 

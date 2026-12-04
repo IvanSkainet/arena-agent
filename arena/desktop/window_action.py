@@ -27,12 +27,12 @@ async def perform_window_action(
     height=None,
     target_display: str = "",
     verify: bool = True,
-    verify_timeout_ms: int = 1000,
+    verify_timeout_ms: int | float | str = 1000,
     desktop_exec,
     detect_env,
     kwin_windows_via_script,
 ) -> dict[str, Any]:
-    action = str(action or "").strip().lower()
+    action = (action or "").strip().lower()
     before_listing = await list_desktop_windows(desktop_exec=desktop_exec, detect_env=detect_env, kwin_windows_via_script=kwin_windows_via_script)
     before = find_window_by_id(list(before_listing.get("windows") or []), target_id)
     env = detect_env()
@@ -48,7 +48,7 @@ async def perform_window_action(
         effective_action = "move_resize"
         x, y, width, height = plan["x"], plan["y"], plan["width"], plan["height"]
 
-    kwin_like_target = str(target_id).startswith("{") and str(target_id).endswith("}")
+    kwin_like_target = target_id.startswith("{") and target_id.endswith("}")
     if kwin_like_target or env.get("session_type") == "wayland":
         backend_detail = await kwin_window_action_via_script(effective_action, target_id, x=x, y=y, width=width, height=height, desktop_exec=desktop_exec)
         if backend_detail.get("ok"):
@@ -225,7 +225,7 @@ def _wmctrl_command(action: str, target_id: str, before: dict[str, Any] | None, 
     # a shell is trusted. Window ids come from a listing rather than the
     # request body today, which is a property of the current callers, not
     # of this string -- the same reasoning that made `delay` injectable.
-    target_id = shlex.quote(str(target_id))
+    target_id = shlex.quote(target_id)
     if action == "minimize":
         return f'{display_env} wmctrl -i -r {target_id} -b add,hidden 2>/dev/null'
     if action == "restore":
@@ -252,7 +252,7 @@ def _wmctrl_command(action: str, target_id: str, before: dict[str, Any] | None, 
 
 
 def _xdotool_command(action: str, target_id: str, before: dict[str, Any] | None, *, x=None, y=None, width=None, height=None, display_env: str) -> str | None:
-    wid = shlex.quote(str(target_id))
+    wid = shlex.quote(target_id)
     if action == "minimize":
         return f'{display_env} xdotool windowminimize {wid} 2>/dev/null'
     if action == "restore":

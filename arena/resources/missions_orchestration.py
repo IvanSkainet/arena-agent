@@ -32,7 +32,7 @@ def propose_mission_bundle(
     create_sync: Callable[[dict[str, Any]], dict[str, Any]],
     run_sync: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
-    goal = str(goal or "").strip()
+    goal = (goal or "").strip()
     if not goal:
         return {"ok": False, "error": "missing goal", "status": 400}
     constraints = constraints or []
