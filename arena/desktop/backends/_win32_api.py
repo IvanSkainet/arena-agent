@@ -150,6 +150,8 @@ if _IS_WINDOWS:
     user32.SetCursorPos.restype = wt.BOOL
     user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
     user32.GetCursorPos.restype = wt.BOOL
+    user32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
+    user32.MonitorFromPoint.restype = wt.HMONITOR
     user32.mouse_event.argtypes = [wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ctypes.c_void_p]
     user32.mouse_event.restype = None
     user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ctypes.c_void_p]

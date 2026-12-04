@@ -19,6 +19,17 @@
 #   and was on the asked point 6.7 to 7.1 ms later every time (54 of 54):
 #   one frame of that screen. So a look that differs is repeated for a few
 #   frames of a slower screen before it counts.
+#
+# Review of #726 added three things. A point that is on no screen is the
+# caller's mistake and is refused before anything moves (`PointNotOnScreen`,
+# which the routes answer with 400); what is left for `OSError` is a pointer
+# the system or a person kept elsewhere. A refused move says where the pointer
+# is. And the looks do not stop at the first press: `require_pointer_stayed`
+# is called before the release and before the second click of two.
+#
+# A look and the event after it are two calls, and the pointer can move
+# between them; no number of looks closes that. What the looks give is that
+# such a click is not reported as made.
 """Put the pointer on a point on Windows, or say where it is instead."""
 from __future__ import annotations
 
@@ -30,6 +41,20 @@ from typing import Any
 #: How many times a look that differs is repeated, and how far apart, before the pointer counts as elsewhere: 50 ms, three frames at 60 Hz.
 SETTLE_LOOKS = 10
 SETTLE_PAUSE_S = 0.005
+#: `MonitorFromPoint`: answer nothing, rather than the nearest screen, for a point that is on none.
+MONITOR_DEFAULTTONULL = 0
+
+
+class PointNotOnScreen(ValueError):
+    """The point asked for is on no screen: nothing was moved and nothing was pressed."""
+
+
+def require_on_a_screen(user32: Any, x: int, y: int) -> None:
+    """Raise `PointNotOnScreen` unless some screen shows (x, y)."""
+    point = wt.POINT(x, y)
+    # A number too large for the system's point is cut to its low bits by ctypes: that would be another point.
+    if (point.x, point.y) != (x, y) or not user32.MonitorFromPoint(point, MONITOR_DEFAULTTONULL):
+        raise PointNotOnScreen(f"the point ({x}, {y}) is on no screen")
 
 
 def pointer_position(user32: Any) -> tuple[int, int]:
@@ -47,10 +72,28 @@ def require_pointer_at(user32: Any, x: int, y: int) -> None:
         raise OSError(f"the pointer is at ({here[0]}, {here[1]}), not at ({x}, {y})")
 
 
+def require_pointer_stayed(user32: Any, point: tuple[int, int], when: str) -> None:
+    """Raise `OSError` unless the pointer is still on `point`; `when` says how far the click had got."""
+    # Only what was seen: where the pointer was at this look. Whether it left before the press
+    # reached the system or after is not known (measured: both happen).
+    here = pointer_position(user32)
+    if here != point:
+        raise OSError(f"the pointer was at ({here[0]}, {here[1]}), not at ({point[0]}, {point[1]}), {when}")
+
+
+def _where_it_is(user32: Any) -> str:
+    try:
+        here = pointer_position(user32)
+    except OSError:
+        return "its position is not available either"
+    return f"it is at ({here[0]}, {here[1]})"
+
+
 def put_pointer(user32: Any, x: int, y: int) -> None:
-    """Move the pointer to (x, y); raise `OSError` unless it is there within a few frames."""
+    """Move the pointer to (x, y); `PointNotOnScreen` if no screen shows it, `OSError` unless it is there within a few frames."""
+    require_on_a_screen(user32, x, y)
     if not user32.SetCursorPos(x, y):
-        raise OSError(f"the system refused to move the pointer to ({x}, {y})")
+        raise OSError(f"the system refused to move the pointer to ({x}, {y}); {_where_it_is(user32)}")
     for _ in range(SETTLE_LOOKS):
         if pointer_position(user32) == (x, y):
             return

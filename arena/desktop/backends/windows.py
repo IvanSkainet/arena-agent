@@ -276,30 +276,44 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
 # ---------------------------------------------------------------------------
 # Mouse input
 # ---------------------------------------------------------------------------
+def _press_and_release(buttons: tuple[int, int], point: tuple[int, int], when: str) -> None:
+    """One press and its release; `OSError` after the release if the pointer was not on `point` just before it (#721)."""
+    down, up = buttons
+    user32.mouse_event(down, 0, 0, 0, None)
+    try:
+        time.sleep(0.03)
+        windows_pointer.require_pointer_stayed(user32, point, when)
+    finally:
+        # Whatever the look found, a button that went down comes up.
+        user32.mouse_event(up, 0, 0, 0, None)
+
+
+_CLICK_EVENTS = {
+    "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+}
+
+
 def click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
-    """Send a synthetic mouse click at absolute screen coords (physical pixels); `OSError` and no press if the pointer is not there (#721)."""
+    """Send a synthetic mouse click at absolute screen coords (physical pixels); an error and no press if the pointer is not there (#721)."""
     if not _IS_WINDOWS:
         raise NotImplementedError("windows backend not available on this platform")
     # #721: no press unless the pointer is on the point, and still on it after
-    # the pause (a hand on the mouse moves it too).
-    windows_pointer.put_pointer(user32, int(x), int(y))
+    # the pause (a hand on the mouse moves it too). The pointer is looked at
+    # again before each later event, and the error says what was sent by then.
+    point = (int(x), int(y))
+    windows_pointer.put_pointer(user32, *point)
     time.sleep(0.03)
-    windows_pointer.require_pointer_at(user32, int(x), int(y))
+    windows_pointer.require_pointer_at(user32, *point)
 
-    down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
-    if button == "right":
-        down, up = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
-    elif button == "middle":
-        down, up = MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP
-
-    user32.mouse_event(down, 0, 0, 0, None)
-    time.sleep(0.03)
-    user32.mouse_event(up, 0, 0, 0, None)
-    if double:
-        time.sleep(0.05)
-        user32.mouse_event(down, 0, 0, 0, None)
-        time.sleep(0.03)
-        user32.mouse_event(up, 0, 0, 0, None)
+    buttons = _CLICK_EVENTS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
+    if not double:
+        _press_and_release(buttons, point, "when the button came up")
+        return
+    _press_and_release(buttons, point, "when the button came up; the second click was not made")
+    time.sleep(0.05)
+    windows_pointer.require_pointer_stayed(user32, point, "after the first click; the second click was not made")
+    _press_and_release(buttons, point, "when the button came up for the second click")
 
 
 def mouse_move(x: int, y: int) -> None:
