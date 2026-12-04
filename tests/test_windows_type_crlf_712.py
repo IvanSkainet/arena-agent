@@ -115,8 +115,9 @@ def test_windows_typing_counts_a_refused_key_in_the_characters_it_sends() -> Non
             self.calls += 1
             return 0 if self.calls == 3 else count
 
+    user32 = _RefusesThirdKey()
     with pytest.raises(OSError, match=r"took 0 of 2 events at character 3 of 3 .*; 2 were typed before it"):
-        windows_typing.type_text(_RefusesThirdKey(), "a\r\nb", delay_ms=0)
+        windows_typing.type_text(user32, "a\r\nb", delay_ms=0)
 
 
 def test_helper_do_type_counts_a_refused_key_in_the_characters_it_sends(monkeypatch: pytest.MonkeyPatch) -> None:
