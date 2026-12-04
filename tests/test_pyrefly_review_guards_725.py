@@ -47,14 +47,20 @@ def test_desktop_input_rejects_bad_coords_and_evil_int_subclass() -> None:
     cmd_click, tool_click, err_click = desktop_input.build_click_command(
         env=env, x=_EvilInt(42), y=7,
     )
-    assert err_click is None and tool_click == "ydotool" and cmd_click is not None
-    assert "42 7" in cmd_click and "PWNED" not in cmd_click
+    assert err_click is None
+    assert tool_click == "ydotool"
+    assert cmd_click is not None
+    assert "42 7" in cmd_click
+    assert "PWNED" not in cmd_click
 
     cmd_mouse, tool_mouse, err_mouse = desktop_input.build_mouse_command(
         env=env, x=3, y=_EvilInt(99),
     )
-    assert err_mouse is None and tool_mouse == "ydotool" and cmd_mouse is not None
-    assert "3 99" in cmd_mouse and "PWNED" not in cmd_mouse
+    assert err_mouse is None
+    assert tool_mouse == "ydotool"
+    assert cmd_mouse is not None
+    assert "3 99" in cmd_mouse
+    assert "PWNED" not in cmd_mouse
 
 
 def test_validate_memory_profile_rejects_non_strings() -> None:

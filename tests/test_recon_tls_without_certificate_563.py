@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import importlib.util
+import ssl
 import sys
 import types
 from pathlib import Path
@@ -39,8 +40,13 @@ class _Peer:
 class _Context:
     def __init__(self, certificate):
         self._certificate = certificate
+        self.minimum_version = None
+        self.version_at_wrap = None
+        self.wrap_calls = 0
 
     def wrap_socket(self, sock, server_hostname):
+        self.wrap_calls += 1
+        self.version_at_wrap = self.minimum_version
         return _Peer(self._certificate)
 
 
@@ -62,8 +68,10 @@ def _load(name: str, monkeypatch):
 
 
 def _connect_to(module, monkeypatch, certificate):
+    ctx = _Context(certificate)
     monkeypatch.setattr(module.socket, "create_connection", lambda address, timeout: _Peer(certificate))
-    monkeypatch.setattr(module.ssl, "create_default_context", lambda: _Context(certificate))
+    monkeypatch.setattr(module.ssl, "create_default_context", lambda: ctx)
+    return ctx
 
 
 @pytest.mark.parametrize("script, function", [("recon_lab", "tls_check"), ("recon_domain", "tls_info")])
@@ -85,3 +93,14 @@ def test_a_certificate_is_still_described(script, function, monkeypatch):
     result = getattr(module, function)("host.example")
     assert "error" not in result, result
     assert (result["subject"], result["version"]) == (certificate["subject"], "TLSv1.3")
+
+
+@pytest.mark.parametrize("script, function", [("recon_lab", "tls_check"), ("recon_domain", "tls_info")])
+def test_tls_minimum_version_is_at_least_1_2(script, function, monkeypatch):
+    """Both recon scripts enforce TLS 1.2+ before wrap_socket (CodeQL #645/#646)."""
+    module = _load(script, monkeypatch)
+    monkeypatch.setattr(module.time, "time", lambda: 1000.0)
+    ctx = _connect_to(module, monkeypatch, None)
+    getattr(module, function)("host.example")
+    assert ctx.wrap_calls == 1
+    assert ctx.version_at_wrap == ssl.TLSVersion.TLSv1_2
