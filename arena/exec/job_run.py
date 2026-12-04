@@ -66,11 +66,21 @@ def _console_pages() -> list[str]:
 _WORD = re.compile(r"[^\W\d_]{2,}")
 
 
+def _is_symbol(ch: str) -> bool:
+    """Beyond ASCII and neither a letter, a digit nor a space."""
+    return ch > "\x7f" and not ch.isalnum() and not ch.isspace()
+
+
+def _is_case_flip(small: str, capital: str) -> bool:
+    """A capital right after a small letter, at least one of them beyond ASCII."""
+    return small.islower() and capital.isupper() and max(small, capital) > "\x7f"
+
+
 def _wordlike(text: str) -> int:
-    """Score a reading of the bytes: letters beyond ASCII that stand in words count for it, symbols and a capital right after a small letter against."""
+    """Score a reading of the bytes: letters beyond ASCII that stand in words count for it, symbols and case flips against."""
     letters = sum(1 for word in _WORD.findall(text) for ch in word if ch > "\x7f")
-    symbols = sum(1 for ch in text if ch > "\x7f" and not ch.isalnum() and not ch.isspace())
-    flips = sum(1 for small, capital in zip(text, text[1:]) if small.islower() and capital.isupper() and max(small, capital) > "\x7f")
+    symbols = sum(1 for ch in text if _is_symbol(ch))
+    flips = sum(1 for pair in zip(text, text[1:]) if _is_case_flip(*pair))
     return letters - symbols - flips
 
 
