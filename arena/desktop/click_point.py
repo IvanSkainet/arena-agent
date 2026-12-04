@@ -44,12 +44,16 @@ _BACKEND_ERRORS = (OSError, ValueError, TypeError, ArithmeticError, RuntimeError
 
 async def _click_windows(click: Click) -> dict[str, Any]:
     from arena.desktop.backends import windows
+    from arena.desktop.backends.windows_pointer import PointNotOnScreen
 
     def press() -> None:
         windows.click(click.x, click.y, button=click.button, double=click.double)
 
     try:
         await asyncio.get_running_loop().run_in_executor(None, press)
+    except PointNotOnScreen as exc:
+        # The caller named a point no screen shows: its mistake, and nothing moved (#721).
+        return {"ok": False, "status": 400, "error": str(exc)}
     except _BACKEND_ERRORS as exc:
         return {"ok": False, "status": 500, "error": f"Windows click failed: {exc}"}
     return {"ok": True, "tool": "user32", "backend": "windows"}
@@ -73,8 +77,8 @@ async def click_point(env: dict[str, Any], click: Click, desktop_exec: Any) -> d
 
 
 def click_failure(ctx: DesktopHandlerContext, done: dict[str, Any]) -> web.Response:
-    """Answer for a click that was not made; a failure, unlike a missing tool, is counted as an error."""
+    """Answer for a click that was not made; a failure or a bad request, unlike a missing tool, is counted as an error."""
     body = {key: value for key, value in done.items() if key != "status"}
-    if done["status"] == 500:
+    if done["status"] in (400, 500):
         ctx.record_request(is_error=True, count_request=False)
     return ctx.cors_json_response(body, status=done["status"])
