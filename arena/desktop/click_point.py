@@ -56,11 +56,9 @@ async def _click_windows(click: Click) -> dict[str, Any]:
     try:
         await asyncio.get_running_loop().run_in_executor(None, press)
     except asyncio.CancelledError:
-        # Signal the worker thread immediately so it aborts before any pending button press (#722).
+        # The thread cannot be stopped, only told: it makes no press it has not made yet (#722).
         cancelled.set()
         raise
-    except windows.ClickCancelled as exc:
-        return {"ok": False, "cancelled": True, "status": 499, "error": str(exc)}
     except PointNotOnScreen as exc:
         # The caller named a point no screen shows: its mistake, and nothing moved (#721).
         return {"ok": False, "status": 400, "error": str(exc)}
