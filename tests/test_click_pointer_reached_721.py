@@ -124,19 +124,19 @@ def test_a_point_outside_the_screen_is_refused_before_anything_moves(screen, ask
     """Windows would put the pointer on `lands` and answer yes; the point is refused before it is asked."""
     with pytest.raises(windows_pointer.PointNotOnScreen, match=rf"^the point \({asked[0]}, {asked[1]}\) is on no screen$"):
         windows.click(*asked)
-    assert screen.seen.presses == [] and screen.seen.asked == [] and screen.seen.slept == []
+    assert (screen.seen.presses, screen.seen.asked, screen.seen.slept) == ([], [], [])
     assert screen.at == (5, 5), f"not moved to {lands}, where Windows would have put it"
     assert screen.seen.screen_asked_with == [0], "asked for nothing, not for the nearest screen"
 
 
 @pytest.mark.parametrize("asked", [(2 ** 64 + 300, 400), (300, 2 ** 64 + 400), (-2 ** 64 + 300, 400), (2 ** 200 + 300, 2 ** 200 + 400)])
 def test_a_number_too_large_for_a_point_is_not_cut_to_a_point_of_the_screen(screen, asked):
-    """ctypes keeps the low bits (32 on Windows, 64 where these tests run): the point would be asked about as (300, 400), which is on the screen."""
+    """A number is cut to its low bits by ctypes (32 on Windows, 64 where these tests run): it would be asked about as (300, 400), a point of the screen."""
     cut = wt.POINT(*asked)
     assert (cut.x, cut.y) == (300, 400), "the stand-in for what Windows does with 2**32 + 300"
     with pytest.raises(windows_pointer.PointNotOnScreen, match="is on no screen"):
         windows.click(*asked)
-    assert screen.seen.presses == [] and screen.seen.asked == []
+    assert (screen.seen.presses, screen.seen.asked) == ([], [])
 
 
 def test_not_being_on_a_screen_is_the_callers_mistake_and_not_a_failure_of_the_system():
@@ -287,13 +287,13 @@ def test_the_edges_of_the_screen_are_points_of_the_screen(screen):
 def test_a_move_on_the_screen_moves_and_presses_nothing(screen):
     windows.mouse_move(700, 800)
     assert screen.at == (700, 800)
-    assert screen.seen.presses == [] and screen.seen.slept == []
+    assert (screen.seen.presses, screen.seen.slept) == ([], [])
 
 
 def test_a_move_to_a_point_outside_the_screen_is_refused_and_moves_nothing(screen):
     with pytest.raises(windows_pointer.PointNotOnScreen, match=r"^the point \(3060, 50\) is on no screen$"):
         windows.mouse_move(3060, 50)
-    assert screen.at == (5, 5) and screen.seen.asked == [] and screen.seen.slept == []
+    assert (screen.at, screen.seen.asked, screen.seen.slept) == ((5, 5), [], [])
 
 
 def test_a_move_to_a_point_the_pointer_is_clipped_away_from_is_an_error(screen):
@@ -318,7 +318,7 @@ def test_a_refused_move_is_an_error(screen):
 
 def test_a_move_cuts_a_fraction_once(screen):
     windows.mouse_move(700.7, 800.2)
-    assert screen.seen.asked == [(700, 800)] and screen.at == (700, 800)
+    assert (screen.seen.asked, screen.at) == ([(700, 800)], (700, 800))
 
 
 def test_the_absolute_move_of_the_mouse_route_goes_through_the_same_check(screen):
@@ -359,7 +359,7 @@ async def _no_shell(_cmd, timeout=None):
 def test_the_click_route_answers_400_for_a_point_on_no_screen(screen):
     done = asyncio.run(click_point({"has_win32_input": True}, Click(3060, 50), _no_shell))
     assert done == {"ok": False, "status": 400, "error": "the point (3060, 50) is on no screen"}
-    assert screen.seen.presses == [] and screen.at == (5, 5)
+    assert (screen.seen.presses, screen.at) == ([], (5, 5))
 
 
 def test_the_click_route_answers_500_with_both_points_for_a_pointer_kept_elsewhere(screen):
@@ -412,7 +412,7 @@ def test_the_mouse_route_answers_400_for_a_point_on_no_screen_and_500_for_a_poin
         500, {"ok": False, "error": "Windows mouse move failed: the pointer is at (790, 545), not at (1531, 545)"})
     assert ctx.counted == [{"is_error": True, "count_request": False}] * 2
     screen.clip = None
-    assert asyncio.run(_windows_mouse(ctx, (700, 800), True))[0] == 200 and screen.at == (700, 800)
+    assert (asyncio.run(_windows_mouse(ctx, (700, 800), True))[0], screen.at) == (200, (700, 800))
 
 
 def test_the_click_route_still_answers_ok_for_a_point_on_the_screen(screen):
