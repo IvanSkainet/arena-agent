@@ -44,7 +44,7 @@ def resolve_missions_dir() -> Path:
 
 
 def _slug(name: str) -> str:
-    n = str(name or "").strip().lower()
+    n = (name or "").strip().lower()
     n = re.sub(r"[^a-zA-Z0-9._-]+", "-", n).strip("-").lower() or "scenario"
     return n
 

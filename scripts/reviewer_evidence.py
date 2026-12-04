@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import sys
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -52,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
             fetch_json=_fetch_json,
             expected_head=args.expected_head,
         )
-    except (EvidenceError, OSError, ValueError, json.JSONDecodeError, urllib.error.URLError) as exc:
+    except (OSError, ValueError) as exc:   # EvidenceError and JSONDecodeError are a ValueError, URLError an OSError
         print(f"reviewer evidence error: {exc}", file=sys.stderr)
         return 2
     text = json.dumps(evidence, ensure_ascii=False, indent=2) + "\n"

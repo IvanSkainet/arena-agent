@@ -1,8 +1,10 @@
 """Memory CLI argument parsing helpers."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 
-def _expand_tags(tokens: list[str]) -> list[str]:
+
+def _expand_tags(tokens: Iterable[object]) -> list[str]:
     tags: list[str] = []
     for token in tokens:
         for part in str(token).split(","):

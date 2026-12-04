@@ -74,7 +74,7 @@ def _resize_max(img, max_size: int | None, steps: list[str]):
 
 
 def _threshold(img, value: int, steps: list[str]):
-    value = max(0, min(255, int(value)))
+    value = max(0, min(255, value))
     steps.append(f"threshold:{value}")
     return img.point(lambda p: 255 if p > value else 0)
 

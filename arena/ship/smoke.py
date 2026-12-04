@@ -30,7 +30,7 @@ def _on_linux() -> bool:
 
 
 def _check(name: str, ok: bool, *, severity: str = "fail", detail: Any = None) -> dict[str, Any]:
-    return {"name": name, "ok": bool(ok), "severity": severity, "detail": detail}
+    return {"name": name, "ok": ok, "severity": severity, "detail": detail}
 
 
 def _safe(name: str, fn):
@@ -148,7 +148,7 @@ def run() -> dict[str, Any]:
     return report
 
 
-def history(limit: int = 20) -> dict[str, Any]:
+def history(limit: int | float | str = 20) -> dict[str, Any]:
     rows = []
     for p in sorted(_record_root().glob("*-ship-smoke.json"), key=lambda x: x.stat().st_mtime, reverse=True)[: max(1, min(int(limit), 100))]:
         try:

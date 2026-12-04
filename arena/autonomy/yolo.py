@@ -64,7 +64,6 @@ def set_yolo(enabled: bool, ack: str | None = None,
 
     Disabling never requires the ack (failing open on the *disable* path would
     be wrong; failing CLOSED on enable is the point)."""
-    enabled = bool(enabled)
     if enabled and ack != YOLO_ACK_TOKEN:
         return {
             "ok": False,

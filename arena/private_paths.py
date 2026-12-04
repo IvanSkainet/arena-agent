@@ -11,7 +11,7 @@ import os
 import secrets
 import stat
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 
@@ -50,7 +50,7 @@ def _windows_components(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def pinned_directory(path: Path) -> Iterator[int | None]:
+def pinned_directory(path: Path) -> Generator[int | None, None, None]:
     absolute = Path(os.path.abspath(path))
     if os.name == "nt":
         _windows_components(absolute)

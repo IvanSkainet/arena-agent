@@ -33,7 +33,7 @@ def _python_exe_for_deps(platform: str, lang: str, resolve_runtime: ResolveFn,
 
 
 def install_python_deps(scratch: Path, platform: str, lang: str, deps: dict[str, Any] | None,
-                        posture: dict[str, Any], timeout: int, *, resolve_runtime: ResolveFn,
+                        posture: dict[str, Any], timeout: float, *, resolve_runtime: ResolveFn,
                         resolve_win32_runtime: ResolveFn, scrub_env: Callable[[], dict[str, str]],
                         trim: TrimFn) -> dict[str, Any]:
     pkgs = (deps or {}).get("python") if isinstance(deps, dict) else None
@@ -67,7 +67,7 @@ def install_python_deps(scratch: Path, platform: str, lang: str, deps: dict[str,
 
 
 def install_node_deps(scratch: Path, lang: str, deps: dict[str, Any] | None,
-                      posture: dict[str, Any], timeout: int, *, resolve_runtime: ResolveFn,
+                      posture: dict[str, Any], timeout: float, *, resolve_runtime: ResolveFn,
                       scrub_env: Callable[[], dict[str, str]], trim: TrimFn) -> dict[str, Any]:
     pkgs = (deps or {}).get("npm") if isinstance(deps, dict) else None
     if not pkgs:
@@ -112,7 +112,7 @@ def go_env_for_scratch(scratch: Path, managed_go_root: Callable[[], str | None],
 
 
 def install_go_deps(scratch: Path, lang: str, deps: dict[str, Any] | None,
-                    posture: dict[str, Any], timeout: int, *, resolve_runtime: ResolveFn,
+                    posture: dict[str, Any], timeout: float, *, resolve_runtime: ResolveFn,
                     managed_go_root: Callable[[], str | None], scrub_env: Callable[[], dict[str, str]],
                     trim: TrimFn) -> dict[str, Any]:
     enabled = (deps or {}).get("go") if isinstance(deps, dict) else None
@@ -140,7 +140,7 @@ def install_go_deps(scratch: Path, lang: str, deps: dict[str, Any] | None,
 
 
 def install_deps(scratch: Path, platform: str, lang: str, deps: dict[str, Any] | None,
-                 posture: dict[str, Any], timeout: int, *, resolve_runtime: ResolveFn,
+                 posture: dict[str, Any], timeout: float, *, resolve_runtime: ResolveFn,
                  resolve_win32_runtime: ResolveFn, managed_go_root: Callable[[], str | None],
                  scrub_env: Callable[[], dict[str, str]], trim: TrimFn) -> dict[str, Any]:
     py = install_python_deps(scratch, platform, lang, deps, posture, timeout,

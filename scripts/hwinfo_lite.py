@@ -2,6 +2,7 @@ import json
 import os
 import platform
 import subprocess
+from typing import Any
 
 
 def get_cim_data(class_name, properties):
@@ -22,7 +23,7 @@ def get_cim_data(class_name, properties):
     return []
 
 def collect_all():
-    info = {
+    info: dict[str, Any] = {
         "os": {
             "name": platform.system(),
             "release": platform.release(),

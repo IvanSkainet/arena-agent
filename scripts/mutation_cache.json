@@ -1,8 +1,8 @@
 {
  "entries": {
   "arena/admin/auto_update_fetch.py": {
-   "fingerprint": "ee758e09a8914e6316bd17982e0c6b411a8a82f588485982c5d610fbd83339f5",
-   "reason": "sweep run 46293759480 on 7207d2d6: 75 killed, 2 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "fa717dd25192806b6617e5882139ffd06636327ee8a48cfbb7a9e2344ea51dae",
+   "reason": "sweep run 47181846707 on 11aa4224: 75 killed, 2 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_auto_update.py",
@@ -15,8 +15,8 @@
    "total": 77
   },
   "arena/admin/bore.py": {
-   "fingerprint": "01d6aa82f2c341bc714d75c0a3d1bc95c5a6336e8e2f322767ea6602d1b8a0e2",
-   "reason": "gate on 7207d2d6, local: 310 killed, 6 ended by timeout",
+   "fingerprint": "3512fe961d8bef5d52af2cc7dc76e8a27147a413b1103f2838e7be31f0e02269",
+   "reason": "sweep run 47181846707 on 11aa4224: 311 killed, 7 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_bore.py",
@@ -26,11 +26,11 @@
     "tests/test_gate_survivors_630.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 316
+   "total": 318
   },
   "arena/admin/browseract.py": {
-   "fingerprint": "5b92bcf23810a52e924028e297cbf1ee77b5a65e807522893275c894040583bc",
-   "reason": "sweep run 46293759480 on 7207d2d6: 193 killed",
+   "fingerprint": "0a5d36abe3055f7f8cea4c98af38ae685c803772a9a2826bb672da07d6853769",
+   "reason": "sweep run 47181846707 on 11aa4224: 193 killed",
    "survived": 0,
    "tests": [
     "tests/test_browser_browse_handlers.py",
@@ -45,8 +45,8 @@
    "total": 193
   },
   "arena/admin/deployment_provenance.py": {
-   "fingerprint": "94200620988152b211df0515914efbff7917b6436738ccfacd998103a5e50fe1",
-   "reason": "sweep run 46293759480 on 7207d2d6: 312 killed",
+   "fingerprint": "29d0f741a00c7038887bc330ab2eb659cb7adce61675cab8409ee5fafe51eed9",
+   "reason": "sweep run 47181846707 on 11aa4224: 312 killed",
    "survived": 0,
    "tests": [
     "tests/test_deployment_provenance.py"
@@ -55,8 +55,8 @@
    "total": 312
   },
   "arena/admin/deployment_tombstones.py": {
-   "fingerprint": "621857d2c7d15403bb21100b05631283df6437b7bc9f863a0288f2d3c901fdc6",
-   "reason": "sweep run 46293759480 on 7207d2d6: 12 killed",
+   "fingerprint": "5fc8bce955cd69c9092d057f188e12323d1d0d4d41db710c05fffe50fe7b0307",
+   "reason": "sweep run 47181846707 on 11aa4224: 12 killed",
    "survived": 0,
    "tests": [
     "tests/test_update_release_tombstones.py"
@@ -65,8 +65,8 @@
    "total": 12
   },
   "arena/admin/handlers_update.py": {
-   "fingerprint": "5c9eb6438cd5ef4612addbc8a1ef7f9efe70958748d6b6be89d633d6e0112d64",
-   "reason": "gate on 9a80f2c0, local: 223 killed",
+   "fingerprint": "ee6d3a20047ff09ace4cf37fa78af10c3fcf482ab62cfdf0cb0e30290a436e8d",
+   "reason": "sweep run 47181846707 on 11aa4224: 223 killed",
    "survived": 0,
    "tests": [
     "tests/test_auto_update_diagnostics_v4_60_14.py",
@@ -82,8 +82,8 @@
    "total": 223
   },
   "arena/admin/tunnel_exposure_policy.py": {
-   "fingerprint": "189ff8c90f55e48aeb690b4458bec08ffe14f1784054584481b77fc38fb8f580",
-   "reason": "sweep run 46293759480 on 7207d2d6: 36 killed",
+   "fingerprint": "ed47c25f7dc147a8421c45d192e2f0d99dd8e778c0214abca841cca1a1a3a4a3",
+   "reason": "sweep run 47181846707 on 11aa4224: 36 killed",
    "survived": 0,
    "tests": [
     "tests/test_tunnel_exposure_policy.py"
@@ -92,8 +92,8 @@
    "total": 36
   },
   "arena/agent_helpers/files.py": {
-   "fingerprint": "422d165a917b79d40e84767506ba11e541402e7a18ef5115b7cc452998dd0c2d",
-   "reason": "gate on 7207d2d6, local: 96 killed",
+   "fingerprint": "6046a427fd238d91aa8cd839ee82d45aa291a0fed60e45ab2662a30376717682",
+   "reason": "sweep run 47181846707 on 11aa4224: 96 killed",
    "survived": 0,
    "tests": [
     "tests/test_agent_helpers_files_parity_v4_169_35.py",
@@ -103,8 +103,8 @@
    "total": 96
   },
   "arena/agentctl_cli/agentctl_memory.py": {
-   "fingerprint": "e16be5709b3ff22b56450af860483fdefbcd55a2ff7d4c206edc9e819a4bab93",
-   "reason": "sweep run 46293759480 on 7207d2d6: 116 killed",
+   "fingerprint": "1963d00d465acc3e6ff3ee519432e8b2611688a3d3672403e348583b93d17ca5",
+   "reason": "sweep run 47181846707 on 11aa4224: 116 killed",
    "survived": 0,
    "tests": [
     "tests/test_agentctl_memory.py",
@@ -114,8 +114,8 @@
    "total": 116
   },
   "arena/agentic/handlers.py": {
-   "fingerprint": "4cddf5a1795b301efb2bf7859724e8bdc873eec0b43056d95d8aa22f25708abf",
-   "reason": "gate on 7207d2d6, local: 56 killed",
+   "fingerprint": "d2e509dc90b80b216a5b9ca272379848d47264bba78c77d90a3243fc5621ee54",
+   "reason": "sweep run 47181846707 on 11aa4224: 56 killed",
    "survived": 0,
    "tests": [
     "tests/test_agentic.py",
@@ -126,8 +126,8 @@
    "total": 56
   },
   "arena/async_lifecycle.py": {
-   "fingerprint": "43314d3f80cc8a1963a99fa51d88204b38de6177781a3df416cf18c8a664f990",
-   "reason": "sweep run 46293759480 on 7207d2d6: 9 killed",
+   "fingerprint": "cb583061848d2d03c971d5f8cebaf228f2b7da2ce5e53c1fef752e73bbf7b39c",
+   "reason": "sweep run 47181846707 on 11aa4224: 9 killed",
    "survived": 0,
    "tests": [
     "tests/test_async_lifecycle.py"
@@ -136,8 +136,8 @@
    "total": 9
   },
   "arena/autonomy/posture_identity.py": {
-   "fingerprint": "10fcda299fc0e44e44d21ed388c75b583a852f8e05196a04a29616d1ea9383a3",
-   "reason": "sweep run 46293759480 on 7207d2d6: 6 killed",
+   "fingerprint": "c4b79134cbed6b018f433e9ff8ea556d7564675d5cb29cb3bace7e3c4d4667de",
+   "reason": "sweep run 47181846707 on 11aa4224: 6 killed",
    "survived": 0,
    "tests": [
     "tests/test_autonomy_posture.py"
@@ -146,8 +146,8 @@
    "total": 6
   },
   "arena/browser/cdp_client/tabs_http.py": {
-   "fingerprint": "f6de779db47446e1c48607fcb5c8ac6c931cb524c9b13689a8a85021bc9e32f6",
-   "reason": "sweep run 46293759480 on 7207d2d6: 49 killed",
+   "fingerprint": "85e8615067cbe329af91f14460b35c8e36846067f08c1a1eea955346a2b18633",
+   "reason": "sweep run 47181846707 on 11aa4224: 49 killed",
    "survived": 0,
    "tests": [
     "tests/test_cdp_tabs_http_parity_v4_169_36.py",
@@ -157,8 +157,8 @@
    "total": 49
   },
   "arena/browser/navigation_policy.py": {
-   "fingerprint": "4b6dfbf5e92cc149311ff98c08aebeba62ad0ddec03b8db9962838dba4b939af",
-   "reason": "sweep run 46293759480 on 7207d2d6: 48 killed",
+   "fingerprint": "c4eb9de1c20d8305cba1e0bbad50edf4fe4e0320cf3bd871d0f6e237e333d61a",
+   "reason": "sweep run 47181846707 on 11aa4224: 48 killed",
    "survived": 0,
    "tests": [
     "tests/test_cdp_navigation_policy.py"
@@ -167,8 +167,8 @@
    "total": 48
   },
   "arena/cognitive_input.py": {
-   "fingerprint": "54aba12f1065061bcafb3a5f594eacb2502277071c0c006986d88de326dbde44",
-   "reason": "sweep run 46293759480 on 7207d2d6: 36 killed",
+   "fingerprint": "a394e6ce0bb2cf7cdad9cfbadfdc0be0e78898de190e57062d01096376b27b31",
+   "reason": "sweep run 47181846707 on 11aa4224: 36 killed",
    "survived": 0,
    "tests": [
     "tests/test_cognitive_input_contract.py"
@@ -177,8 +177,8 @@
    "total": 36
   },
   "arena/desktop/capability.py": {
-   "fingerprint": "a1f605454f29fdb2878703f510679a3d5fbcff23222d90c882896ff5cfecf2f1",
-   "reason": "sweep run 46293759480 on 7207d2d6: 24 killed",
+   "fingerprint": "4202a118c028e129d9e8267242fefb375ea9d0e9e043664cce328a3679b5a1d4",
+   "reason": "sweep run 47181846707 on 11aa4224: 24 killed",
    "survived": 0,
    "tests": [
     "tests/test_windows_desktop_capability.py"
@@ -187,8 +187,8 @@
    "total": 24
   },
   "arena/desktop/frame_compare.py": {
-   "fingerprint": "5868c17f586d36f8951479a3d58f17f33cff3591001c1edb14c2610637467d10",
-   "reason": "sweep run 46293759480 on 7207d2d6: 49 killed",
+   "fingerprint": "07539e76e4798286806f173ee7502053fb241aba75c07d481d409e8b68868e08",
+   "reason": "sweep run 47181846707 on 11aa4224: 49 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
@@ -197,8 +197,8 @@
    "total": 49
   },
   "arena/desktop/tesseract.py": {
-   "fingerprint": "1024bc661274f8e9050daec3363ce0b2a693ba05204e288dec73f3a74b2380d1",
-   "reason": "sweep run 46293759480 on 7207d2d6: 69 killed",
+   "fingerprint": "b0369736c4b4ad6b7db529b2a895c1eb08f4d395473b15e39467a0fda5c67a32",
+   "reason": "sweep run 47181846707 on 11aa4224: 69 killed",
    "survived": 0,
    "tests": [
     "tests/test_tesseract_lookup_619.py"
@@ -207,8 +207,8 @@
    "total": 69
   },
   "arena/desktop/wait.py": {
-   "fingerprint": "88d4c9966e2ab5c30c54d8120416459b5c6764cbf9991bedd945b5360b402013",
-   "reason": "sweep run 46293759480 on 7207d2d6: 199 killed, 2 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "0832d334fa0e3c81e290a2fe580108c000205e8af7fd36fc1527690e6c5840ae",
+   "reason": "sweep run 47181846707 on 11aa4224: 199 killed, 2 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_621.py"
@@ -217,8 +217,8 @@
    "total": 201
   },
   "arena/desktop/wait_handler.py": {
-   "fingerprint": "eb1d1a6a840f981387e231cde6d309a406a128114413cb902e0fb8a810bdf92c",
-   "reason": "gate on 7207d2d6, local: 30 killed",
+   "fingerprint": "5c0d54e86abb4bcd2d72ea054789c3d17ebd29e103b05301c400f06bb92eeea0",
+   "reason": "sweep run 47181846707 on 11aa4224: 30 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_route_621.py"
@@ -227,8 +227,8 @@
    "total": 30
   },
   "arena/desktop/wait_looks.py": {
-   "fingerprint": "0f6a62e08851c2e642c879f733832630f7ef24ea341de53112e94c130f2afd9b",
-   "reason": "sweep run 46293759480 on 7207d2d6: 130 killed",
+   "fingerprint": "8e79437fbf05d1527330642f174be9cf27bc162a16f0ea1a1affde9a73d803e5",
+   "reason": "sweep run 47181846707 on 11aa4224: 130 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
@@ -237,8 +237,8 @@
    "total": 130
   },
   "arena/desktop/wait_schema.py": {
-   "fingerprint": "fac853db54df96b167421011c364ebf4dd4555181d0e1912bcc3af99b63680b7",
-   "reason": "sweep run 46293759480 on 7207d2d6: 102 killed",
+   "fingerprint": "0edd671892e3cd02ea1e425ac4adcee8b4a0b8a3fa282264f60aa813e8ea93ea",
+   "reason": "sweep run 47181846707 on 11aa4224: 102 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_schema_621.py"
@@ -247,8 +247,8 @@
    "total": 102
   },
   "arena/exec/client_lifecycle.py": {
-   "fingerprint": "3a4683e36bac1fd551fd1bd8fc27386b7b74b181c3b807cb6c06e2712187f1c5",
-   "reason": "sweep run 46293759480 on 7207d2d6: 52 killed, 6 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "81377945050279f5dea00ff6d02726f7c02437b6b6b9162ad6d0c60f8f568607",
+   "reason": "sweep run 47181846707 on 11aa4224: 52 killed, 6 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_exec_client_disconnect_v4_169_47.py",
@@ -258,8 +258,8 @@
    "total": 58
   },
   "arena/exec/control_gate.py": {
-   "fingerprint": "5163129626da4409326b03fc5a2d4f4305f928bf03855e4e004f34535b1a1be7",
-   "reason": "sweep run 46293759480 on 7207d2d6: 33 killed",
+   "fingerprint": "c97fa016ef0195d45d7f8a1300bd6c0940896236b147c7881e7381cb791b130d",
+   "reason": "sweep run 47181846707 on 11aa4224: 33 killed",
    "survived": 0,
    "tests": [
     "tests/test_exec_control_gate.py"
@@ -268,8 +268,8 @@
    "total": 33
   },
   "arena/exec/environment.py": {
-   "fingerprint": "a9a937177cf897ddf69b1393a81b1baeaf77c07089209a583b591ea9f0aa3a68",
-   "reason": "sweep run 46293759480 on 7207d2d6: 48 killed",
+   "fingerprint": "daa56c19a75608f3d7aa15c80f471af31dc3f8238987c8c75cc0a4cc9a69c06f",
+   "reason": "sweep run 47181846707 on 11aa4224: 48 killed",
    "survived": 0,
    "tests": [
     "tests/test_exec_env_gate.py"
@@ -278,8 +278,8 @@
    "total": 48
   },
   "arena/exec/interpreters.py": {
-   "fingerprint": "939eb8439d8ad7b4bfd0621e8b7cb5397a956e8435a006cbdb9822e2abbfde2b",
-   "reason": "sweep run 46293759480 on 7207d2d6: 92 killed",
+   "fingerprint": "936bd3d9b180ca26a14fc44b691a8ca785bd3eaa7516381559407c8bb18b4916",
+   "reason": "sweep run 47181846707 on 11aa4224: 92 killed",
    "survived": 0,
    "tests": [
     "tests/test_exec_interpreters_parity_v4_169_37.py",
@@ -290,8 +290,8 @@
    "total": 92
   },
   "arena/files/sandbox.py": {
-   "fingerprint": "dedf940a2a294cbfaea9626bad4a5413bf6c8d8dbd697b3bb5069246eb341115",
-   "reason": "fresh run",
+   "fingerprint": "94729ca05499f3a8d802017b446132d5dec3295ada9e0f35b159cf8633edc564",
+   "reason": "sweep run 47181846707 on 11aa4224: 264 killed",
    "survived": 0,
    "tests": [
     "tests/test_bridge_self_protection.py",
@@ -311,8 +311,8 @@
    "total": 264
   },
   "arena/governance/benchmark_runner.py": {
-   "fingerprint": "fb46d1ec7b7cdfa570cd1500967cbada53821e492fdaa643c088ff51562df37c",
-   "reason": "gate on 7207d2d6, local: 470 killed, 4 killed but slow (mutmut: suspicious), 1 ended by timeout. Run through mutation_gate._run_one with mutmut's limit raised from 1800 s to 9000 s; it took 5402 s.",
+   "fingerprint": "43e3b1efa7f4d03bfc8bcf493a5966c8ec0e0903838cf8649a87dc62496f7828",
+   "reason": "gate on 11aa4224, local: 470 killed, 4 killed but slow (mutmut: suspicious), 1 ended by timeout",
    "survived": 0,
    "tests": [
     "tests/_benchmark_support.py",
@@ -328,8 +328,8 @@
    "total": 475
   },
   "arena/governance/firefox_tree_parity.py": {
-   "fingerprint": "8b54ff43cbc7c3bcc545b2aabe38171879ee14615b719d234694a2afc2348892",
-   "reason": "sweep run 46293759480 on 7207d2d6: 57 killed",
+   "fingerprint": "fcdba7f2b390e9c93780ab60a50213cf0407bf83780770aec7c7f23c59370f3b",
+   "reason": "sweep run 47181846707 on 11aa4224: 57 killed",
    "survived": 0,
    "tests": [
     "tests/test_firefox_extension_parity.py"
@@ -338,8 +338,8 @@
    "total": 57
   },
   "arena/governance/pytest_execution_guard.py": {
-   "fingerprint": "7ce01041a8f85d26ad76d3eb053000cc0d1b3d362e9e93e42620179203dc3e64",
-   "reason": "sweep run 46293759480 on 7207d2d6: 31 killed",
+   "fingerprint": "1ed84921de37c21cf296914eae64debea91e0b175f06f064fd62cae63c2dcde1",
+   "reason": "sweep run 47181846707 on 11aa4224: 31 killed",
    "survived": 0,
    "tests": [
     "tests/test_pytest_execution_guard.py"
@@ -348,8 +348,8 @@
    "total": 31
   },
   "arena/governance/reviewer_evidence.py": {
-   "fingerprint": "40af4c314943adc41ffca90ae37ff55f0a05c72bd024628e0d6c7a025b65cbe7",
-   "reason": "sweep run 46293759480 on 7207d2d6: 217 killed",
+   "fingerprint": "d3c53e1e09424b1d9a871ec390d8bf4b1e81ebdc2e826c6cf5bde4adc900a31e",
+   "reason": "sweep run 47181846707 on 11aa4224: 217 killed",
    "survived": 0,
    "tests": [
     "tests/test_reviewer_evidence.py"
@@ -358,8 +358,8 @@
    "total": 217
   },
   "arena/governance/security_env_inventory.py": {
-   "fingerprint": "79202ab09f984e6b69253c3844e0dace0970db0f84788beb7218079ca2de3453",
-   "reason": "sweep run 46293759480 on 7207d2d6: 90 killed",
+   "fingerprint": "58379e22a131322a588a193f71f8e9a09d163eef90d9e7c2caadc719dc40f835",
+   "reason": "sweep run 47181846707 on 11aa4224: 90 killed",
    "survived": 0,
    "tests": [
     "tests/test_security_env_inventory.py"
@@ -368,8 +368,8 @@
    "total": 90
   },
   "arena/mcp/desktop_refusal.py": {
-   "fingerprint": "d1a35fa64ae3dd7d194301d5bc5d5d3305d565fabe661f61e1421bcc09b2c7de",
-   "reason": "sweep run 46293759480 on 7207d2d6: 31 killed",
+   "fingerprint": "313ef4aedcdc96d8b7a57d1082785437828c2f9fa6d68de6d27927cbceda57ab",
+   "reason": "sweep run 47181846707 on 11aa4224: 31 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_refusals_620.py"
@@ -378,8 +378,8 @@
    "total": 31
   },
   "arena/mcp/tool_desktop_wait.py": {
-   "fingerprint": "3ce2730148e9c6f8774cdf0b9388340c57fdbcdf26b77751b263e1b343589155",
-   "reason": "sweep run 46293759480 on 7207d2d6: 23 killed",
+   "fingerprint": "a1aa2c6c423f1f9fbc0fc8deed9475e5bb30ed7a296f9653927f93844684e0d9",
+   "reason": "sweep run 47181846707 on 11aa4224: 23 killed",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_route_621.py",
@@ -389,8 +389,8 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "8c8bc18cd6525015f7f58ae4c8a3ced78fa1843cae24d23463506bc811217398",
-   "reason": "sweep run 46293759480 on 7207d2d6: 295 killed, 11 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "497db1a1428439083a8fd7084d7fcadc22e562f11535a9adf3883f11d9a61942",
+   "reason": "sweep run 47181846707 on 11aa4224: 295 killed, 11 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
@@ -401,8 +401,8 @@
    "total": 306
   },
   "arena/memory/recall_relevance.py": {
-   "fingerprint": "b23a9d5b6d0b48a9acd9f279cccdfae07949a1916a50595105c34d167ad08581",
-   "reason": "sweep run 46293759480 on 7207d2d6: 40 killed",
+   "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
+   "reason": "sweep run 47181846707 on 11aa4224: 40 killed",
    "survived": 0,
    "tests": [
     "tests/test_memory_recall_relevance.py",
@@ -412,8 +412,8 @@
    "total": 40
   },
   "arena/mobile/apk_paths.py": {
-   "fingerprint": "d3364220fb465e02944ee99a444b71eb63dedc0a2dbb96e46081617e47f8be7c",
-   "reason": "sweep run 46293759480 on 7207d2d6: 63 killed",
+   "fingerprint": "2aff8cc97f0dc29523d6ecba9911b64ee897410679f155a32002e742faa35103",
+   "reason": "sweep run 47181846707 on 11aa4224: 63 killed",
    "survived": 0,
    "tests": [
     "tests/test_mobile_apk_paths_parity_v4_169_37.py",
@@ -424,8 +424,8 @@
    "total": 63
   },
   "arena/mobile/mirror.py": {
-   "fingerprint": "11445b70055836ed3e4cec2c0a52b3ba96446d4080783b134407f481ded30534",
-   "reason": "sweep run 46293759480 on 7207d2d6: 199 killed, 20 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "4a8021977d4edec706ebbebf500a4048ca5d3bc95f3a184ee508e7009a461123",
+   "reason": "sweep run 47181846707 on 11aa4224: 199 killed, 20 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mirror.py",
@@ -437,8 +437,8 @@
    "total": 219
   },
   "arena/observability/live_metrics.py": {
-   "fingerprint": "d790776d4916ab1caa755ab48df4d12260565e53f1c12fbb0a695a8877fe5ad6",
-   "reason": "sweep run 46293759480 on 7207d2d6: 407 killed",
+   "fingerprint": "40bd8686207db1c98054c456ff4b8dc67d118758602474ede4b6d5fc94c0cba9",
+   "reason": "sweep run 47181846707 on 11aa4224: 407 killed",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_live_metrics.py",
@@ -450,8 +450,8 @@
    "total": 407
   },
   "arena/observability/redact.py": {
-   "fingerprint": "cffc82934ea2ea56923ae7dbfec41d9b3139393aa507b52433e2bd2d7930fb44",
-   "reason": "sweep run 46293759480 on 7207d2d6: 95 killed",
+   "fingerprint": "c101acc91f43c0e305c35d1ca6724ce994839efdbf2ccbd2649d13d4b345edaf",
+   "reason": "sweep run 47181846707 on 11aa4224: 95 killed",
    "survived": 0,
    "tests": [
     "tests/test_audit_master_token_redaction.py",
@@ -462,8 +462,8 @@
    "total": 95
   },
   "arena/resources/mission_identifier.py": {
-   "fingerprint": "90c06b8309a13cb6c846534c8611a0b7b9f417260b261f10caadf972a66813fd",
-   "reason": "sweep run 46293759480 on 7207d2d6: 127 killed",
+   "fingerprint": "0480ab0580d3df0375378767ec898ac5310e678cd1eff78d98678a68d77ae603",
+   "reason": "sweep run 47181846707 on 11aa4224: 127 killed",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mission_identifier.py",
@@ -478,8 +478,8 @@
    "total": 127
   },
   "arena/security_http.py": {
-   "fingerprint": "8695460435d2635f6b004938702cbce4a374b3881ac727e16f68bb1573bac530",
-   "reason": "sweep run 46293759480 on 7207d2d6: 92 killed",
+   "fingerprint": "05dfb2acd89aa9f99f6ecfe3c9125e23c4a61cf14c09a0cb33ef4c81cb421194",
+   "reason": "sweep run 47181846707 on 11aa4224: 92 killed",
    "survived": 0,
    "tests": [
     "tests/test_security.py",
@@ -490,8 +490,8 @@
    "total": 92
   },
   "arena/skills/git_source.py": {
-   "fingerprint": "562a6c6c778173e366ad9a68df1b64dc0502f4d10bb977919e517e5d09a355e6",
-   "reason": "sweep run 46293759480 on 7207d2d6: 75 killed",
+   "fingerprint": "f7b6ba9d88268c0a2796e9c62bc438e20205d16dc47a4c3407c659cf61db8173",
+   "reason": "sweep run 47181846707 on 11aa4224: 75 killed",
    "survived": 0,
    "tests": [
     "tests/test_skill_git_source_policy.py"
@@ -500,8 +500,8 @@
    "total": 75
   },
   "arena/workbench/runtime_fetch.py": {
-   "fingerprint": "f3fa9a0e34a34fdc1879d30d40745182872f393e41f7ccf7fb7e743c039561b3",
-   "reason": "sweep run 46293759480 on 7207d2d6: 48 killed, 1 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "caf3b02ae5194011546f24b1277ccb5aa1baf1ff0b0e52340ae44a2b57c5d915",
+   "reason": "sweep run 47181846707 on 11aa4224: 48 killed, 1 counted as neither (mutmut: suspicious or timeout)",
    "survived": 0,
    "tests": [
     "tests/test_workbench_runtime_downloads.py",
@@ -511,8 +511,8 @@
    "total": 49
   },
   "scripts/release_version_contract.py": {
-   "fingerprint": "d4dff01e1a9ff655104fe7e10faa95709f83a6417c1330bbc1df555261b1ada3",
-   "reason": "sweep run 46293759480 on 7207d2d6: 7 killed",
+   "fingerprint": "eb633046c2498db6ca0f5f5b6bfdfbc51d8ae8f70d311f806304eba65307c9d4",
+   "reason": "sweep run 47181846707 on 11aa4224: 7 killed",
    "survived": 0,
    "tests": [
     "tests/test_release_version_monotonic.py"
@@ -521,8 +521,8 @@
    "total": 7
   },
   "scripts/test_import_failopen_guard.py": {
-   "fingerprint": "0a0bf88f3874f0081af1831c8f28b8c0cc6d0a36a0e4eacee6624d58b1c8358c",
-   "reason": "sweep run 46293759480 on 7207d2d6: 94 killed",
+   "fingerprint": "8d2ceaf0b321d5988e543b0ec890322e10667557e263f972dc6522e53975bbe3",
+   "reason": "sweep run 47181846707 on 11aa4224: 94 killed",
    "survived": 0,
    "tests": [
     "tests/test_import_failopen_guard.py"
@@ -531,8 +531,8 @@
    "total": 94
   },
   "scripts/update_log_timestamp.py": {
-   "fingerprint": "0f56486b5799234384ff11bc15660789cbcab606df3a1590dd54694f6cedf8fa",
-   "reason": "sweep run 46293759480 on 7207d2d6: 15 killed",
+   "fingerprint": "bc74c3546582be8bd4a61d81b767d1c489d380f6e7c7ce3be218ef2f73ecc92a",
+   "reason": "sweep run 47181846707 on 11aa4224: 15 killed",
    "survived": 0,
    "tests": [
     "tests/test_inspect_update_log.py"

@@ -5,12 +5,12 @@ DEFAULT_MEMORY_PROFILE = "default"
 ALL_MEMORY_PROFILES = "*"
 
 
-def normalize_memory_profile(profile: str | None) -> str:
+def normalize_memory_profile(profile: object) -> str:
     value = str(profile or DEFAULT_MEMORY_PROFILE).strip()
     return value or DEFAULT_MEMORY_PROFILE
 
 
-def normalize_memory_profile_filter(profile: str | None) -> str | None:
+def normalize_memory_profile_filter(profile: object) -> str | None:
     value = str(profile or "").strip()
     if not value:
         return DEFAULT_MEMORY_PROFILE
@@ -19,7 +19,7 @@ def normalize_memory_profile_filter(profile: str | None) -> str | None:
     return normalize_memory_profile(value)
 
 
-def validate_memory_profile(profile: str | None, *, allow_all: bool = False) -> str | None:
+def validate_memory_profile(profile: object, *, allow_all: bool = False) -> str | None:
     value = str(profile or "").strip()
     if not value:
         return None

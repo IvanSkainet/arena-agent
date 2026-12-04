@@ -60,7 +60,7 @@ def preflight(serial: str | None = None) -> dict[str, Any]:
             "lock_boundary": "Do not unlock or bypass PIN/biometric boundaries automatically; observer confirmation is required."}
 
 
-def reconnect(serial: str | None = None, host: str | None = None, port: int | None = None,
+def reconnect(serial: str | None = None, host: str | None = None, port: int | float | str | None = None,
               alias: str | None = None) -> dict[str, Any]:
     if alias and not host:
         parsed = _transport.parse_hostport(alias)

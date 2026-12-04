@@ -131,7 +131,7 @@ def make_system_handlers(ctx: SystemHandlerContext) -> SystemHandlers:
             probe = getattr(ctx, "check_auth", None)
             if probe is not None:
                 try:
-                    authed_caller = bool(probe(request))
+                    authed_caller = probe(request)
                 except Exception:
                     # An auth probe that blows up must not upgrade the
                     # caller's privileges, and must not 500 a public route.

@@ -92,7 +92,7 @@ _TRUSTED_HOSTS = {
 }
 
 
-def classify_tool_risk(tool: str) -> str:
+def classify_tool_risk(tool: object) -> str:
     name = str(tool or "").strip()
     if any(name.startswith(prefix) for prefix in _DANGEROUS_PREFIXES) or name in _DANGEROUS_TOOLS:
         return "dangerous"
@@ -113,7 +113,7 @@ def classify_tool_risk(tool: str) -> str:
 
 
 
-def _site_url(origin: str = "", url: str = "") -> ParseResult | None:
+def _site_url(origin: object = "", url: object = "") -> ParseResult | None:
     raw = str(origin or url or "").strip()
     if not raw:
         return None

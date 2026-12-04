@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import SupportsInt
 
 COMMAND = "python3 scripts/mutation_runner.py"
 
@@ -34,7 +35,7 @@ GATE = COMMAND + ' -x -q -o addopts="" -p no:randomly'
 SWEEP = COMMAND + " -x -q --no-cov -p no:randomly"
 
 
-def exit_code(pytest_code: int) -> int:
+def exit_code(pytest_code: SupportsInt) -> int:
     """0 when pytest passed, 1 for everything else."""
     return 0 if int(pytest_code) == 0 else 1
 

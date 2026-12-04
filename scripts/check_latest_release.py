@@ -74,7 +74,7 @@ def _fetch_via_redirect(repo: str) -> str | None:
         # nosemgrep: dynamic-urllib-use-detected -- fixed prefix, no user input
         with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:  # nosec B310
             final = resp.geturl()
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ConnectionError):
+    except (urllib.error.URLError, TimeoutError, ConnectionError):   # HTTPError is a URLError
         return None
     m = re.search(r"/releases/tag/v?([\d.]+[A-Za-z0-9.\-]*)/?$", final)
     if not m:

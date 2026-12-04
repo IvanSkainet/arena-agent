@@ -48,8 +48,8 @@ _MOBILE_ENDPOINTS: tuple[str, ...] = (
 def build_capabilities(
     *,
     version: str,
-    cdp_module_available: bool,
-    cdp_connected: bool,
+    cdp_module_available: object,
+    cdp_connected: object,
     desktop_env: dict[str, Any] | None,
     service_info_fn: Callable[[], dict[str, Any]],
     sys_svc_fn: Callable[[], dict[str, Any]],

@@ -85,7 +85,7 @@ def _try_connect(host: str, port: int, *, timeout: int = 8) -> tuple[bool, str]:
 
 
 def enable_tcp(serial: str, *,
-               port: int = DEFAULT_TCP_PORT,
+               port: int | float | str = DEFAULT_TCP_PORT,
                host: str | None = None) -> dict[str, Any]:
     """Put the USB-connected phone into TCP/IP mode and register the
     wireless address as a fallback transport.

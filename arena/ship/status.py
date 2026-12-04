@@ -261,7 +261,7 @@ def status() -> dict[str, Any]:
 
 
 def _check(name: str, ok: bool, *, severity: str = "fail", detail: str = "") -> dict[str, Any]:
-    return {"name": name, "ok": bool(ok), "severity": severity, "detail": detail}
+    return {"name": name, "ok": ok, "severity": severity, "detail": detail}
 
 
 def preflight() -> dict[str, Any]:

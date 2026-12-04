@@ -89,7 +89,7 @@ def append_note(note: str) -> None:
     """
     existing = read_checkpoint() or {}
     notes = list(existing.get("notes") or [])
-    notes.append(str(note))
+    notes.append(note)
     existing["notes"] = notes
     write_checkpoint(existing)
 

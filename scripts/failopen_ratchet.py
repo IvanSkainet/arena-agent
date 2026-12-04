@@ -64,31 +64,31 @@ REFUSAL_WORDS = (
 # safe -- "it is just an optional header" is a reason; "it looks fine" is
 # not. Keys are "<path>:<line>:<shape>" so a line moving forces a re-read.
 ALLOWLIST: dict[str, str] = {
-    "arena/admin/zerotier_central.py:170:gated-refusal": (
+    "arena/admin/zerotier_central.py:171:gated-refusal": (
         "Transport failure vs HTTP error, in the ZeroTier Central client. The token is already mandatory a few lines above (`if not token: return _no_token_response()`) and a non-2xx status is refused by the next branch, so this pair only chooses WHICH error to report. Eight call sites share the shape."
     ),
-    "arena/admin/zerotier_central.py:196:gated-refusal": (
+    "arena/admin/zerotier_central.py:197:gated-refusal": (
         "Transport failure vs HTTP error, in the ZeroTier Central client. The token is already mandatory a few lines above (`if not token: return _no_token_response()`) and a non-2xx status is refused by the next branch, so this pair only chooses WHICH error to report. Eight call sites share the shape."
     ),
-    "arena/admin/zerotier_central.py:236:gated-refusal": (
+    "arena/admin/zerotier_central.py:237:gated-refusal": (
         "Transport failure vs HTTP error, in the ZeroTier Central client. The token is already mandatory a few lines above (`if not token: return _no_token_response()`) and a non-2xx status is refused by the next branch, so this pair only chooses WHICH error to report. Eight call sites share the shape."
     ),
-    "arena/admin/zerotier_central.py:260:gated-refusal": (
+    "arena/admin/zerotier_central.py:261:gated-refusal": (
         "Transport failure vs HTTP error, in the ZeroTier Central client. The token is already mandatory a few lines above (`if not token: return _no_token_response()`) and a non-2xx status is refused by the next branch, so this pair only chooses WHICH error to report. Eight call sites share the shape."
     ),
-    "arena/admin/zerotier_central.py:283:gated-refusal": (
+    "arena/admin/zerotier_central.py:284:gated-refusal": (
         "Transport failure vs HTTP error, in the ZeroTier Central client. The token is already mandatory a few lines above (`if not token: return _no_token_response()`) and a non-2xx status is refused by the next branch, so this pair only chooses WHICH error to report. Eight call sites share the shape."
     ),
-    "arena/admin/zerotier_central.py:346:gated-refusal": (
+    "arena/admin/zerotier_central.py:347:gated-refusal": (
         "Transport failure vs HTTP error, in the ZeroTier Central client. The token is already mandatory a few lines above (`if not token: return _no_token_response()`) and a non-2xx status is refused by the next branch, so this pair only chooses WHICH error to report. Eight call sites share the shape."
     ),
-    "arena/admin/zerotier_central.py:379:gated-refusal": (
+    "arena/admin/zerotier_central.py:380:gated-refusal": (
         "`err and status == 0` distinguishes a transport failure from an "
         "HTTP error. The token itself is already required above "
         "(`if not token: return _no_token_response()`), and a non-2xx "
         "status is refused by the next branch either way."
     ),
-    "arena/admin/zerotier_central.py:403:gated-refusal": (
+    "arena/admin/zerotier_central.py:404:gated-refusal": (
         "Same shape, same function family: the token check precedes it and "
         "_ok_status() refuses everything this branch lets through."
     ),
@@ -101,7 +101,7 @@ ALLOWLIST: dict[str, str] = {
         "users configured means 'nobody has a per-user token', not "
         "'everybody is allowed'."
     ),
-    "arena/autonomy/yolo.py:68:gated-refusal": (
+    "arena/autonomy/yolo.py:67:gated-refusal": (
         "Deliberate and documented in the docstring: enabling YOLO requires "
         "the ack token, DISABLING never does. Failing closed on the disable "
         "path would strand an operator with auto-approve stuck on."

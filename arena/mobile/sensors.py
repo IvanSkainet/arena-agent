@@ -113,7 +113,7 @@ def list_sensors(
     serial: str,
     *,
     include_recent_events: bool = True,
-    events_per_sensor: int = 1,
+    events_per_sensor: int | float | str = 1,
 ) -> dict[str, Any]:
     """Return every hardware sensor + optional recent-values readout.
 
