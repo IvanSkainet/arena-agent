@@ -46,11 +46,18 @@ async def _click_windows(click: Click) -> dict[str, Any]:
     from arena.desktop.backends import windows
     from arena.desktop.backends.windows_pointer import PointNotOnScreen
 
+    cancel = windows.ClickCancel()
+
     def press() -> None:
-        windows.click(click.x, click.y, button=click.button, double=click.double)
+        with windows.click_cancel_scope(cancel):
+            windows.click(click.x, click.y, button=click.button, double=click.double)
 
     try:
         await asyncio.get_running_loop().run_in_executor(None, press)
+    except asyncio.CancelledError:
+        # The thread cannot be stopped, only told: once this returns it starts no press (#722).
+        cancel.cancel()
+        raise
     except PointNotOnScreen as exc:
         # The caller named a point no screen shows: its mistake, and nothing moved (#721).
         return {"ok": False, "status": 400, "error": str(exc)}
