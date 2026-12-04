@@ -169,8 +169,7 @@ def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]
             # descendant holds the pipe (#677).
             return run_in_job(argv, timeout, kw)
         sd = os.path.join(bin_dir, "sd-exec")
-        # This is the exec tool: to run the caller's command is what it is for. A list, no shell.
-        p = subprocess.run([sd, "--timeout", str(timeout), "--"] + argv,  # nosec B603
+        p = subprocess.run([sd, "--timeout", str(timeout), "--"] + argv,
                            capture_output=True, text=True, timeout=timeout + 10, **kw)
         return p.returncode, p.stdout, p.stderr
 
