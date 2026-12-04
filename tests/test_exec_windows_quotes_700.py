@@ -164,7 +164,7 @@ def test_run_cmd_in_job_rejects_relative_or_empty_comspec(
     monkeypatch: pytest.MonkeyPatch,
     bad_comspec: str,
 ) -> None:
-    """Relative or empty ComSpec falls back to rooted %SystemRoot%\\System32\\cmd.exe."""
+    r"""Relative or empty ComSpec falls back to rooted %SystemRoot%\System32\cmd.exe."""
     monkeypatch.setenv("ComSpec", bad_comspec)
     monkeypatch.setenv("SystemRoot", r"D:\Win")
     calls = _install_fake_popen(monkeypatch, outcomes=[0])
