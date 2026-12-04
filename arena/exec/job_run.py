@@ -19,12 +19,11 @@
 # when the last holder does.
 from __future__ import annotations
 
-import codecs
 import contextlib
-import ctypes
 import locale
 import ntpath
 import os
+import re
 import subprocess  # nosec B404 -- the one place the MCP tools start the operator's command on Windows
 import tempfile
 from collections.abc import Callable
@@ -38,30 +37,55 @@ _CREATE_SUSPENDED = 0x00000004
 _AFTER_KILL_SECONDS = 10
 
 
-def _windows_oem_encoding() -> str:
-    """Return the active Windows OEM console code page name (for example `cp866`) (#676)."""
-    windll = getattr(ctypes, "windll", None)
-    if windll is not None:
-        try:
-            cp = int(windll.kernel32.GetOEMCP())
-            if cp > 0:
-                name = f"cp{cp}"
-                codecs.lookup(name)
-                return name
-        except (AttributeError, LookupError, OSError, TypeError, ValueError):
-            pass
-    try:
-        codecs.lookup("oem")
-        return "oem"
-    except LookupError:
-        return locale.getpreferredencoding(False)
+# What a strict UTF-8 decode says when the bytes end inside a character.
+_CUT_MID_CHARACTER = "unexpected end of data"
+# How much of the output is looked at to tell one code page from another.
+_PAGE_SAMPLE_BYTES = 65536
 
 
-def _default_console_encoding() -> str:
-    """Return the fallback codec for Windows OEM console output or POSIX locale encoding."""
-    if os.name == "nt":
-        return _windows_oem_encoding()
-    return locale.getpreferredencoding(False)
+def _on_windows() -> bool:
+    """True on Windows; the one place this module asks, so a test replaces this and not `os.name`."""
+    return os.name == "nt"
+
+
+# A command started without a console window does not write in one code page.
+# Measured on a Russian Windows 10 (#676): `cmd` built-ins, `where` and
+# PowerShell errors arrive in the OEM page (cp866), a Python child in the ANSI
+# page (cp1251), a program that sets UTF-8 itself in UTF-8. `mbcs` and `oem`
+# are Python's names for whichever two pages this system has.
+def _console_pages() -> list[str]:
+    """Code pages to try on output that is not UTF-8: ANSI first, then OEM; off Windows the locale's."""
+    if _on_windows():
+        return ["mbcs", "oem"]
+    return [locale.getpreferredencoding(False)]
+
+
+# Two letters or more. One letter between digits is what the wrong page makes
+# of the no-break space `dir` and `tasklist` put inside a number, a few hundred
+# times in one listing.
+_WORD = re.compile(r"[^\W\d_]{2,}")
+
+
+def _wordlike(text: str) -> int:
+    """Score a reading of the bytes: letters beyond ASCII that stand in words count for it, symbols and a capital right after a small letter against."""
+    letters = sum(1 for word in _WORD.findall(text) for ch in word if ch > "\x7f")
+    symbols = sum(1 for ch in text if ch > "\x7f" and not ch.isalnum() and not ch.isspace())
+    flips = sum(1 for small, capital in zip(text, text[1:]) if small.islower() and capital.isupper() and max(small, capital) > "\x7f")
+    return letters - symbols - flips
+
+
+# The wrong page turns words into box-drawing, punctuation and letters of
+# mixed case; the right one into words. The first page wins a tie, and ANSI is
+# first because OEM text read as ANSI is the reading that gives itself away. A
+# guess all the same: one short word in small letters can read as a word in
+# both pages, the lines `tree` draws read as capital letters in the ANSI page,
+# and output in two pages at once has no right reading. `encoding` in the
+# request is for those.
+def _read_as_likeliest_page(raw: bytes, pages: list[str]) -> str:
+    """Decode with the page whose reading of the first bytes looks most like words."""
+    sample = raw[:_PAGE_SAMPLE_BYTES]
+    page = max(pages, key=lambda name: _wordlike(sample.decode(name, "replace")))
+    return raw.decode(page, "replace")
 
 
 def _normalize_newlines(text: str) -> str:
@@ -76,14 +100,18 @@ def decode_captured_bytes(
     *,
     fallback_encoding: str | None = None,
 ) -> str:
-    """Decode subprocess capture bytes: explicit codec, or strict UTF-8 then OEM console page (#676)."""
+    """Decode what a command wrote: the codec asked for, else UTF-8, else the likeliest console page (#676)."""
     if encoding is not None:
         return _normalize_newlines(raw.decode(encoding, errors or "strict"))
     try:
         return _normalize_newlines(raw.decode("utf-8", "strict"))
-    except UnicodeDecodeError:
-        codec = fallback_encoding or _default_console_encoding()
-        return _normalize_newlines(raw.decode(codec, errors or "replace"))
+    except UnicodeDecodeError as exc:
+        if exc.reason == _CUT_MID_CHARACTER:
+            # UTF-8 up to a last character that is cut short (a command killed at its
+            # timeout): still UTF-8. Another code page fails earlier, with another reason.
+            return _normalize_newlines(raw.decode("utf-8", "replace"))
+    pages = [fallback_encoding] if fallback_encoding else _console_pages()
+    return _normalize_newlines(_read_as_likeliest_page(raw, pages))
 
 
 def _read_back(path: str, decoding: dict[str, Any]) -> str:

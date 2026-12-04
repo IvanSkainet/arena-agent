@@ -38,6 +38,9 @@ def _rejection_error(cmd: Any, ctx: Any) -> str | None:
     return None
 
 
+_ENCODING_PROBE = bytes(range(256))
+
+
 def _validated_encoding(raw: Any) -> tuple[str | None, str | None]:
     """Validate optional `encoding` parameter for `exec.exec` (#676)."""
     if raw is None:
@@ -49,6 +52,12 @@ def _validated_encoding(raw: Any) -> tuple[str | None, str | None]:
         codecs.lookup(name)
     except LookupError:
         return None, f"ERROR: unknown 'encoding': {name}"
+    try:
+        # `hex`, `rot13`, `idna`, `undefined` are codecs too, and fail on the output of a command
+        # that has already run. Refused here, before it runs.
+        _ENCODING_PROBE.decode(name, "replace")
+    except (LookupError, UnicodeError):
+        return None, f"ERROR: 'encoding' cannot decode command output: {name}"
     return name, None
 
 
