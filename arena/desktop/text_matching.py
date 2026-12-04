@@ -102,7 +102,7 @@ def find_text_matches(
     words: list[dict[str, Any]],
     query: str,
     *,
-    max_results: int | float | str = 20,
+    max_results: int = 20,
     prefer_active_window: object = False,
     within_active_window: object = False,
     active_window_geometry: Any = None,
@@ -159,7 +159,7 @@ def find_text_matches(
         ),
         reverse=True,
     )
-    return matches[:max(1, int(max_results or 20))]
+    return matches[:max(1, max_results or 20)]
 
 
 __all__ = [

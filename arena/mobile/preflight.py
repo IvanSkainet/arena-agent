@@ -60,18 +60,19 @@ def preflight(serial: str | None = None) -> dict[str, Any]:
             "lock_boundary": "Do not unlock or bypass PIN/biometric boundaries automatically; observer confirmation is required."}
 
 
-def reconnect(serial: str | None = None, host: str | None = None, port: int | float | str | None = None,
+def reconnect(serial: str | None = None, host: str | None = None, port: int | None = None,
               alias: str | None = None) -> dict[str, Any]:
     if alias and not host:
         parsed = _transport.parse_hostport(alias)
         if parsed:
             host, port = parsed
     if host:
-        ok = _wireless.connect(host, int(port or 5555))
+        target_port = port or 5555
+        ok = _wireless.connect(host, target_port)
         if ok.get("ok") and serial:
             from arena.mobile import adb_fallback as _fb
-            _fb.add_alias(serial, f"{host}:{int(port or 5555)}", kind="tcp")
-        return {"ok": bool(ok.get("ok")), "action": "mobile.reconnect", "serial": serial, "host": host, "port": int(port or 5555), "connect": ok}
+            _fb.add_alias(serial, f"{host}:{target_port}", kind="tcp")
+        return {"ok": bool(ok.get("ok")), "action": "mobile.reconnect", "serial": serial, "host": host, "port": target_port, "connect": ok}
     if serial:
         desc = _transport.describe(serial)
         attempts = []

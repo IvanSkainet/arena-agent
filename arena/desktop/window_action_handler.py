@@ -21,6 +21,7 @@ def make_desktop_window_action_handler(ctx: DesktopHandlerContext):
         if action not in {"minimize", "restore", "maximize", "unmaximize", "fullscreen", "unfullscreen", "close", "move", "resize", "move_resize", "center", "move_to_display", "snap_left", "snap_right", "snap_top", "snap_bottom", "snap_top_left", "snap_top_right", "snap_bottom_left", "snap_bottom_right"}:
             ctx.record_request(is_error=True, count_request=False)
             return ctx.cors_json_response({"ok": False, "error": "unsupported action"}, status=400)
+        timeout_ms = body_int(body, "timeout_ms", default=1000)
         query = str(body.get("query", "") or "")
         text_target = None
         if query:
@@ -100,7 +101,7 @@ def make_desktop_window_action_handler(ctx: DesktopHandlerContext):
             height=body.get("height"),
             target_display=str(body.get("target_display", "") or ""),
             verify=body.get("verify", True),
-            verify_timeout_ms=body.get("timeout_ms", 1000),
+            verify_timeout_ms=timeout_ms,
             desktop_exec=ctx.desktop_exec,
             detect_env=ctx.detect_desktop_env,
             kwin_windows_via_script=ctx.kwin_windows_via_script,

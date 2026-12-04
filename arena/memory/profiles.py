@@ -20,7 +20,9 @@ def normalize_memory_profile_filter(profile: object) -> str | None:
 
 
 def validate_memory_profile(profile: object, *, allow_all: bool = False) -> str | None:
-    value = str(profile or "").strip()
+    if profile is not None and not isinstance(profile, str):
+        return "profile must be a string"
+    value = (profile or "").strip()
     if not value:
         return None
     if allow_all and value in {ALL_MEMORY_PROFILES, "all", "ALL"}:

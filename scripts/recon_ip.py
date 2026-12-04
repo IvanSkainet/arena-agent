@@ -18,7 +18,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import socket
 import sys
@@ -145,8 +144,9 @@ def main():
 
     # UTF-8 stdout on Windows
     try:
-        if isinstance(sys.stdout, io.TextIOWrapper):
-            sys.stdout.reconfigure(encoding="utf-8")
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8")
     except Exception:
         pass
 

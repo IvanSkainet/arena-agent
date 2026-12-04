@@ -27,7 +27,7 @@ async def perform_window_action(
     height=None,
     target_display: str = "",
     verify: bool = True,
-    verify_timeout_ms: int | float | str = 1000,
+    verify_timeout_ms: int = 1000,
     desktop_exec,
     detect_env,
     kwin_windows_via_script,
@@ -120,7 +120,7 @@ async def perform_window_action(
     verified = None
     window_rect = None
     if verify:
-        await asyncio.sleep(max(0, int(verify_timeout_ms or 1000)) / 1000.0)
+        await asyncio.sleep(max(0, verify_timeout_ms or 1000) / 1000.0)
         after_listing = await list_desktop_windows(desktop_exec=desktop_exec, detect_env=detect_env, kwin_windows_via_script=kwin_windows_via_script)
         after = find_window_by_id(list(after_listing.get("windows") or []), target_id)
         window_rect = _rect_the_backend_set(backend, target_id, effective_action, (x, y, width, height))

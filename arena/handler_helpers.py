@@ -287,8 +287,9 @@ async def parse_json_body(
     confirmed with ``reveal_type``. Indexing the tuple instead of unpacking
     preserves it, but rewriting 49 handlers into a less readable style to
     please a checker is the wrong trade. The signature stays because it
-    describes the function accurately; the ~90 ``.get`` findings it should
-    have removed remain in the debt count until the checker catches up.
+    describes the function accurately; call sites narrow explicitly so
+    ``scripts/quality_baseline.json`` stays at 0 pyrefly findings until
+    the checker preserves tuple-union correlation across unpacking.
 
     Usage::
 

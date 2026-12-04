@@ -138,12 +138,12 @@ def lookup(source: str, tests: tuple[str, ...] | list[str]) -> dict | None:
 
 
 def record(source: str, tests: tuple[str, ...] | list[str], *,
-           survived: int | float | str, total: int | float | str, reason: str = "fresh run") -> None:
+           survived: int, total: int, reason: str = "fresh run") -> None:
     data = load()
     data["entries"][source] = {
         "fingerprint": fingerprint(source, tests),
-        "survived": int(survived),
-        "total": int(total),
+        "survived": survived,
+        "total": total,
         "tests": sorted(tests),
         "tool": tool_version(),
         "reason": reason,

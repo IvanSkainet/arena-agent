@@ -44,7 +44,7 @@ def annotate_windows_with_displays(windows: list[dict[str, Any]], displays: list
 
 def _window_matches(
     window: dict[str, Any], *, title: str = "", class_contains: str = "", desktop_file: str = "",
-    resource_name: str = "", pid: int | float | str | None = None, display: str = "", active_only: bool = False,
+    resource_name: str = "", pid: int | str | None = None, display: str = "", active_only: bool = False,
 ) -> bool:
     if active_only and not window.get("active"):
         return False

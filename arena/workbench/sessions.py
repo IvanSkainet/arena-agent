@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -375,7 +374,7 @@ def list_files(session_id: str, *, max_files: int = 200) -> dict[str, Any]:
     return {"ok": True, "session_id": session_id, "cwd": str(sess.cwd), "count": len(rows), "files": rows, "truncated": len(rows) >= max_files}
 
 
-def session_artifacts(session_id: object, patterns: Sequence[object] | None = None) -> dict[str, Any]:
+def session_artifacts(session_id: object, patterns: list[str] | None = None) -> dict[str, Any]:
     sess, err = _get_session(session_id)
     if err:
         return err
@@ -384,7 +383,7 @@ def session_artifacts(session_id: object, patterns: Sequence[object] | None = No
         from arena.autonomy.runner import _artifact_manifest
         from arena.workbench.artifacts import persist_run
         run_id = uuid.uuid4().hex
-        manifest = _artifact_manifest(sess.cwd, [str(p) for p in (patterns or [])])
+        manifest = _artifact_manifest(sess.cwd, list(patterns or []))
         persisted = persist_run(run_id, sess.cwd, manifest)
         sess.last_used_at = time.time()
         return {"ok": True, "session_id": session_id, "run_id": run_id, "artifact_count": len(persisted), "artifacts": persisted}

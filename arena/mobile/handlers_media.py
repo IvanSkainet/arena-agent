@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from arena.handler_helpers import authed
+from arena.handler_helpers import authed, body_int
 from arena.mobile import camera as _camera, camera_controls as _cc
 
 
@@ -65,7 +65,7 @@ def make_media_handlers(ctx, *, run, read_json, cors):
         path = body.get("path") or body.get("remote_path", "")
         res = await run(
             _camera.pull_photo, serial, path,
-            max_size=body.get("max_size"),
+            max_size=body_int(body, "max_size", default=None),
             format=body.get("format", "jpeg"),
             quality=int(body.get("quality", 85)),
         )
@@ -84,7 +84,7 @@ def make_media_handlers(ctx, *, run, read_json, cors):
             shutter_y=body.get("shutter_y"),
             wait_before_shutter_ms=int(body.get("wait_before_shutter_ms", 1500)),
             wait_for_file_ms=int(body.get("wait_for_file_ms", 5000)),
-            max_size=body.get("max_size", 1024),
+            max_size=body_int(body, "max_size", default=1024),
             format=body.get("format", "jpeg"),
             quality=int(body.get("quality", 85)),
             package=body.get("package"),
@@ -163,7 +163,7 @@ def make_media_handlers(ctx, *, run, read_json, cors):
             _cc.record_stop, serial,
             wait_for_file_ms=int(body.get("wait_for_file_ms", 12000)),
             pull=bool(body.get("pull", False)),
-            max_size=body.get("max_size"),
+            max_size=body_int(body, "max_size", default=None),
             format=body.get("format", "jpeg"),
             quality=int(body.get("quality", 85)),
         )

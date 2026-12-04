@@ -78,7 +78,7 @@ def _update_mover_pending(install_root: Path | str | None) -> bool:
     return recorded == os.getpid()
 
 
-def restart_process(*, delay_sec: float = 0.5, force: object = False,
+def restart_process(*, delay_sec: float = 0.5, force: bool = False,
                     install_root: Path | str | None = None,
                     relauncher_prepared: bool = False) -> dict[str, Any]:
     """Best-effort restart of the current Python process.
@@ -174,7 +174,7 @@ def restart_process(*, delay_sec: float = 0.5, force: object = False,
                 "delay_sec": max(0.5, delay_sec),
                 "capability": capability,
                 "relauncher": relaunch_info,
-                "forced": bool(force and not capability["can_restart"]),
+                "forced": force and not capability["can_restart"],
                 "hint": ("Bridge will exit; the pending update mover will "
                          "finish copying, then relaunch and verify the port."
                          if (capability["can_restart"]

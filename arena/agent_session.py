@@ -80,7 +80,7 @@ def read_checkpoint() -> dict[str, Any] | None:
         return None
 
 
-def append_note(note: str) -> None:
+def append_note(note: object) -> None:
     """Append a chronological observation to the current checkpoint.
 
     If no checkpoint exists yet, creates one with just the note. This
@@ -89,7 +89,7 @@ def append_note(note: str) -> None:
     """
     existing = read_checkpoint() or {}
     notes = list(existing.get("notes") or [])
-    notes.append(note)
+    notes.append(str(note))
     existing["notes"] = notes
     write_checkpoint(existing)
 

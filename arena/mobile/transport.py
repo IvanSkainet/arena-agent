@@ -85,7 +85,7 @@ def _try_connect(host: str, port: int, *, timeout: int = 8) -> tuple[bool, str]:
 
 
 def enable_tcp(serial: str, *,
-               port: int | float | str = DEFAULT_TCP_PORT,
+               port: int = DEFAULT_TCP_PORT,
                host: str | None = None) -> dict[str, Any]:
     """Put the USB-connected phone into TCP/IP mode and register the
     wireless address as a fallback transport.
@@ -104,7 +104,7 @@ def enable_tcp(serial: str, *,
         return guard
     if not isinstance(serial, str) or not serial.strip():
         return _err("serial must be a non-empty string")
-    if not (0 < int(port) < 65536):
+    if not (0 < port < 65536):
         return _err(f"invalid port {port}")
 
     stages: list[dict[str, Any]] = []
@@ -147,11 +147,11 @@ def enable_tcp(serial: str, *,
         time.sleep(1.5)
 
     # Step 3: adb connect.
-    ok, connect_out = _try_connect(host, int(port))
+    ok, connect_out = _try_connect(host, port)
     stages.append({
         "stage": "connect",
         "ok": ok,
-        "host": host, "port": int(port),
+        "host": host, "port": port,
         "output": connect_out,
     })
     if not ok:
@@ -161,7 +161,7 @@ def enable_tcp(serial: str, *,
             stages=stages,
         )
 
-    alias = f"{host}:{int(port)}"
+    alias = f"{host}:{port}"
     _fb.add_alias(serial, alias, kind="tcp")
     stages.append({"stage": "register", "alias": alias})
     return {

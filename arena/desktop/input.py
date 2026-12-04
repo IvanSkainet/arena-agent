@@ -84,6 +84,19 @@ def _shell_safe_number(value: Any, *, default: int, low: int, high: int) -> int 
     return float(clamped) if isinstance(clamped, float) else int(clamped)
 
 
+def _shell_safe_coord(value: Any) -> int:
+    """Return a built-in int coordinate safe for shell command interpolation."""
+    if isinstance(value, bool):
+        raise ValueError("coordinate must be an integer, not bool")
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(f"coordinate must be a whole number, got {value!r}")
+        return int(value)
+    if isinstance(value, int):
+        return int.__int__(value)
+    return int.__int__(int(value))
+
+
 def display_env() -> str:
     return f'DISPLAY={os.environ.get("DISPLAY", ":0")}'
 
@@ -94,6 +107,7 @@ def display_env() -> str:
 # unaffected. `build_key_command` is the exception -- see its own note.
 def build_click_command(*, env: dict[str, Any], x: int, y: int, button: str = "left", double: bool = False, activate: bool = True, has_kdotool: bool = False) -> tuple[str | None, str, MissingTool | None]:
     """Return (command, tool, error)."""
+    x, y = _shell_safe_coord(x), _shell_safe_coord(y)
     btn_code = YDOTOOL_BUTTONS.get(button, "0x110")
     disp = display_env()
     parts: list[str] = []
@@ -216,6 +230,7 @@ def _xdotool_mouse_verb(absolute: bool) -> str:
 
 
 def build_mouse_command(*, env: dict[str, Any], x: int, y: int, absolute: bool = True) -> tuple[str | None, str, MissingTool | None]:
+    x, y = _shell_safe_coord(x), _shell_safe_coord(y)
     disp = display_env()
     if env.get("has_ydotool"):
         abs_flag = "--absolute" if absolute else ""

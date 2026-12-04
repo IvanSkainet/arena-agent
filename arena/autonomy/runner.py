@@ -429,7 +429,7 @@ def _artifact_manifest(scratch: Path, patterns: Sequence[object] | None, *, max_
 
 
 def run_code_sync(code: str, lang: str, posture: dict[str, Any], *,
-                  timeout: float | None = None, platform: str | None = None,
+                  timeout: int | None = None, platform: str | None = None,
                   env: dict[str, str] | None = None,
                   files: list[dict[str, Any]] | None = None,
                   entry: str | None = None,
@@ -451,7 +451,7 @@ def run_code_sync(code: str, lang: str, posture: dict[str, Any], *,
         # before building it, so the fence owner terminates the child first.
         effective_posture = dict(posture)
         res = dict(posture.get("resources", DEFAULT_RESOURCES))
-        res["wall_seconds"] = int(timeout)
+        res["wall_seconds"] = timeout
         effective_posture["resources"] = res
     scratch = Path(tempfile.mkdtemp(prefix="arena-code-"))
     run_id = uuid.uuid4().hex

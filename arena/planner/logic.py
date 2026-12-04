@@ -1,7 +1,6 @@
 """Goal-to-plan heuristics for the first built-in planner."""
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
 from arena.memory.profiles import normalize_memory_profile
@@ -56,12 +55,14 @@ def build_plan(
     *,
     goal: object,
     context: object = "",
-    constraints: Sequence[object] | None = None,
+    constraints: list[object] | tuple[object, ...] | None = None,
     max_steps: int | float | str = 8,
     memory_profile: str | None = None,
 ) -> dict[str, Any]:
     goal = str(goal or "").strip()
     context = str(context or "").strip()
+    if isinstance(constraints, (str, bytes)):
+        raise ValueError("constraints must be a list of strings")
     constraints = [str(c).strip() for c in (constraints or []) if str(c).strip()]
     if not goal:
         raise ValueError("goal is required")

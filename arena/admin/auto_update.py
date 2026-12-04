@@ -425,7 +425,7 @@ def check_updates(*, current_version: str | None = None,
 def apply_update(*, asset_url: str, asset_name: str,
                  tag: str, expected_sha256: str | None = None,
                  consent: str,
-                 restart: object = True,
+                 restart: bool = True,
                  accept_no_verification: bool = False) -> dict[str, Any]:
     """Download + install + (optionally) restart. Never re-execs on
     Windows -- returns `restart_pending=True` so a supervisor (or the
@@ -552,7 +552,7 @@ def apply_update(*, asset_url: str, asset_name: str,
         "install_root": str(install_root),
         "swapped": swap["swapped"],
         "applied_version": tag.lstrip("vV"),
-        "restart_pending": bool(restart),
+        "restart_pending": restart,
         "sha256": dl["sha256"],
         "deployment": deployed,
         "rollback_path": swap.get("rollback_path"),
