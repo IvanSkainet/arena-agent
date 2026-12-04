@@ -41,7 +41,7 @@ def _rejection_error(cmd: Any, ctx: Any) -> str | None:
 _ENCODING_PROBE = bytes(range(256))
 
 
-def _validated_encoding(raw: Any) -> tuple[str | None, str | None]:
+def validated_encoding(raw: Any) -> tuple[str | None, str | None]:
     """Validate optional `encoding` parameter for `exec.exec` (#676)."""
     if raw is None:
         return None, None
@@ -61,7 +61,7 @@ def _validated_encoding(raw: Any) -> tuple[str | None, str | None]:
     return name, None
 
 
-def _bind_encoding(
+def bind_encoding(
     runner: Callable[..., tuple[int, str, str]], encoding: str | None,
 ) -> Callable[..., tuple[int, str, str]]:
     """Forward optional `encoding` kwarg only when the caller explicitly requested one."""
@@ -81,9 +81,9 @@ def _run_exec(
     if platform.system() == "Windows":
         win_cmd = win_cmd_runner_for(run_sd)
         if win_cmd is not None:
-            return text_content(exec_answer(_bind_encoding(win_cmd, encoding), normalized, timeout))
-        return text_content(exec_answer(_bind_encoding(run_sd, encoding), ["cmd", "/c", normalized], timeout))
-    return text_content(exec_answer(_bind_encoding(run_sd, encoding), ["bash", "-lc", normalized], timeout))
+            return text_content(exec_answer(bind_encoding(win_cmd, encoding), normalized, timeout))
+        return text_content(exec_answer(bind_encoding(run_sd, encoding), ["cmd", "/c", normalized], timeout))
+    return text_content(exec_answer(bind_encoding(run_sd, encoding), ["bash", "-lc", normalized], timeout))
 
 
 def handle_exec_tool(
@@ -99,7 +99,7 @@ def handle_exec_tool(
     # #223/#700: validate single-line policy on the caller's command before spawning.
     cmd = args.get("cmd", "")
     error = _rejection_error(cmd, ctx)
-    encoding, enc_error = _validated_encoding(args.get("encoding"))
+    encoding, enc_error = validated_encoding(args.get("encoding"))
     first_error = error or enc_error
     if first_error:
         return {"isError": True, "content": [{"type": "text", "text": first_error}]}

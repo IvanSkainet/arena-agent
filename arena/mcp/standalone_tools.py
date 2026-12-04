@@ -20,6 +20,7 @@ from arena.mcp.standalone_common import (
     text_content,
     time,
 )
+from arena.mcp.tool_exec import bind_encoding, validated_encoding
 from arena.mcp.tool_registry import MCP_TOOLS as TOOLS  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
 from arena.util import under_root as _under_root
 
@@ -95,7 +96,11 @@ def _tool_exec_echo(args: dict) -> dict:
 
 
 def _tool_exec_exec(args: dict) -> dict:
-    return text_content(exec_answer(run_sd, ["bash", "-lc", args["cmd"]], args.get("timeout", 60)))
+    # The catalogue is shared with the bridge and offers `encoding`: refused or honoured here too (#676).
+    encoding, refused = validated_encoding(args.get("encoding"))
+    if refused:
+        return {"isError": True, "content": [{"type": "text", "text": refused}]}
+    return text_content(exec_answer(bind_encoding(run_sd, encoding), ["bash", "-lc", args["cmd"]], args.get("timeout", 60)))
 
 
 def _tool_fs_read(args: dict) -> dict:

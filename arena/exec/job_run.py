@@ -84,18 +84,16 @@ def _wordlike(text: str) -> int:
     return letters - symbols - flips
 
 
-# The wrong page turns words into box-drawing, punctuation and letters of
-# mixed case; the right one into words. The first page wins a tie, and ANSI is
-# first because OEM text read as ANSI is the reading that gives itself away. A
-# guess all the same: one short word in small letters can read as a word in
-# both pages, the lines `tree` draws read as capital letters in the ANSI page,
-# and output in two pages at once has no right reading. `encoding` in the
-# request is for those.
-def _read_as_likeliest_page(raw: bytes, pages: list[str]) -> str:
-    """Decode with the page whose reading of the first bytes looks most like words."""
-    sample = raw[:_PAGE_SAMPLE_BYTES]
-    page = max(pages, key=lambda name: _wordlike(sample.decode(name, "replace")))
-    return raw.decode(page, "replace")
+# `page` is the code page chosen for bytes that are not UTF-8, `guessed` says
+# there was more than one to choose from, `lossy` that some bytes are in no
+# character of the reading and stand as U+FFFD. `exec.exec` says all three in
+# its answer (`arena.mcp.exec_answer`); every other caller sees a `str`.
+class ReadText(str):
+    """What a command wrote, and how its bytes were read."""
+
+    page: str | None = None
+    guessed: bool = False
+    lossy: bool = False
 
 
 def _normalize_newlines(text: str) -> str:
@@ -103,29 +101,68 @@ def _normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def decode_captured_bytes(
-    raw: bytes,
-    encoding: str | None = None,
-    errors: str | None = None,
-    *,
-    fallback_encoding: str | None = None,
-) -> str:
-    """Decode what a command wrote: the codec asked for, else UTF-8, else the likeliest console page (#676)."""
-    if encoding is not None:
-        return _normalize_newlines(raw.decode(encoding, errors or "strict"))
+def _told(text: str, page: str | None = None, guessed: bool = False, lossy: bool = False) -> ReadText:
+    """The text with its line ends as Python gives them, and with how it was read."""
+    read = ReadText(_normalize_newlines(text))
+    read.page, read.guessed, read.lossy = page, guessed, lossy
+    return read
+
+
+def _read(raw: bytes, codec: str) -> tuple[str, bool]:
+    """Decode with the codec; the flag says some bytes are not in it and became U+FFFD."""
     try:
-        return _normalize_newlines(raw.decode("utf-8", "strict"))
+        return raw.decode(codec, "strict"), False
+    except UnicodeDecodeError:
+        return raw.decode(codec, "replace"), True
+
+
+# The wrong page turns words into box-drawing, punctuation and letters of
+# mixed case; the right one into words. The first page wins a tie, and ANSI is
+# first because OEM text read as ANSI is the reading that gives itself away. A
+# guess all the same: one short word in small letters can read as a word in
+# both pages, the lines `tree` draws read as capital letters in the ANSI page,
+# and output in two pages at once has no right reading. So the answer names
+# the page and says it was a guess, and `encoding` in the request settles it.
+def _read_as_likeliest_page(raw: bytes, pages: list[str]) -> ReadText:
+    """Decode with the page whose reading of the first bytes looks most like words."""
+    sample = raw[:_PAGE_SAMPLE_BYTES]
+    page = max(pages, key=lambda name: _wordlike(sample.decode(name, "replace")))
+    text, lossy = _read(raw, page)
+    return _told(text, page, len(pages) > 1, lossy)
+
+
+def _as_asked(raw: bytes, encoding: str, errors: str | None) -> ReadText:
+    """Decode with the codec the caller named; with `replace`, say whether anything was replaced."""
+    if errors != "replace":
+        return _told(raw.decode(encoding, errors or "strict"))
+    text, lossy = _read(raw, encoding)
+    return _told(text, lossy=lossy)
+
+
+def decode_captured_bytes(raw: bytes, encoding: str | None = None, errors: str | None = None, *, cut: bool = False) -> ReadText:
+    """Decode what a command wrote: the codec asked for, else UTF-8, else the likeliest console page (#676)."""
+    # `cut` says the command was killed at its timeout, so the bytes may end inside a character.
+    if encoding is not None:
+        return _as_asked(raw, encoding, errors)
+    try:
+        return _told(raw.decode("utf-8", "strict"))
     except UnicodeDecodeError as exc:
-        if exc.reason == _CUT_MID_CHARACTER:
-            # UTF-8 up to a last character that is cut short (a command killed at its
-            # timeout): still UTF-8. Another code page fails earlier, with another reason.
-            return _normalize_newlines(raw.decode("utf-8", "replace"))
-    pages = [fallback_encoding] if fallback_encoding else _console_pages()
-    return _normalize_newlines(_read_as_likeliest_page(raw, pages))
+        if cut and exc.reason == _CUT_MID_CHARACTER:
+            # UTF-8 up to a last character the kill cut short: still UTF-8. Only a
+            # killed command ends there. In whole output the same bytes are a code
+            # page whose last letter happens to be a UTF-8 lead byte: `ok р` in
+            # cp866 is `ok \xe0` (cubic, Sourcery).
+            return _told(raw.decode("utf-8", "replace"), lossy=True)
+    return _read_as_likeliest_page(raw, _console_pages())
 
 
-def _read_back(path: str, decoding: dict[str, Any]) -> str:
-    """Return what has been written to the file, decoding UTF-8 or the Windows OEM console page (#676)."""
+def _as_killed(decoding: dict[str, Any], code: int | None) -> dict[str, Any]:
+    """How to read a capture: as asked when the command ended; leniently, and as cut, when it was killed."""
+    return decoding if code is not None else {**decoding, "errors": "replace", "cut": True}
+
+
+def _read_back(path: str, decoding: dict[str, Any]) -> ReadText:
+    """Return what has been written to the file, read as `decode_captured_bytes` reads it (#676)."""
     # Through a handle of its own. The one the command writes through is shared
     # with every copy its descendants inherited, position included: a seek on
     # it would move the place where a program that stayed writes next.
@@ -133,7 +170,7 @@ def _read_back(path: str, decoding: dict[str, Any]) -> str:
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0)
     with open(os.open(path, flags), "rb") as stream:
         raw = stream.read()
-    return decode_captured_bytes(raw, decoding.get("encoding"), decoding.get("errors"))
+    return decode_captured_bytes(raw, decoding.get("encoding"), decoding.get("errors"), cut=bool(decoding.get("cut")))
 
 
 def _outcome(proc: Any, job: Any, timeout: float) -> int | None:
@@ -188,7 +225,7 @@ def _is_rooted_windows_path(path: str) -> bool:
 
 def _read_captured(out_name: str, err_name: str, code: int | None, decoding: dict[str, Any]) -> tuple[str, str]:
     """Read both capture files; decode leniently when killed at timeout so truncated bytes stay readable."""
-    read_as = decoding if code is not None else {**decoding, "errors": "replace"}
+    read_as = _as_killed(decoding, code)
     return (
         _read_back(out_name, read_as),  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
         _read_back(err_name, read_as),  # nosemgrep: tempfile-without-flush -- child wrote via inherited handle
@@ -269,7 +306,7 @@ def run_in_job(
                 code = _outcome(proc, job, timeout)
         # A stream cut mid-character at the kill must not cost the answer: the
         # timeout path decodes leniently, a completed command keeps the policy.
-        read_as = decoding if code is not None else {**decoding, "errors": "replace"}
+        read_as = _as_killed(decoding, code)
         # semgrep asks for a flush before a temporary file's name is used. This process
         # writes nothing to the two files, the command does, through its own handles:
         # there is nothing to flush.

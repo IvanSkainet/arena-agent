@@ -1,17 +1,29 @@
 """Regression tests for #676: Windows console OEM decoding and exec.exec encoding override."""
 from __future__ import annotations
 
+import encodings
 import json
 import os
+import pkgutil
+import subprocess
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from arena.exec import job_run
-from arena.mcp.tool_exec import handle_exec_tool
+from arena.mcp import standalone_tools
+from arena.mcp.exec_answer import exec_answer
+from arena.mcp.tool_exec import handle_exec_tool, validated_encoding
 from arena.mcp.tool_registry import MCP_TOOLS
 from arena.mcp.tool_utils import make_run_sd
+from tests.test_exec_timeout_tree_677 import _Run
+
+
+@pytest.fixture(name="cp866")
+def _cp866(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Output that is not UTF-8 has one page to be read in, cp866."""
+    monkeypatch.setattr(job_run, "_console_pages", lambda: ["cp866"])
 
 
 def _stub_ctx() -> Any:
@@ -24,12 +36,14 @@ def _stub_ctx() -> Any:
     )
 
 
+@pytest.mark.usefixtures("cp866")
 def test_decode_captured_bytes_prefers_strict_utf8() -> None:
     """Valid UTF-8 bytes decode as UTF-8 even when OEM fallback is cp866."""
     raw = "Привет Шя\r\n".encode("utf-8")
-    assert job_run.decode_captured_bytes(raw, fallback_encoding="cp866") == "Привет Шя\n"
+    assert job_run.decode_captured_bytes(raw) == "Привет Шя\n"
 
 
+@pytest.mark.usefixtures("cp866")
 @pytest.mark.parametrize(
     "sample",
     [
@@ -43,7 +57,7 @@ def test_decode_captured_bytes_decodes_cp866_console_output(sample: str) -> None
     """OEM cp866 bytes (including 0x98) decode cleanly instead of mojibake or crash."""
     raw = sample.encode("cp866")
     expected = sample.replace("\r\n", "\n")
-    assert job_run.decode_captured_bytes(raw, fallback_encoding="cp866") == expected
+    assert job_run.decode_captured_bytes(raw) == expected
 
 
 def test_decode_captured_bytes_honors_explicit_encoding() -> None:
@@ -223,27 +237,48 @@ def test_on_windows_reports_the_real_platform() -> None:
     assert job_run._on_windows() is (os.name == "nt")
 
 
+@pytest.mark.parametrize(("name", "windows"), [("nt", True), ("posix", False)])
+def test_windows_is_told_by_the_name_of_the_os(monkeypatch: pytest.MonkeyPatch, name: str, windows: bool) -> None:
+    """The module's own `os` is replaced, not `os.name` of the process (as in tests/test_gate_survivors_630.py)."""
+    monkeypatch.setattr(job_run, "os", SimpleNamespace(name=name))
+    assert job_run._on_windows() is windows
+
+
+@pytest.mark.usefixtures("cp866")
 @pytest.mark.parametrize("cut", [1, 2, 3])
 def test_utf8_cut_inside_its_last_character_stays_utf8(cut: int) -> None:
     """A command killed at its timeout: the text before the cut is not re-read as cp866."""
     whole = "Привет,\r\nмир \U0001f600".encode("utf-8")
-    assert job_run.decode_captured_bytes(whole[:-cut], fallback_encoding="cp866") == "Привет,\nмир \ufffd"
+    read = job_run.decode_captured_bytes(whole[:-cut], cut=True)
+    assert (read, read.page, read.lossy) == ("Привет,\nмир \ufffd", None, True)
 
 
+@pytest.mark.usefixtures("cp866")
+@pytest.mark.parametrize(("cut", "text", "lossy"), [(False, "ok р", False), (True, "ok \ufffd", True)])
+def test_a_last_byte_that_starts_a_utf8_character_is_cut_utf8_only_in_a_killed_command(cut: bool, text: str, lossy: bool) -> None:
+    """Found by Cubic and Sourcery: `ok р` in cp866 is `ok \\xe0`, and whole output lost its last letter."""
+    read = job_run.decode_captured_bytes(b"ok \xe0", cut=cut)
+    assert (read, read.lossy) == (text, lossy)
+
+
+@pytest.mark.usefixtures("cp866")
 def test_cp866_that_ends_like_cut_utf8_is_still_cp866() -> None:
     """The last byte of cp866 text can look like the start of a UTF-8 character; the bytes before it do not."""
     raw = "Готово: пар".encode("cp866")
-    assert job_run.decode_captured_bytes(raw, fallback_encoding="cp866") == "Готово: пар"
+    assert job_run.decode_captured_bytes(raw) == "Готово: пар"
 
 
+@pytest.mark.usefixtures("cp866")
 @pytest.mark.parametrize("raw", [b"a\rb\r\nc", "д\rb\r\nc".encode("cp866")], ids=["utf-8", "fallback"])
 def test_a_lone_carriage_return_is_a_line_break_as_in_text_mode(raw: bytes) -> None:
-    assert job_run.decode_captured_bytes(raw, fallback_encoding="cp866").endswith("\nb\nc")
+    assert job_run.decode_captured_bytes(raw).endswith("\nb\nc")
     assert job_run.decode_captured_bytes(b"a\rb\r\nc", encoding="cp1251") == "a\nb\nc"
 
 
-def test_a_byte_the_fallback_page_lacks_is_replaced_not_raised() -> None:
-    assert job_run.decode_captured_bytes(b"\x98", fallback_encoding="cp1251") == "\ufffd"
+def test_a_byte_the_fallback_page_lacks_is_replaced_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(job_run, "_console_pages", lambda: ["cp1251"])
+    read = job_run.decode_captured_bytes(b"\x98")
+    assert (read, read.page, read.guessed, read.lossy) == ("\ufffd", "cp1251", False, True)
 
 
 def test_read_back_decodes_the_file_with_the_encoding_asked_for(tmp_path: Any) -> None:
@@ -280,16 +315,204 @@ def test_a_runner_without_a_paired_cmd_runner_still_gets_the_encoding(monkeypatc
     assert calls == [("bash" if system == "Linux" else "cmd", 7, "cp1251")]
 
 
-def test_run_sd_passes_the_encoding_to_sd_exec(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+def _sd_exec_that(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answer: Any) -> tuple[Any, list[dict[str, Any]]]:
+    """A POSIX `run_sd` whose `subprocess.run` is `answer(kwargs)`, and the keyword arguments of each call."""
     seen: list[dict[str, Any]] = []
 
     def fake_run(_argv: list[str], **kwargs: Any) -> Any:
         seen.append(kwargs)
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return answer(kwargs)
 
     monkeypatch.setattr("arena.mcp.tool_utils.platform.system", lambda: "Linux")
     monkeypatch.setattr("arena.mcp.tool_utils.subprocess.run", fake_run)
-    run_sd = make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=dict)
-    run_sd(["true"], timeout=3, encoding="cp1251")
-    run_sd(["true"], timeout=3)
-    assert [(kw.get("encoding"), kw.get("errors")) for kw in seen] == [("cp1251", "replace"), (None, None)]
+    return make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=dict), seen
+
+
+def test_run_sd_reads_the_output_in_the_codec_asked_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """With a codec named the bytes are read here, so that a byte the codec lacks is said, not only replaced."""
+    def answer(kwargs: dict[str, Any]) -> Any:
+        if kwargs["text"]:
+            return SimpleNamespace(returncode=0, stdout="as the locale reads it", stderr="")
+        return SimpleNamespace(returncode=3, stdout="Привет\r\n".encode("cp1251"), stderr=b"\x98")
+
+    run_sd, seen = _sd_exec_that(monkeypatch, tmp_path, answer)
+    code, out, err = run_sd(["true"], timeout=3, encoding="cp1251")
+
+    assert (code, out, out.lossy, err, err.lossy) == (3, "Привет\n", False, "\ufffd", True)
+    assert run_sd(["true"], timeout=3) == (0, "as the locale reads it", "")
+    assert seen == [{"capture_output": True, "text": False, "timeout": 13, "check": False},
+                    {"capture_output": True, "text": True, "timeout": 13, "check": False}]
+
+
+@pytest.mark.parametrize(("encoding", "carried"), [("cp1251", ("Привет", "")), (None, ("Привет".encode("cp1251"), None))])
+def test_run_sd_reads_what_a_timeout_carries_in_the_codec_asked_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, encoding: str | None, carried: tuple[Any, Any],
+) -> None:
+    """Found by Cubic and Sourcery: POSIX leaves bytes in `TimeoutExpired`, and the answer read them as UTF-8."""
+    def answer(_kwargs: dict[str, Any]) -> Any:
+        raise subprocess.TimeoutExpired(["sd-exec"], 13, output="Привет".encode("cp1251"), stderr=b"" if encoding else None)
+
+    run_sd, _seen = _sd_exec_that(monkeypatch, tmp_path, answer)
+    with pytest.raises(subprocess.TimeoutExpired) as expired:
+        run_sd(["true"], timeout=3, **({"encoding": encoding} if encoding else {}))
+
+    assert (expired.value.output, expired.value.stderr) == carried
+
+
+# --- how the bytes were read, and the answer that says it ------------------------------------------------
+
+
+def _how(read: job_run.ReadText) -> tuple[str | None, bool, bool]:
+    return read.page, read.guessed, read.lossy
+
+
+def test_utf8_read_whole_has_nothing_to_say() -> None:
+    assert _how(job_run.decode_captured_bytes("Привет".encode())) == (None, False, False)
+
+
+@pytest.mark.parametrize(("pages", "raw", "how"), [
+    (["cp1251", "cp866"], "Привет из консоли".encode("cp866"), ("cp866", True, False)),
+    (["cp1251", "cp866"], "Привет из Python".encode("cp1251"), ("cp1251", True, False)),
+    (["cp866"], "Привет".encode("cp866"), ("cp866", False, False)),
+    (["cp1251", "cp866"], "Привет ".encode("cp1251") + b"\x98", ("cp1251", True, True)),
+])
+def test_a_page_reading_names_the_page_and_says_when_it_was_a_choice(
+    monkeypatch: pytest.MonkeyPatch, pages: list[str], raw: bytes, how: tuple[str, bool, bool],
+) -> None:
+    monkeypatch.setattr(job_run, "_console_pages", lambda: pages)
+    assert _how(job_run.decode_captured_bytes(raw)) == how
+
+
+@pytest.mark.parametrize(("raw", "lossy"), [("Привет".encode("cp1251"), False), (b"\x98", True)])
+def test_a_codec_asked_for_says_when_bytes_were_replaced(raw: bytes, lossy: bool) -> None:
+    """Found by Cubic: a codec that does not fit turned bytes into U+FFFD and nothing said so."""
+    assert _how(job_run.decode_captured_bytes(raw, "cp1251", "replace")) == (None, False, lossy)
+
+
+def test_a_codec_asked_for_is_read_with_the_error_policy_asked_for() -> None:
+    assert job_run.decode_captured_bytes(b"\x98a", "cp1251", "ignore") == "a"
+    assert _how(job_run.decode_captured_bytes(b"\x98a", "cp1251", "ignore")) == (None, False, False)
+
+
+def test_a_killed_command_is_read_leniently_and_as_cut(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    asked = {"encoding": None, "errors": None}
+    assert job_run._as_killed(asked, 0) is asked
+    assert job_run._as_killed(asked, None) == {"encoding": None, "errors": "replace", "cut": True}
+
+    monkeypatch.setattr(job_run, "_console_pages", lambda: ["cp866"])
+    captured = tmp_path / "out"
+    captured.write_bytes(b"ok \xe0")
+    assert job_run._read_back(str(captured), asked) == "ok р"
+    assert job_run._read_back(str(captured), job_run._as_killed(asked, None)) == "ok \ufffd"
+
+
+@pytest.mark.usefixtures("cp866")
+def test_a_killed_command_that_wrote_in_a_code_page_is_read_in_the_page() -> None:
+    """Killed is not the same as cut: only bytes that end inside a UTF-8 character are read as cut UTF-8."""
+    read = job_run.decode_captured_bytes("Привет".encode("cp866"), cut=True)
+    assert (read, read.page, read.lossy) == ("Привет", "cp866", False)
+
+
+@pytest.mark.usefixtures("cp866")
+def test_the_argv_runner_reads_a_killed_command_as_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    run = _Run(monkeypatch, [None, 1], wrote=("Привет, мир".encode()[:-1], b"ok \xe0"))
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        run()
+    assert (caught.value.output, caught.value.output.lossy, caught.value.stderr) == ("Привет, ми\ufffd", True, "ok \ufffd")
+
+
+@pytest.mark.usefixtures("cp866")
+@pytest.mark.parametrize(("code", "read"), [(None, ("ok \ufffd", "")), (0, ("ok р", ""))])
+def test_the_cmd_runner_reads_a_killed_command_as_cut(tmp_path: Any, code: int | None, read: tuple[str, str]) -> None:
+    out, err = tmp_path / "out", tmp_path / "err"
+    out.write_bytes(b"ok \xe0")
+    err.write_bytes(b"")
+    assert job_run._read_captured(str(out), str(err), code, {"encoding": None, "errors": None}) == read
+
+
+def test_run_sd_on_windows_hands_the_encoding_to_the_job_runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    seen: list[tuple[Any, ...]] = []
+
+    def job_runner(argv: list[str], timeout: int, kwargs: dict[str, Any]) -> tuple[int, str, str]:
+        seen.append((argv, timeout, kwargs))
+        return 0, "", ""
+
+    monkeypatch.setattr("arena.mcp.tool_utils.platform.system", lambda: "Windows")
+    monkeypatch.setattr("arena.mcp.tool_utils.run_in_job", job_runner)
+    run_sd = make_run_sd(bin_dir=str(tmp_path), subprocess_kwargs=lambda: {"creationflags": 5})
+    run_sd(["x"], timeout=3, encoding="cp1251")
+    run_sd(["x"], timeout=3)
+
+    assert seen == [(["x"], 3, {"creationflags": 5, "encoding": "cp1251", "errors": "replace"}), (["x"], 3, {"creationflags": 5})]
+
+
+def _marked(text: str, **how: Any) -> job_run.ReadText:
+    read = job_run.ReadText(text)
+    for name, value in how.items():
+        setattr(read, name, value)
+    return read
+
+
+@pytest.mark.parametrize(("out", "err", "decoding"), [
+    ("plain", "", None),
+    (_marked("utf-8"), _marked(""), None),
+    (_marked("Привет", page="oem", guessed=True), _marked(""), {"stdout": {"read_as": "oem", "guessed": True}}),
+    (_marked("x"), _marked("\ufffd", page="koi8-r", lossy=True), {"stderr": {"read_as": "koi8-r", "guessed": False, "lossy": True}}),
+    (_marked("\ufffd", lossy=True), _marked("y", page="mbcs", guessed=True),
+     {"stdout": {"lossy": True}, "stderr": {"read_as": "mbcs", "guessed": True}}),
+])
+def test_the_answer_says_how_output_that_is_not_plain_utf8_was_read(out: str, err: str, decoding: dict[str, Any] | None) -> None:
+    """Found by Cubic: `echo ты` in cp866 came back as `вл`, and the answer looked like any other."""
+    answer = json.loads(exec_answer(lambda _argv, timeout: (0, out, err), "cmd", 5))
+
+    assert answer.get("decoding") == decoding
+    assert ("decoding" in answer) is (decoding is not None)
+    assert (answer["exit"], answer["stdout"], answer["stderr"]) == (0, out, err)
+
+
+def test_the_answer_of_a_timeout_says_it_too() -> None:
+    def runner(_argv: Any, timeout: int) -> Any:
+        raise subprocess.TimeoutExpired("cmd", timeout, output=_marked("Привет \ufffd", lossy=True), stderr=_marked(""))
+
+    answer = json.loads(exec_answer(runner, "cmd", 5))
+
+    assert (answer["timed_out"], answer["decoding"]) == (True, {"stdout": {"lossy": True}})
+
+
+# --- the standalone MCP server, whose catalogue offers `encoding` as well ---------------------------------
+
+
+def test_the_standalone_server_passes_the_encoding_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Found by Sourcery: `encoding` was in the schema and the standalone handler dropped it."""
+    calls: list[tuple[Any, ...]] = []
+
+    def runner(argv: list[str], timeout: int = 60, **more: Any) -> tuple[int, str, str]:
+        calls.append((argv, timeout, more))
+        return 0, "ok", ""
+
+    monkeypatch.setattr(standalone_tools, "run_sd", runner)
+    standalone_tools._tool_exec_exec({"cmd": "echo ok", "encoding": "cp1251", "timeout": 7})
+    standalone_tools._tool_exec_exec({"cmd": "echo ok"})
+
+    assert calls == [(["bash", "-lc", "echo ok"], 7, {"encoding": "cp1251"}), (["bash", "-lc", "echo ok"], 60, {})]
+
+
+def test_the_standalone_server_refuses_a_codec_that_cannot_decode_before_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(standalone_tools, "run_sd", lambda *_a, **_k: pytest.fail("the command ran"))
+
+    answer = standalone_tools._tool_exec_exec({"cmd": "echo ok", "encoding": "hex"})
+
+    assert answer == {"isError": True, "content": [{"type": "text", "text": "ERROR: 'encoding' cannot decode command output: hex"}]}
+
+
+# --- which codecs the check lets through ------------------------------------------------------------------
+
+
+def test_every_codec_python_ships_is_let_through_or_refused_in_words() -> None:
+    """Asked in review whether a codec's decoder can raise something the check does not expect: none does."""
+    names = sorted({module.name for module in pkgutil.iter_modules(encodings.__path__)} | set(encodings.aliases.aliases.values()))
+    answers = {name: validated_encoding(name) for name in names}
+
+    assert len(names) > 100
+    assert all((codec == name and refusal is None) or (codec is None and refusal.startswith("ERROR: ")) for name, (codec, refusal) in answers.items())
+    assert [validated_encoding(name) for name in ("utf-16", "utf-32", "utf-8-sig")] == [("utf-16", None), ("utf-32", None), ("utf-8-sig", None)]

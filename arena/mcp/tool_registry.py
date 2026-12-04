@@ -53,7 +53,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {
          "cmd": {"type": "string"},
          "timeout": {"type": "integer", "default": 60},
-         "encoding": {"type": "string", "description": "Optional stdout/stderr codec override (default: UTF-8, then Windows OEM console code page)."}},
+         "encoding": {"type": "string", "description": (
+             "Optional codec for stdout/stderr. Default on Windows: UTF-8, and output that is not UTF-8 in the "
+             "likelier of the ANSI and OEM code pages; elsewhere: the locale's encoding. The answer's `decoding` "
+             "names the page, says when it was a guess, and says when bytes had to be replaced.")}},
          "required": ["cmd"], "additionalProperties": False}},
     {"name": "fs.read", "description": "Read file contents (utf-8)",
      "inputSchema": {"type": "object", "properties": {
