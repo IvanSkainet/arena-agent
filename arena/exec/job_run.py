@@ -19,7 +19,10 @@
 # when the last holder does.
 from __future__ import annotations
 
+import codecs
 import contextlib
+import ctypes
+import locale
 import ntpath
 import os
 import subprocess  # nosec B404 -- the one place the MCP tools start the operator's command on Windows
@@ -35,15 +38,64 @@ _CREATE_SUSPENDED = 0x00000004
 _AFTER_KILL_SECONDS = 10
 
 
+def _windows_oem_encoding() -> str:
+    """Return the active Windows OEM console code page name (for example `cp866`) (#676)."""
+    windll = getattr(ctypes, "windll", None)
+    if windll is not None:
+        try:
+            cp = int(windll.kernel32.GetOEMCP())
+            if cp > 0:
+                name = f"cp{cp}"
+                codecs.lookup(name)
+                return name
+        except (AttributeError, LookupError, OSError, TypeError, ValueError):
+            pass
+    try:
+        codecs.lookup("oem")
+        return "oem"
+    except LookupError:
+        return locale.getpreferredencoding(False)
+
+
+def _default_console_encoding() -> str:
+    """Return the fallback codec for Windows OEM console output or POSIX locale encoding."""
+    if os.name == "nt":
+        return _windows_oem_encoding()
+    return locale.getpreferredencoding(False)
+
+
+def _normalize_newlines(text: str) -> str:
+    r"""Match Python universal-newline decoding (\r\n and lone \r become \n)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def decode_captured_bytes(
+    raw: bytes,
+    encoding: str | None = None,
+    errors: str | None = None,
+    *,
+    fallback_encoding: str | None = None,
+) -> str:
+    """Decode subprocess capture bytes: explicit codec, or strict UTF-8 then OEM console page (#676)."""
+    if encoding is not None:
+        return _normalize_newlines(raw.decode(encoding, errors or "strict"))
+    try:
+        return _normalize_newlines(raw.decode("utf-8", "strict"))
+    except UnicodeDecodeError:
+        codec = fallback_encoding or _default_console_encoding()
+        return _normalize_newlines(raw.decode(codec, errors or "replace"))
+
+
 def _read_back(path: str, decoding: dict[str, Any]) -> str:
-    """Return what has been written to the file, decoded as `text=True` decodes a pipe."""
+    """Return what has been written to the file, decoding UTF-8 or the Windows OEM console page (#676)."""
     # Through a handle of its own. The one the command writes through is shared
     # with every copy its descendants inherited, position included: a seek on
     # it would move the place where a program that stayed writes next.
     # O_TEMPORARY is what lets a delete-on-close file be opened a second time.
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0)
-    with open(os.open(path, flags), encoding=decoding["encoding"], errors=decoding["errors"]) as stream:
-        return stream.read()
+    with open(os.open(path, flags), "rb") as stream:
+        raw = stream.read()
+    return decode_captured_bytes(raw, decoding.get("encoding"), decoding.get("errors"))
 
 
 def _outcome(proc: Any, job: Any, timeout: float) -> int | None:

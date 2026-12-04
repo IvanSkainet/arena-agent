@@ -1,6 +1,7 @@
 """MCP basic/exec tools."""
 from __future__ import annotations
 
+import codecs
 import os
 import platform
 from collections.abc import Callable
@@ -37,17 +38,43 @@ def _rejection_error(cmd: Any, ctx: Any) -> str | None:
     return None
 
 
+def _validated_encoding(raw: Any) -> tuple[str | None, str | None]:
+    """Validate optional `encoding` parameter for `exec.exec` (#676)."""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, str) or not raw.strip():
+        return None, "ERROR: 'encoding' must be a non-empty codec name"
+    name = raw.strip()
+    try:
+        codecs.lookup(name)
+    except LookupError:
+        return None, f"ERROR: unknown 'encoding': {name}"
+    return name, None
+
+
+def _bind_encoding(
+    runner: Callable[..., tuple[int, str, str]], encoding: str | None,
+) -> Callable[..., tuple[int, str, str]]:
+    """Forward optional `encoding` kwarg only when the caller explicitly requested one."""
+    if encoding is None:
+        return runner
+    return lambda target, timeout=60: runner(target, timeout=timeout, encoding=encoding)
+
+
 def _run_exec(
-    cmd: object, timeout: Any, run_sd: Callable[..., tuple[int, str, str]],
+    cmd: object,
+    timeout: Any,
+    run_sd: Callable[..., tuple[int, str, str]],
+    encoding: str | None = None,
 ) -> dict[str, Any]:
     """Execute a validated command via `cmd /d /s /c` on Windows or `bash -lc` on POSIX (#700)."""
     normalized = str(cmd).strip()
     if platform.system() == "Windows":
         win_cmd = win_cmd_runner_for(run_sd)
         if win_cmd is not None:
-            return text_content(exec_answer(win_cmd, normalized, timeout))
-        return text_content(exec_answer(run_sd, ["cmd", "/c", normalized], timeout))
-    return text_content(exec_answer(run_sd, ["bash", "-lc", normalized], timeout))
+            return text_content(exec_answer(_bind_encoding(win_cmd, encoding), normalized, timeout))
+        return text_content(exec_answer(_bind_encoding(run_sd, encoding), ["cmd", "/c", normalized], timeout))
+    return text_content(exec_answer(_bind_encoding(run_sd, encoding), ["bash", "-lc", normalized], timeout))
 
 
 def handle_exec_tool(
@@ -63,6 +90,8 @@ def handle_exec_tool(
     # #223/#700: validate single-line policy on the caller's command before spawning.
     cmd = args.get("cmd", "")
     error = _rejection_error(cmd, ctx)
-    if error:
-        return {"isError": True, "content": [{"type": "text", "text": error}]}
-    return _run_exec(cmd, args.get("timeout", 60), run_sd)
+    encoding, enc_error = _validated_encoding(args.get("encoding"))
+    first_error = error or enc_error
+    if first_error:
+        return {"isError": True, "content": [{"type": "text", "text": first_error}]}
+    return _run_exec(cmd, args.get("timeout", 60), run_sd, encoding)

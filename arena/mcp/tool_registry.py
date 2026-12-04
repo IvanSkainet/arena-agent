@@ -51,7 +51,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
          "text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}},
     {"name": "exec.exec", "description": "Namespaced alias for ``exec``. Run shell command outside bridge cgroup (via sd-exec).",
      "inputSchema": {"type": "object", "properties": {
-         "cmd": {"type": "string"}, "timeout": {"type": "integer", "default": 60}},
+         "cmd": {"type": "string"},
+         "timeout": {"type": "integer", "default": 60},
+         "encoding": {"type": "string", "description": "Optional stdout/stderr codec override (default: UTF-8, then Windows OEM console code page)."}},
          "required": ["cmd"], "additionalProperties": False}},
     {"name": "fs.read", "description": "Read file contents (utf-8)",
      "inputSchema": {"type": "object", "properties": {
