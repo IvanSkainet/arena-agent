@@ -99,3 +99,31 @@ def test_helper_do_type_reports_original_index_for_surrogate_after_crlf(
     assert "index 3" in res["error"]
     assert res["length"] == 4
     assert called is False
+
+
+def test_windows_typing_counts_a_refused_key_in_the_characters_it_sends() -> None:
+    """A refusal after a CRLF names the place among the characters sent, not among the caller's."""
+
+    class _RefusesThirdKey:
+        calls = 0
+
+        def SendInput(self, count: int, _events: Any, _size: int) -> int:
+            self.calls += 1
+            return 0 if self.calls == 3 else count
+
+    with pytest.raises(OSError, match=r"took 0 of 2 events at character 3 of 3 .*; 2 were typed before it"):
+        windows_typing.type_text(_RefusesThirdKey(), "a\r\nb", delay_ms=0)
+
+
+def test_helper_do_type_counts_a_refused_key_in_the_characters_it_sends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In the helper's answer `typed`, `length`, and the message all count the characters sent."""
+    calls: list[int] = []
+
+    def _refuses_third_key(*events: Any) -> int:
+        calls.append(len(events))
+        return 0 if len(calls) == 3 else len(events)
+
+    monkeypatch.setattr(helper_server, "_send_input", _refuses_third_key)
+    res = helper_server.do_type("a\r\nb", delay_ms=0)
+    assert res == {"ok": False, "action": "type", "typed": 2, "length": 3,
+                   "error": "SendInput took 0 of 2 events at character 3 of 3"}
