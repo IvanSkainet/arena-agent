@@ -76,14 +76,14 @@ def _sessions_root() -> Path:
 
 
 
-def _safe_rel(path: str) -> Path:
+def _safe_rel(path: object) -> Path:
     rel = Path(str(path).replace("\\", "/"))
     if not str(path).strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
         raise ValueError(f"unsafe session path: {path!r}")
     return rel
 
 
-def _get_session(session_id: str) -> tuple[Session | None, dict[str, Any] | None]:
+def _get_session(session_id: object) -> tuple[Session | None, dict[str, Any] | None]:
     _cleanup_dead()
     sess = _SESSIONS.get(str(session_id))
     if not sess:
@@ -281,7 +281,7 @@ def start(*, lang: str = "python3", name: str = "", cwd: str | None = None,
 
 def exec_code(session_id: str, code: str, *, timeout: float = 30, artifacts: list[str] | None = None) -> dict[str, Any]:
     _cleanup_dead()
-    sess = _SESSIONS.get(str(session_id))
+    sess = _SESSIONS.get(session_id)
     if not sess:
         return {"ok": False, "error": "session not found"}
     if not sess.alive():
@@ -329,9 +329,9 @@ def write_file(session_id: str, path: str, content: str, *, encoding: str = "utf
         target = sess.cwd / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         if encoding == "base64":
-            target.write_bytes(base64.b64decode(str(content)))
+            target.write_bytes(base64.b64decode(content))
         else:
-            target.write_text(str(content), encoding="utf-8")
+            target.write_text(content, encoding="utf-8")
         sess.last_used_at = time.time()
         return {"ok": True, "session_id": session_id, "path": rel.as_posix(), "bytes": target.stat().st_size}
     except Exception as e:
@@ -374,7 +374,7 @@ def list_files(session_id: str, *, max_files: int = 200) -> dict[str, Any]:
     return {"ok": True, "session_id": session_id, "cwd": str(sess.cwd), "count": len(rows), "files": rows, "truncated": len(rows) >= max_files}
 
 
-def session_artifacts(session_id: str, patterns: list[str] | None = None) -> dict[str, Any]:
+def session_artifacts(session_id: object, patterns: list[str] | None = None) -> dict[str, Any]:
     sess, err = _get_session(session_id)
     if err:
         return err
@@ -383,7 +383,7 @@ def session_artifacts(session_id: str, patterns: list[str] | None = None) -> dic
         from arena.autonomy.runner import _artifact_manifest
         from arena.workbench.artifacts import persist_run
         run_id = uuid.uuid4().hex
-        manifest = _artifact_manifest(sess.cwd, [str(p) for p in (patterns or [])])
+        manifest = _artifact_manifest(sess.cwd, list(patterns or []))
         persisted = persist_run(run_id, sess.cwd, manifest)
         sess.last_used_at = time.time()
         return {"ok": True, "session_id": session_id, "run_id": run_id, "artifact_count": len(persisted), "artifacts": persisted}
@@ -399,7 +399,7 @@ def list_sessions() -> dict[str, Any]:
     return {"ok": True, "count": len(rows), "max_sessions": _max_sessions(), "sessions": rows}
 
 
-def stop(session_id: str, *, kill_after: float = 5.0) -> dict[str, Any]:
+def stop(session_id: object, *, kill_after: float = 5.0) -> dict[str, Any]:
     with _SESSIONS_LOCK:
         sess = _SESSIONS.pop(str(session_id), None)
     if not sess:

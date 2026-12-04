@@ -160,7 +160,7 @@ def record_agent_poll(
         root / "agent_activity.json",
         {
             "polled_at": float(now()),
-            "session_id": str(session_id or "")[:128],
+            "session_id": (session_id or "")[:128],
         },
     )
 

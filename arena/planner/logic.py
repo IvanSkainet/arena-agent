@@ -51,17 +51,24 @@ def _step(step_id: int, title: str, reason: str, tools: list[str], *, confirm: b
 
 
 
+def _normalize_constraints(constraints: list[object] | tuple[object, ...] | None) -> list[str]:
+    """Reject bare strings/bytes and return stripped non-empty constraint items."""
+    if isinstance(constraints, (str, bytes)):
+        raise ValueError("constraints must be a list of strings")
+    return [str(c).strip() for c in (constraints or []) if str(c).strip()]
+
+
 def build_plan(
     *,
-    goal: str,
-    context: str = "",
-    constraints: list[str] | None = None,
-    max_steps: int = 8,
+    goal: object,
+    context: object = "",
+    constraints: list[object] | tuple[object, ...] | None = None,
+    max_steps: int | float | str = 8,
     memory_profile: str | None = None,
 ) -> dict[str, Any]:
     goal = str(goal or "").strip()
     context = str(context or "").strip()
-    constraints = [str(c).strip() for c in (constraints or []) if str(c).strip()]
+    cleaned_constraints = _normalize_constraints(constraints)
     if not goal:
         raise ValueError("goal is required")
     max_steps = max(3, min(12, int(max_steps or 8)))
@@ -107,7 +114,7 @@ def build_plan(
         "ok": True,
         "goal": goal,
         "context": context,
-        "constraints": constraints,
+        "constraints": cleaned_constraints,
         "summary": f"A {len(steps)}-step plan for: {goal}",
         "suggested_memory_profile": profile,
         "required_tools": sorted(required_tools),

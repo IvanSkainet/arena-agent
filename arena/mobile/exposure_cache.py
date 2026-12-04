@@ -54,7 +54,7 @@ _UNKNOWN: dict[str, Any] = {"exposed": None, "providers": (), "age_s": None}
 _STATE: dict[str, Any] = _blank()
 
 
-def _public_providers(tunnels: dict[str, Any] | None) -> tuple[str, ...]:
+def _public_providers(tunnels: object) -> tuple[str, ...]:
     """Names of providers currently forwarding from outside this host.
 
     Mirrors how ``access_info.describe`` decides a tunnel counts: a URL

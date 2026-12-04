@@ -5,7 +5,7 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from arena.exec.job_run import run_in_job
@@ -65,7 +65,7 @@ def _is_within(resolved: str, root: str) -> bool:
         return False
 
 
-def _require_trusted_program(argv: list[str], bin_dir: Any = None) -> None:
+def _require_trusted_program(argv: Sequence[object], bin_dir: Any = None) -> None:
     """argv[0] must name a program this project controls.
 
     Arguments may come from anywhere -- a URL, an operator's command

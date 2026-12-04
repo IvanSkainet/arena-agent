@@ -67,11 +67,12 @@ def reconnect(serial: str | None = None, host: str | None = None, port: int | No
         if parsed:
             host, port = parsed
     if host:
-        ok = _wireless.connect(host, int(port or 5555))
+        target_port = port or 5555
+        ok = _wireless.connect(host, target_port)
         if ok.get("ok") and serial:
             from arena.mobile import adb_fallback as _fb
-            _fb.add_alias(serial, f"{host}:{int(port or 5555)}", kind="tcp")
-        return {"ok": bool(ok.get("ok")), "action": "mobile.reconnect", "serial": serial, "host": host, "port": int(port or 5555), "connect": ok}
+            _fb.add_alias(serial, f"{host}:{target_port}", kind="tcp")
+        return {"ok": bool(ok.get("ok")), "action": "mobile.reconnect", "serial": serial, "host": host, "port": target_port, "connect": ok}
     if serial:
         desc = _transport.describe(serial)
         attempts = []

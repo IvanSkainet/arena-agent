@@ -29,7 +29,7 @@ AuditFn = Callable[[dict[str, Any]], None]
 
 
 def _crop_region(
-    x: int | None, y: int | None, width: int | None, height: int | None,
+    x: int | float | str | None, y: int | float | str | None, width: int | float | str | None, height: int | float | str | None,
 ) -> dict[str, int] | None:
     """Report the applied crop, or None when any bound is absent.
 
@@ -80,7 +80,7 @@ async def capture_desktop_screenshot(
     fmt: str = "base64",
     scale: float | None = None,
     max_width: int | None = None,
-    quality: int = 80,
+    quality: int | float | str = 80,
     region_x: int | None = None,
     region_y: int | None = None,
     region_width: int | None = None,

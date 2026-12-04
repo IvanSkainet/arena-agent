@@ -63,7 +63,7 @@ def _tool_category(name: str) -> str:
 
 
 def _normalize_category(value: str) -> str:
-    cat = str(value or "").lower().strip()
+    cat = (value or "").lower().strip()
     if not cat:
         return "safe"
     if cat not in _KNOWN_CATEGORIES:
@@ -346,10 +346,10 @@ def _format_catalog_prompt(entries: list[dict[str, Any]], category: str, fmt: st
 
 def extension_instructions(fmt: str = "arena", style: str = "full",
                            category: str = "") -> dict[str, Any]:
-    fmt = str(fmt or "arena").lower().strip()
+    fmt = (fmt or "arena").lower().strip()
     if fmt not in {"arena", "jsonl", "both"}:
         fmt = "arena"
-    style = "short" if str(style or "full").lower().strip() == "short" else "full"
+    style = "short" if (style or "full").lower().strip() == "short" else "full"
 
     catalog: list[dict[str, Any]] = []
     catalog_text = ""

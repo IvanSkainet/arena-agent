@@ -50,7 +50,7 @@ import signal
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -82,11 +82,11 @@ class _NoFailedAuthMemory(dict):
     Every other key behaves normally.
     """
 
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: object, value: Any) -> None:
         if not str(key).startswith("auth_fail:"):
             super().__setitem__(key, value)
 
-    def __getitem__(self, key: str) -> Any:
+    def __getitem__(self, key: object) -> Any:
         if str(key).startswith("auth_fail:"):
             return []
         return super().__getitem__(key)
@@ -246,7 +246,7 @@ _LEAKED: list[Path] = []
 
 
 @contextlib.contextmanager
-def _signals_held() -> Iterator[None]:
+def _signals_held() -> Generator[None, None, None]:
     """Delay SIGTERM and SIGINT until the block finishes.
 
     The gap between `mkdtemp` returning and the path being recorded is two
@@ -355,7 +355,7 @@ async def _serve(app: web.Application, port: int) -> None:
 
 
 @contextlib.contextmanager
-def _loop_owns_sigterm(stop: asyncio.Event) -> Iterator[None]:
+def _loop_owns_sigterm(stop: asyncio.Event) -> Generator[None, None, None]:
     """Route SIGTERM to `stop` for as long as the loop is running.
 
     The previous handler is put back on the way out rather than the

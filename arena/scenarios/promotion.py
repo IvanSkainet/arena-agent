@@ -8,7 +8,7 @@ from arena.scenarios.mission_bridge import ScenarioMissionStore
 from arena.scenarios.storage import render_scenario_source, validate_name
 
 
-def _safe_step_id(raw: str, idx: int) -> str:
+def _safe_step_id(raw: object, idx: int) -> str:
     sid = str(raw or f"step{idx}").strip()
     sid = re.sub(r"[^A-Za-z0-9_-]+", "_", sid)[:48]
     return sid or f"step{idx}"

@@ -1,6 +1,7 @@
 """CDP diagnostic raw info handler."""
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import parse_qs
 
 from arena.browser.cdp.raw_info_browser import (
@@ -29,7 +30,7 @@ def make_cdp_raw_info_handler(ctx: CdpDiagnosticHandlerContext):
 
         qs = parse_qs(request.query_string)
         port = int(qs.get("port", ["9223"])[0])
-        result = {
+        result: dict[str, Any] = {
             "ok": False,
             "port": port,
             "raw_version": None,

@@ -22,12 +22,12 @@ def _mcp_call_safe(port: int, token: str, tool: str, arguments: dict[str, Any] |
     try:
         payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}
         req = urllib.request.Request(
-            f"http://127.0.0.1:{int(port)}/mcp",
+            f"http://127.0.0.1:{port}/mcp",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:  # nosec B310 -- loopback-only MCP dispatch; nosemgrep: dynamic-urllib-use-detected -- URL is fixed to 127.0.0.1
+        with urllib.request.urlopen(req, timeout=max(1, timeout)) as resp:  # nosec B310 -- loopback-only MCP dispatch; nosemgrep: dynamic-urllib-use-detected -- URL is fixed to 127.0.0.1
             outer = json.loads(resp.read().decode("utf-8", "replace"))
         content = (outer.get("result") or {}).get("content") or []
         text = content[0].get("text", "") if content and isinstance(content[0], dict) else ""

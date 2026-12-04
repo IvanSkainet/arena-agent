@@ -25,7 +25,7 @@ class AgenticRuntime:
 
 
 
-def _safe_browser_head(url: str, browser_head_sync: Callable[[str], dict[str, Any]]) -> dict[str, Any] | None:
+def _safe_browser_head(url: object, browser_head_sync: Callable[[str], dict[str, Any]]) -> dict[str, Any] | None:
     url = str(url or "").strip()
     if not url:
         return None

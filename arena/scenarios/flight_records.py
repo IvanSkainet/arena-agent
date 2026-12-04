@@ -21,7 +21,7 @@ def _now() -> str:
 
 
 def _safe_slug(value: str, *, fallback: str = "record") -> str:
-    s = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(value or "").strip()).strip("-").lower()
+    s = re.sub(r"[^a-zA-Z0-9._-]+", "-", (value or "").strip()).strip("-").lower()
     return s[:80] or fallback
 
 

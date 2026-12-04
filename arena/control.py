@@ -113,7 +113,7 @@ def _agent_halt_reason() -> dict | None:
                 "reason": _control_state["halted_reason"]}
 
 
-def _agent_halt_block_for_tool(name: str) -> dict | None:
+def _agent_halt_block_for_tool(name: object) -> dict | None:
     """The single chokepoint decision used by the MCP tool dispatcher.
 
     Returns a block error when the full stop is engaged AND ``name`` is not a

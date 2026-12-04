@@ -387,8 +387,8 @@ def get_recent_activity(window_minutes: int = 60, limit: int = 30) -> dict:
     import time
     from collections import Counter
 
-    limit = max(1, min(int(limit or 30), 200))
-    window_seconds = max(60, int(window_minutes or 60) * 60)
+    limit = max(1, min(limit or 30, 200))
+    window_seconds = max(60, (window_minutes or 60) * 60)
     now = time.time()
     cutoff = now - window_seconds
 
@@ -470,7 +470,7 @@ def get_recent_activity(window_minutes: int = 60, limit: int = 30) -> dict:
             "path": str(fp),
             "mtime_iso": mtime_iso,
             "age_seconds": max(0, int(now - mtime)),
-            "size_bytes": int(size),
+            "size_bytes": size,
         })
 
     ext_counter: Counter = Counter()
@@ -482,7 +482,7 @@ def get_recent_activity(window_minutes: int = 60, limit: int = 30) -> dict:
 
     return {
         "available": True,
-        "window_minutes": int(window_minutes or 60),
+        "window_minutes": window_minutes or 60,
         "roots_scanned": [str(r) for r in seen_roots],
         "total_seen": total_seen,
         "matched": len(matched),

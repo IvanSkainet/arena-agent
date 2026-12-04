@@ -101,7 +101,7 @@ ALLOWLIST: dict[str, str] = {
         "users configured means 'nobody has a per-user token', not "
         "'everybody is allowed'."
     ),
-    "arena/autonomy/yolo.py:68:gated-refusal": (
+    "arena/autonomy/yolo.py:67:gated-refusal": (
         "Deliberate and documented in the docstring: enabling YOLO requires "
         "the ack token, DISABLING never does. Failing closed on the disable "
         "path would strand an operator with auto-approve stuck on."

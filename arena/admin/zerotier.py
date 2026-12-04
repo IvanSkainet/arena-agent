@@ -148,7 +148,7 @@ def _http_get(path: str, token: str) -> dict[str, Any] | list[Any] | None:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:  # nosec B310 -- loopback zerotier-one control-plane URL (127.0.0.1:9993)  # nosemgrep: dynamic-urllib-use-detected -- URL either loopback / fixed internal endpoint OR routed through arena.security_ssrf._validate_url (see bandit B310 nosec on the same line for the specific rationale)
             body = resp.read().decode("utf-8", "replace")
         return json.loads(body)
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ConnectionError, json.JSONDecodeError):
+    except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError):   # HTTPError is a URLError
         return None
 
 
@@ -521,7 +521,7 @@ def zerotier_network_action(action: str, network_id: str | None = None) -> dict[
                     "networks": snap["networks"],
                     "active_count": snap["active_count"],
                 }
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:   # HTTPError is a URLError
             # Fall through to CLI.
             last_http_error = str(e)
         else:

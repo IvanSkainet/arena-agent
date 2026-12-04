@@ -16,7 +16,7 @@ from arena.resources.mission_schedule_store import (
 )
 
 
-def _parse_dt(value: str) -> dt.datetime | None:
+def _parse_dt(value: object) -> dt.datetime | None:
     text = str(value or "").strip()
     if not text:
         return None

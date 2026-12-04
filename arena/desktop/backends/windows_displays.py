@@ -59,7 +59,7 @@ def _monitor_dpi(shcore: Any, handle: int) -> int | None:
         refused = shcore.GetDpiForMonitor(handle, _MDT_EFFECTIVE_DPI, ctypes.pointer(horizontal), ctypes.pointer(vertical))
     except (AttributeError, OSError):
         return None
-    return None if refused or not horizontal.value else int(horizontal.value)
+    return None if refused or not horizontal.value else horizontal.value
 
 
 def _describe(index: int, info: Any, *, dpi: int | None, active: bool) -> dict[str, Any]:

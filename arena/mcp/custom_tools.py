@@ -29,6 +29,7 @@ import contextvars
 import json
 import os  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -109,7 +110,7 @@ def _static_tool_names() -> set[str]:
 
 
 def normalize_name(name: str) -> str:
-    n = str(name or "").strip()
+    n = (name or "").strip()
     if not n:
         return ""
     return n if n.startswith(PREFIX) else PREFIX + n
@@ -117,7 +118,7 @@ def normalize_name(name: str) -> str:
 
 def _classify(tool: str) -> str:
     from arena.extension_bridge.policy import classify_tool_risk
-    return classify_tool_risk(str(tool or "").strip())
+    return classify_tool_risk((tool or "").strip())
 
 
 def _body_tool_names(spec: dict[str, Any]) -> list[str]:
@@ -136,7 +137,7 @@ def derived_risk_spec(spec: dict[str, Any]) -> str:
     return _max_risk_over(_body_tool_names(spec), set())
 
 
-def _max_risk_over(names: list[str], seen: set[str]) -> str:
+def _max_risk_over(names: Sequence[object], seen: set[str]) -> str:
     mx = 0
     for t in names:
         t = str(t or "").strip()
@@ -382,7 +383,7 @@ def create_tool(name: str, description: str, input_schema: dict[str, Any],
     if not has_call and not has_steps:
         return {"ok": False, "error": "provide 'call' (single) or 'steps' (pipeline)"}
 
-    desc = str(description or "").strip()
+    desc = (description or "").strip()
     if has_call:
         # `has_call` is exactly "call is a non-empty mapping"; the check above
         # already returned when neither call nor steps was supplied.
@@ -492,35 +493,25 @@ def risk_of(name: str) -> str | None:
     return derived_risk_spec(spec)
 
 
-def handle_custom_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
-    n = str(name or "").strip()
-    if not n.startswith(PREFIX):
-        return None
-
-    if n == "custom.list":
-        return text_content(json.dumps(
-            {"ok": True, "count": len(list_tools()), "tools": list_tools()},
-            ensure_ascii=False))
-    if n == "custom.create":
-        res = create_tool(
+def _manage(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Answer one of the three management tools."""
+    if name == MGMT_LIST:
+        return {"ok": True, "count": len(list_tools()), "tools": list_tools()}
+    if name == MGMT_CREATE:
+        return create_tool(
             str(args.get("name", "") or ""),
             str(args.get("description", "") or ""),
             args.get("input_schema") or args.get("inputSchema") or {},
             call=args.get("call"),
             steps=args.get("steps"),
         )
-        return text_content(json.dumps(res, ensure_ascii=False))
-    if n == "custom.remove":
-        res = remove_tool(str(args.get("name", "") or ""))
-        return text_content(json.dumps(res, ensure_ascii=False))
+    if name == MGMT_REMOVE:
+        return remove_tool(str(args.get("name", "") or ""))
+    raise ValueError(f"not a management tool: {name}")
 
-    spec = get_tool(n)
-    if spec is None:
-        return None  # unknown custom.* name -> let the chain fall through
-    err = validate_args(spec, args)
-    if err:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {err}"}]}
 
+def _run_stored(spec: dict[str, Any], args: dict[str, Any], ctx) -> dict[str, Any]:
+    """Run a stored tool, one level deeper in the nesting count."""
     # Recursion-depth safety net for nested custom calls (library reuse).
     depth = _custom_depth.get()
     if depth >= MAX_CUSTOM_DEPTH:
@@ -536,6 +527,23 @@ def handle_custom_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any
         return ctx.call_tool(wrapped, wrapped_args)
     finally:
         _custom_depth.reset(tok)
+
+
+def handle_custom_tool(name: object, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
+    n = str(name or "").strip()
+    if not n.startswith(PREFIX):
+        return None
+    # Written out, not `MGMT_NAMES`: scripts/handler_namespace_consistency.py finds the
+    # handler of a namespace by the tool names spelled in it.
+    if n in ("custom.list", "custom.create", "custom.remove"):
+        return text_content(json.dumps(_manage(n, args), ensure_ascii=False))
+    spec = get_tool(n)
+    if spec is None:
+        return None  # unknown custom.* name -> let the chain fall through
+    err = validate_args(spec, args)
+    if err:
+        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {err}"}]}
+    return _run_stored(spec, args, ctx)
 
 
 MGMT_DEFS = [

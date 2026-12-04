@@ -158,4 +158,9 @@ def _get_cim_json(class_name: str, properties: str) -> list[dict]:
         pass
     return []
 
-__all__ = [name for name in globals() if not name.startswith("__")]
+__all__ = [
+    "Any", "BROWSERS", "ENV_KEYS_OF_INTEREST", "MACOS_BROWSER_APPS", "Optional", "PACKAGE_MANAGERS", "Path",
+    "RUNTIMES", "WINDOWS_BROWSER_PATHS", "_cim_dt", "_get_cim_json", "_powershell_utf8_command", "_run", "_ver",
+    "_which", "annotations", "argparse", "datetime", "getpass", "json", "os", "platform", "re", "shutil", "socket",
+    "subprocess", "sys", "timezone",
+]

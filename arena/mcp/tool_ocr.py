@@ -273,7 +273,7 @@ def _handle_ocr_extract_best(args: dict[str, Any]) -> dict[str, Any]:
     file_arg = str(args.get("file", "") or "").strip()
     if not file_arg:
         return _err("missing 'file' argument")
-    results = []
+    results: list[dict[str, Any]] = []
     best = None
     best_score = None
     for variant in _best_variants(args):

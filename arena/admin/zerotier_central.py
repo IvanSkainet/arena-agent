@@ -302,9 +302,9 @@ def update_member(
     node_id: str,
     *,
     authorized: bool | None = None,
-    name: str | None = None,
-    description: str | None = None,
-    ip_assignments: list[str] | None = None,
+    name: object = None,
+    description: object = None,
+    ip_assignments: list[object] | tuple[object, ...] | None = None,
 ) -> dict[str, Any]:
     """POST /network/{nwid}/member/{nodeId} — approve/deny/rename/pin IP.
 
@@ -325,7 +325,7 @@ def update_member(
     payload: dict[str, Any] = {}
     config: dict[str, Any] = {}
     if authorized is not None:
-        config["authorized"] = bool(authorized)
+        config["authorized"] = authorized
     if ip_assignments is not None:
         config["ipAssignments"] = [str(x).strip() for x in ip_assignments if str(x).strip()]
     if config:

@@ -57,7 +57,7 @@ def _schedule_path(schedules_dir: Path, schedule_id: str) -> Path:
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9._-]+", "-", str(text or "").strip()).strip("-").lower() or "schedule"
+    return re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip()).strip("-").lower() or "schedule"
 
 
 
@@ -135,7 +135,7 @@ def save_schedule_def(schedules_dir: Path, data: dict[str, Any]) -> dict[str, An
 
 
 def delete_schedule_def(schedules_dir: Path, schedule_id: str) -> dict[str, Any]:
-    schedule_id = str(schedule_id or "").strip()
+    schedule_id = (schedule_id or "").strip()
     if not schedule_id:
         return {"ok": False, "error": "missing schedule_id", "status": 400}
     try:

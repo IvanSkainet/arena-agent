@@ -51,13 +51,13 @@ def parse_tesseract_tsv(tsv: str, *, min_confidence: int = 40, max_words: int = 
 _NO_TESSERACT = MissingTool("tesseract is not installed", ("tesseract",))
 
 
-def _floor(min_confidence: int | None) -> int:
+def _floor(min_confidence: int | float | str | None) -> int:
     """The least confidence a word is kept at: 40 when none was asked for, and 0 when 0 was."""
     # `min_confidence or 40` read an explicit 0 as "not given" and filtered at 40.
     return 40 if min_confidence is None else max(0, int(min_confidence))
 
 
-def _move_to_desktop(words: list[dict[str, Any]], region_x: int | None, region_y: int | None) -> None:
+def _move_to_desktop(words: list[dict[str, Any]], region_x: int | float | str | None, region_y: int | float | str | None) -> None:
     """Word boxes are read in the picture; a capture of a region starts at the region's corner."""
     if None in (region_x, region_y):
         return
@@ -79,8 +79,8 @@ async def ocr_desktop(
     min_confidence: int = 40,
     psm: int = 11,
     max_results: int = 20,
-    prefer_active_window: bool = False,
-    within_active_window: bool = False,
+    prefer_active_window: object = False,
+    within_active_window: object = False,
     active_window: dict[str, Any] | None = None,
     region_x: int | None = None,
     region_y: int | None = None,

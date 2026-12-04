@@ -14,7 +14,7 @@ from pathlib import Path
 from arena.constants import BRIDGE_DIR
 
 
-async def kwin_focus_window_via_script(target_id: str, *, desktop_exec) -> dict[str, object]:
+async def kwin_focus_window_via_script(target_id: object, *, desktop_exec) -> dict[str, object]:
     qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
     if not qdbus or not shutil.which("journalctl") or not str(target_id or "").strip():
         return {"ok": False, "backend": "kwin_focus_script", "error": "kwin scripting unavailable"}

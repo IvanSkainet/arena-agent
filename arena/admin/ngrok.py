@@ -48,6 +48,13 @@ from arena.util import _subprocess_kwargs
 
 NGROK_STATE: dict[str, Any] = {"proc": None, "url": "", "log": []}
 
+
+def _captured_url() -> str:
+    """The URL the monitor thread has written so far; "" while there is none."""
+    # A function, because the thread writes the entry behind the caller's back:
+    # read in place after `NGROK_STATE["url"] = ""`, a checker takes it for "".
+    return str(NGROK_STATE["url"] or "")
+
 # ---------------------------------------------------------------------------
 # Wait-timeout tunable (mirrors v4.24.1 cloudflared clamp/env pattern)
 # ---------------------------------------------------------------------------
@@ -330,6 +337,12 @@ def _classify_error(log_lines: list[str]) -> tuple[str, str]:
             "Docs: https://ngrok.com/docs/errors/")
 
 
+def _spawn(argv: list[str], **kwargs: Any) -> subprocess.Popen:
+    """Start the ngrok child; a seam, so that a test replaces this and not ``Popen`` for the whole process."""
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- no shell; see the nosec below
+    return subprocess.Popen(argv, **kwargs)  # nosec B603 -- no shell; argv is the resolved ngrok binary, "http", the port, fixed flags, a region
+
+
 def _start_ngrok(bin_path: str, port: int, *,
                  subprocess_kwargs: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     if NGROK_STATE["proc"] and NGROK_STATE["proc"].poll() is None:
@@ -350,7 +363,7 @@ def _start_ngrok(bin_path: str, port: int, *,
     try:
         kwargs = _subprocess_kwargs()
         kwargs.update(subprocess_kwargs())
-        NGROK_STATE["proc"] = subprocess.Popen(
+        NGROK_STATE["proc"] = _spawn(
             argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -388,7 +401,7 @@ def _start_ngrok(bin_path: str, port: int, *,
             NGROK_STATE["url"] = api_url
             break
         # Fall back to stdout regex capture.
-        if NGROK_STATE["url"]:
+        if _captured_url():
             break
         if NGROK_STATE["proc"].poll() is not None:
             # Give the monitor thread one more beat to drain any

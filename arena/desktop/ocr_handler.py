@@ -33,7 +33,7 @@ def _target_point(match: dict, position: str, offset_x: int, offset_y: int) -> t
     center = match.get("center") or {"x": left + width // 2, "y": top + height // 2}
     x = int(center.get("x", left + width // 2))
     y = int(center.get("y", top + height // 2))
-    position = str(position or "center").lower()
+    position = (position or "center").lower()
     if position == "left":
         x = left
     elif position == "right":
@@ -42,7 +42,7 @@ def _target_point(match: dict, position: str, offset_x: int, offset_y: int) -> t
         y = top
     elif position == "bottom":
         y = top + height
-    return x + int(offset_x or 0), y + int(offset_y or 0)
+    return x + (offset_x or 0), y + (offset_y or 0)
 
 
 

@@ -22,7 +22,7 @@ def runs_root() -> Path:
     return p
 
 
-def safe_run_id(run_id: str) -> str:
+def safe_run_id(run_id: object) -> str:
     rid = str(run_id or "").strip()
     if not rid or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in rid):
         raise ValueError("invalid run_id")
@@ -30,8 +30,8 @@ def safe_run_id(run_id: str) -> str:
 
 
 def safe_rel(path: str) -> Path:
-    rel = Path(str(path).replace("\\", "/"))
-    if not str(path).strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
+    rel = Path(path.replace("\\", "/"))
+    if not path.strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
         raise ValueError("invalid artifact path")
     return rel
 

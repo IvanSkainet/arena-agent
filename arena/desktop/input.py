@@ -84,6 +84,19 @@ def _shell_safe_number(value: Any, *, default: int, low: int, high: int) -> int 
     return float(clamped) if isinstance(clamped, float) else int(clamped)
 
 
+def _shell_safe_coord(value: Any) -> int:
+    """Return a built-in int coordinate safe for shell command interpolation."""
+    if isinstance(value, bool):
+        raise ValueError("coordinate must be an integer, not bool")
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(f"coordinate must be a whole number, got {value!r}")
+        return int(value)
+    if isinstance(value, int):
+        return int.__int__(value)
+    return int.__int__(int(value))
+
+
 def display_env() -> str:
     return f'DISPLAY={os.environ.get("DISPLAY", ":0")}'
 
@@ -94,15 +107,16 @@ def display_env() -> str:
 # unaffected. `build_key_command` is the exception -- see its own note.
 def build_click_command(*, env: dict[str, Any], x: int, y: int, button: str = "left", double: bool = False, activate: bool = True, has_kdotool: bool = False) -> tuple[str | None, str, MissingTool | None]:
     """Return (command, tool, error)."""
+    x, y = _shell_safe_coord(x), _shell_safe_coord(y)
     btn_code = YDOTOOL_BUTTONS.get(button, "0x110")
     disp = display_env()
     parts: list[str] = []
     if env.get("has_ydotool"):
-        parts.append(f'ydotool mousemove --absolute {int(x)} {int(y)}')
+        parts.append(f'ydotool mousemove --absolute {x} {y}')
         if activate and has_kdotool:
             parts.append(
-                f'kdotool search --position {int(x)} {int(y)} 2>/dev/null && '
-                f'kdotool activate $(kdotool search --position {int(x)} {int(y)} 2>/dev/null | head -1) 2>/dev/null || true'
+                f'kdotool search --position {x} {y} 2>/dev/null && '
+                f'kdotool activate $(kdotool search --position {x} {y} 2>/dev/null | head -1) 2>/dev/null || true'
             )
         parts.append(f'ydotool click {btn_code}')
         if double:
@@ -111,12 +125,12 @@ def build_click_command(*, env: dict[str, Any], x: int, y: int, button: str = "l
     if env.get("has_xdotool"):
         if activate:
             parts.append(
-                f'{disp} xdotool mousemove {int(x)} {int(y)} && '
+                f'{disp} xdotool mousemove {x} {y} && '
                 f'{disp} xdotool getmouselocation --shell 2>/dev/null | grep WINDOW | cut -d= -f2 | '
                 f'xargs -I{{}} {disp} xdotool windowactivate {{}} 2>/dev/null || true'
             )
         else:
-            parts.append(f'{disp} xdotool mousemove {int(x)} {int(y)}')
+            parts.append(f'{disp} xdotool mousemove {x} {y}')
         click_type = "1" if button == "left" else ("2" if button == "middle" else "3")
         click_opt = "--repeat 2" if double else ""
         parts.append(f'{disp} xdotool click {click_opt} {click_type}')
@@ -216,11 +230,12 @@ def _xdotool_mouse_verb(absolute: bool) -> str:
 
 
 def build_mouse_command(*, env: dict[str, Any], x: int, y: int, absolute: bool = True) -> tuple[str | None, str, MissingTool | None]:
+    x, y = _shell_safe_coord(x), _shell_safe_coord(y)
     disp = display_env()
     if env.get("has_ydotool"):
         abs_flag = "--absolute" if absolute else ""
-        return f'ydotool mousemove {abs_flag} {int(x)} {int(y)}', "ydotool", None
+        return f'ydotool mousemove {abs_flag} {x} {y}', "ydotool", None
     if env.get("has_xdotool"):
-        return f'{disp} xdotool {_xdotool_mouse_verb(absolute)} {int(x)} {int(y)}', "xdotool", None
+        return f'{disp} xdotool {_xdotool_mouse_verb(absolute)} {x} {y}', "xdotool", None
     return None, "none", MissingTool(
         "No mouse tool available (need ydotool or xdotool)", ("ydotool", "xdotool"))

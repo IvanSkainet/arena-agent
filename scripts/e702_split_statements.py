@@ -57,6 +57,11 @@ _SUITE_KEYWORDS = frozenset({
 })
 
 
+def _last_row(node: ast.stmt) -> int:
+    """The row a statement ends on; its first row when the parser did not say."""
+    return getattr(node, "end_lineno", None) or node.lineno
+
+
 def unsafe_rows(tree: ast.AST, source_lines: list[str] | None = None) -> set[int]:
     """Rows we refuse to touch.
 
@@ -131,7 +136,7 @@ def unsafe_rows(tree: ast.AST, source_lines: list[str] | None = None) -> set[int
         # legitimately span rows; using their range would blacklist the whole
         # file (first attempt did exactly that: 0 splits, 316 "unsafe").
         if isinstance(node, ast.stmt) and not hasattr(node, "body"):
-            end = getattr(node, "end_lineno", node.lineno)
+            end = _last_row(node)
             if end != node.lineno:
                 # A statement spanning rows makes EVERY row it covers unsafe,
                 # not just its first: the closing row can also host the next

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -162,7 +163,7 @@ class TunnelsBreaker:
         rec.last_error = None
         rec.last_success_at = self._clock()
 
-    def record_failure(self, key: str, *, error: str | None = None) -> None:
+    def record_failure(self, key: str, *, error: object = None) -> None:
         """Increment the failure counter for ``key`` and open the
         breaker if the threshold is met. ``error`` is stashed so
         ``describe_open`` can surface it."""
@@ -249,7 +250,7 @@ class TunnelsBreaker:
 _DEFAULT: TunnelsBreaker | None = None
 
 
-def summarize_snapshot(snapshot: dict[str, dict]) -> dict:
+def summarize_snapshot(snapshot: Mapping[Any, Any]) -> dict:
     """Compact per-provider view of a breaker snapshot (v4.16.0).
 
     Turns the raw ``{key: record}`` dict into a shape that answers
@@ -283,7 +284,7 @@ def summarize_snapshot(snapshot: dict[str, dict]) -> dict:
         fails = 0
         if isinstance(rec, dict):
             raw = rec.get("consecutive_failures", 0)
-            fails = int(raw) if isinstance(raw, int) else 0
+            fails = raw if isinstance(raw, int) else 0
         if state == "open":
             open_providers.add(provider)
         elif fails > 0:

@@ -19,7 +19,7 @@ def root() -> Path:
     return p
 
 
-def _safe_name(name: str) -> str:
+def _safe_name(name: object) -> str:
     n = str(name or "").strip()
     if not n or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for c in n) or n in {".", ".."}:
         raise ValueError("server name must use only letters, digits, dot, underscore and dash")
@@ -31,8 +31,8 @@ def _server_dir(name: str) -> Path:
 
 
 def _safe_rel(path: str) -> Path:
-    rel = Path(str(path).replace("\\", "/"))
-    if not str(path).strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
+    rel = Path(path.replace("\\", "/"))
+    if not path.strip() or rel.is_absolute() or rel.drive or any(part in ("..", "") for part in rel.parts):
         raise ValueError(f"unsafe server path: {path!r}")
     return rel
 
@@ -101,7 +101,7 @@ def _meta_path(name: str) -> Path:
 
 
 def create(name: str, *, files: list[dict[str, Any]] | None = None,
-           command: str | None = None, args: list[str] | None = None,
+           command: object = None, args: object = None,
            entry: str = "server.py", overwrite: bool = False) -> dict[str, Any]:
     safe = _safe_name(name)
     d = _server_dir(safe)

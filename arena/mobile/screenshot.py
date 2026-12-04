@@ -269,7 +269,7 @@ def _capture_png(
 
 def _postprocess(
     partial: dict[str, Any], *,
-    max_width, max_size, quality: int, format: str,
+    max_width, max_size, quality: int | float | str, format: str,
 ) -> dict[str, Any]:
     """Common downscale + re-encode stage for raw and PNG paths."""
     img = partial.pop("_pil_image")
@@ -357,7 +357,7 @@ def _png_dimensions(png: bytes) -> tuple[int, int]:
 
 # Kept for backwards compat with tests that call the old _encode helper.
 def _encode(img, buf, *, fmt: str, quality: int) -> None:
-    q = max(1, min(100, int(quality)))
+    q = max(1, min(100, quality))
     if fmt == "jpeg":
         if img.mode in ("RGBA", "P"):
             img = img.convert("RGB")

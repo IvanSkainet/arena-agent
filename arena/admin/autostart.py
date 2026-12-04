@@ -93,7 +93,7 @@ def is_enabled(transport: str, root_agent: Path | str) -> bool:
     return marker_path(transport, root_agent).exists()
 
 
-def enable(transport: str, root_agent: Path | str, *, port: int) -> Path:
+def enable(transport: str, root_agent: Path | str, *, port: int | float | str) -> Path:
     """Write the marker so the next bridge boot autostarts this
     transport. Idempotent — overwrites an existing marker with
     a fresh timestamp/port so operators can grep the file to

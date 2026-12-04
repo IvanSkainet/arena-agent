@@ -27,6 +27,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 SPLITTER = REPO / "scripts" / "e702_split_statements.py"
 
@@ -96,6 +98,17 @@ def test_multiline_statement_marks_every_row_it_covers():
     )
     unsafe = _unsafe(src)
     assert {2, 3, 4} <= unsafe
+
+
+@pytest.mark.parametrize("end_row", ["is None", "is not there"])
+def test_a_statement_without_an_end_row_counts_as_one_row(end_row):
+    """`end_lineno` is optional in the ast; a statement that has none ends where it starts (#563)."""
+    tree = ast.parse("a = 1\nb = 2\n")
+    for statement in tree.body:
+        statement.end_lineno = None
+        if end_row == "is not there":
+            del statement.end_lineno
+    assert e702.unsafe_rows(tree, ["a = 1", "b = 2"]) == set()
 
 
 def test_a_split_preserves_the_ast_and_behaviour(tmp_path):

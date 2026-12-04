@@ -15,7 +15,7 @@ import ctypes
 import ctypes.wintypes as wt
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from arena.desktop.backends import _win32_api as _api
@@ -30,14 +30,14 @@ logger = logging.getLogger(__name__)
 
 def _rect_to_geometry(rect: wt.RECT) -> dict[str, int]:
     return {
-        "x": int(rect.left),
-        "y": int(rect.top),
-        "width": int(rect.right - rect.left),
-        "height": int(rect.bottom - rect.top),
+        "x": rect.left,
+        "y": rect.top,
+        "width": rect.right - rect.left,
+        "height": rect.bottom - rect.top,
     }
 
 
-def _geometry_area(geom: dict[str, int] | None) -> int:
+def _geometry_area(geom: Mapping[str, Any] | None) -> int:
     if not geom:
         return 0
     return max(0, int(geom.get("width") or 0)) * max(0, int(geom.get("height") or 0))
@@ -47,14 +47,14 @@ def _client_rect_geometry(hwnd: int) -> dict[str, int] | None:
     rect = wt.RECT()
     if not user32.GetClientRect(wt.HWND(hwnd), ctypes.byref(rect)):
         return None
-    width = int(rect.right - rect.left)
-    height = int(rect.bottom - rect.top)
+    width = rect.right - rect.left
+    height = rect.bottom - rect.top
     if width <= 0 or height <= 0:
         return None
     pt = wt.POINT(0, 0)
     if not user32.ClientToScreen(wt.HWND(hwnd), ctypes.byref(pt)):
         return None
-    return {"x": int(pt.x), "y": int(pt.y), "width": width, "height": height}
+    return {"x": pt.x, "y": pt.y, "width": width, "height": height}
 
 
 def _dwm_frame_geometry(hwnd: int) -> dict[str, int] | None:
@@ -155,7 +155,7 @@ def _child_window_candidates(hwnd: int, owner_pid: int | None = None) -> list[di
                 # entry, because nothing downstream can tell.
                 logger.debug("[desktop] no pid for child hwnd %s of %s", child, hwnd)
                 return True
-            if owner_pid is not None and int(pid.value) != int(owner_pid):
+            if owner_pid is not None and pid.value != owner_pid:
                 return True
             title, cls = _window_text(child)
             geom, source = _window_rect_geometry(child)
@@ -163,7 +163,7 @@ def _child_window_candidates(hwnd: int, owner_pid: int | None = None) -> list[di
                 "id": str(child),
                 "title": title,
                 "class": cls,
-                "pid": int(pid.value),
+                "pid": pid.value,
                 "geometry": geom,
                 "visible": visible,
                 "minimized": bool(user32.IsIconic(child)),
@@ -265,12 +265,12 @@ def _describe_window(hwnd: int, *, foreground: int, visible_only: bool) -> dict[
         return None
     pid = wt.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    geometry, visual_child, geometry_source = _best_window_geometry(hwnd, owner_pid=int(pid.value))
+    geometry, visual_child, geometry_source = _best_window_geometry(hwnd, owner_pid=pid.value)
     item: dict[str, Any] = {
         "id": str(hwnd),
         "title": title,
         "class": cls,
-        "pid": int(pid.value),
+        "pid": pid.value,
         "geometry": geometry,
         "visible": visible,
         "minimized": bool(user32.IsIconic(hwnd)),

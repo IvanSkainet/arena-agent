@@ -151,7 +151,7 @@ def list_sensors(
         "sensors": sensors,
     }
     if include_recent_events:
-        limit = max(1, min(10, int(events_per_sensor or 1)))
+        limit = max(1, min(10, events_per_sensor or 1))
         result["recent_events"] = _parse_recent_events(text, sensors, limit=limit)
     return result
 

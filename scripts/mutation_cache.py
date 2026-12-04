@@ -142,8 +142,8 @@ def record(source: str, tests: tuple[str, ...] | list[str], *,
     data = load()
     data["entries"][source] = {
         "fingerprint": fingerprint(source, tests),
-        "survived": int(survived),
-        "total": int(total),
+        "survived": survived,
+        "total": total,
         "tests": sorted(tests),
         "tool": tool_version(),
         "reason": reason,

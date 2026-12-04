@@ -36,7 +36,9 @@ have to be rediscovered.
 
 **Roughly 90 % of the count is one checker limitation, not 700 defects.**
 
-pyrefly 1.2.0 does not narrow a *union of tuples* when the result is unpacked.
+pyrefly 1.2.0 does not narrow a *union of tuples* when the result is unpacked
+(measured again with 1.5.2 on 2026-12-03, #563: still `Path | None` after
+unpacking, `Path` after indexing; the preset table below was not measured again).
 Given the accurate signature
 
 ```python

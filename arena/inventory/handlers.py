@@ -84,7 +84,7 @@ def make_hardware_handlers(ctx: HandlerContext) -> HardwareHandlers:
             timeout = 60 if _sys.platform == "win32" else 30
         loop = asyncio.get_running_loop()
         nocache = (request.query.get("nocache", "0").lower() in ("1", "true", "yes"))
-        key = (section or "", fmt, int(timeout))
+        key = (section or "", fmt, timeout)
         import time as _t
         if not nocache:
             cached = _cache_lookup(_inv_cache, key, _t.monotonic)
@@ -112,7 +112,7 @@ def make_hardware_handlers(ctx: HandlerContext) -> HardwareHandlers:
             timeout = 90 if _sys.platform == "win32" else 45
         include_inventory = (request.query.get("include_inventory", "1").lower() not in ("0", "false", "no"))
         nocache = (request.query.get("nocache", "0").lower() in ("1", "true", "yes"))
-        key = (int(timeout), include_inventory)
+        key = (timeout, include_inventory)
         import time as _t
         if not nocache:
             cached = _cache_lookup(_hw_cache, key, _t.monotonic)

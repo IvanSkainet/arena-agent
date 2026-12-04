@@ -77,6 +77,13 @@ from arena.util import _subprocess_kwargs
 
 BORE_STATE: dict[str, Any] = {"proc": None, "url": "", "log": [], "monitor": None}
 
+
+def _captured_url() -> str:
+    """The URL the monitor thread has written so far; "" while there is none."""
+    # A function, because the thread writes the entry behind the caller's back:
+    # read in place after `BORE_STATE["url"] = ""`, a checker takes it for "".
+    return str(BORE_STATE["url"] or "")
+
 # ---------------------------------------------------------------------------
 # Wait-timeout tunable (same 1--300s clamp as cloudflared / ngrok)
 # ---------------------------------------------------------------------------
@@ -411,7 +418,7 @@ def _start_bore(bin_path: str, port: int, *,
     deadline = time.monotonic() + total_wait
     process_died_early = False
     while time.monotonic() < deadline:
-        if BORE_STATE["url"]:
+        if _captured_url():
             break
         if BORE_STATE["proc"].poll() is not None:
             # Give the monitor thread one more beat to drain

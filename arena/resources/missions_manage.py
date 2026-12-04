@@ -44,7 +44,7 @@ def _slug(text: str) -> str:
     listed afterwards -- written successfully, addressable by nothing.
     A leading dot goes for the same reason.
     """
-    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(text or "").strip())
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip())
     slug = re.sub(r"\.{2,}", ".", slug).strip("-.").lower()
     return slug or "mission"
 
@@ -67,7 +67,11 @@ def list_mission_templates() -> dict[str, Any]:
 
 
 
-def compose_mission_draft(*, goal: str, context: str = "", constraints: list[str] | None = None, max_steps: int = 8, memory_profile: str | None = None, title: str = "", template: str = "", build_plan: Callable[..., dict[str, Any]], plan: dict[str, Any] | None = None) -> dict[str, Any]:
+def compose_mission_draft(
+    *, goal: object, context: str = "", constraints: list[str] | None = None, max_steps: int = 8,
+    memory_profile: str | None = None, title: str = "", template: str = "",
+    build_plan: Callable[..., dict[str, Any]], plan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     goal = str(goal or "").strip()
     if not goal:
         return {"ok": False, "error": "missing goal", "status": 400}
@@ -145,7 +149,7 @@ def create_mission_from_draft(*, missions_dir: Path, draft: dict[str, Any], miss
 
 
 def run_mission(*, root_agent: Path, mission_id: str, step: int | None = None, timeout: int = 180, subprocess_kwargs: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    if not str(mission_id or "").strip():
+    if not (mission_id or "").strip():
         return {"ok": False, "error": "missing mission_id", "status": 400}
     unusable = unusable_directory_name(mission_id, label="mission id")
     if unusable:
@@ -156,16 +160,18 @@ def run_mission(*, root_agent: Path, mission_id: str, step: int | None = None, t
         # surrogate dies encoding the argument. Both were 500s.
         return {"ok": False, "error": unusable, "status": 400}
     script = root_agent / "scripts" / "mission_manager.py"
-    cmd = [sys.executable, str(script), "run", mission_id, "--timeout", str(int(timeout or 180))]
+    cmd = [sys.executable, str(script), "run", mission_id, "--timeout", str(timeout or 180)]
     if step is not None:
-        cmd += ["--step", str(int(step))]
+        cmd += ["--step", str(step)]
     env = {**os.environ, "ARENA_AGENT_HOME": str(root_agent)}
-    cp = subprocess.run(cmd, cwd=str(root_agent), env=env, capture_output=True, text=True, timeout=int(timeout or 180) + 60, **subprocess_kwargs())
+    # nosemgrep: dangerous-subprocess-use-audit -- no shell; argv is this interpreter, the bundled script, the id checked above, two integers
+    cp = subprocess.run(  # nosec B603 -- no shell; argv is this interpreter, the bundled script, the id checked above and two integers
+        cmd, cwd=str(root_agent), env=env, capture_output=True, text=True, check=False, timeout=(timeout or 180) + 60, **subprocess_kwargs())
     return {"ok": cp.returncode == 0, "mission_id": mission_id, "step": step, "exit_code": cp.returncode, "stdout": cp.stdout[-12000:], "stderr": cp.stderr[-8000:]}
 
 
 def rerun_mission(*, root_agent: Path, missions_dir: Path, mission_id: str, failed_only: bool = False, step: int | None = None, timeout: int = 180, subprocess_kwargs: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    mission_id = str(mission_id or "").strip()
+    mission_id = (mission_id or "").strip()
     if not mission_id:
         return {"ok": False, "error": "missing mission_id", "status": 400}
     inferred = infer_rerun_step(missions_dir, mission_id, failed_only=failed_only)
@@ -174,7 +180,7 @@ def rerun_mission(*, root_agent: Path, missions_dir: Path, mission_id: str, fail
     effective_step = step if step is not None else inferred.get("step")
     result = run_mission(root_agent=root_agent, mission_id=mission_id, step=effective_step, timeout=timeout, subprocess_kwargs=subprocess_kwargs)
     result["rerun"] = True
-    result["failed_only"] = bool(failed_only)
+    result["failed_only"] = failed_only
     return result
 
 

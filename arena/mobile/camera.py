@@ -351,10 +351,10 @@ def pull_photo(serial: str, path: str, *,
             img = Image.open(io.BytesIO(data))
             img.load()
             width, height = img.width, img.height
-            if max_size and int(max_size) > 0:
+            if max_size and max_size > 0:
                 long_side = max(width, height)
-                if long_side > int(max_size):
-                    ratio = int(max_size) / long_side
+                if long_side > max_size:
+                    ratio = max_size / long_side
                     tw, th = max(1, int(width * ratio)), max(1, int(height * ratio))
                     img = img.resize((tw, th), Image.Resampling.LANCZOS)
                     width, height = tw, th

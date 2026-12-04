@@ -45,7 +45,7 @@ class ResourceHandlers:
 
 
 def _query_bool(value: str) -> bool | None:
-    text = str(value or "").strip().lower()
+    text = (value or "").strip().lower()
     if text in {"1", "true", "yes", "on"}:
         return True
     if text in {"0", "false", "no", "off"}:

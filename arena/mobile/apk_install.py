@@ -122,7 +122,7 @@ def _consent_token(sha256_hex: str) -> str:
 
 
 
-def save_upload(filename: str, data: bytes) -> dict[str, Any]:
+def save_upload(filename: str, data: bytes | bytearray) -> dict[str, Any]:
     """Persist a client-uploaded APK into `STAGING_ROOT`. Returns the
     same shape as `prepare()` so a UI can chain upload → install
     without a second `prepare` round-trip.

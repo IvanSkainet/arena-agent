@@ -24,7 +24,7 @@ _KSCREEN_HEAD_RE = re.compile(r"^Output:\s*(\d+)\s+(\S+)(?:\s+(\S+))?")
 _KSCREEN_GEOM_RE = re.compile(r"Geometry:\s*(-?\d+),(-?\d+)\s+(\d+)x(\d+)")
 
 
-def _strip_ansi(text: str) -> str:
+def _strip_ansi(text: object) -> str:
     return _ANSI_RE.sub("", str(text or ""))
 
 
@@ -95,7 +95,7 @@ def parse_kscreen_doctor_outputs(stdout: str) -> list[dict[str, Any]]:
 
 
 
-def match_display(outputs: list[dict[str, Any]], display: str | None) -> dict[str, Any] | None:
+def match_display(outputs: list[dict[str, Any]], display: object) -> dict[str, Any] | None:
     display = str(display or "").strip()
     if not display:
         return None

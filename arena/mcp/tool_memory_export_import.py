@@ -109,7 +109,7 @@ def _handle_import(db_path: Path, args: dict[str, Any]) -> dict[str, Any]:
     if not data:
         return {"isError": True, "content": [{"type": "text", "text": "ERROR: missing 'data' argument (JSONL text)"}]}
 
-    entries = []
+    entries: list[dict[str, Any]] = []
     errors = []
     for i, line in enumerate(data.strip().split("\n"), 1):
         line = line.strip()

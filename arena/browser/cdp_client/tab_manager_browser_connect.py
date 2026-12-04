@@ -24,6 +24,7 @@ class CDPTabManagerBrowserConnectMixin:
         # assigned: annotations only, so runtime behaviour is unchanged.
         # Written down because an undeclared interface lets a real typo
         # hide among the noise it generates.
+        _browser_listener_task: Optional[asyncio.Task]
         port: int
         ws_diagnostics: Dict[str, Any]
 

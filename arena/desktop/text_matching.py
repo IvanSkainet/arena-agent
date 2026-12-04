@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -47,7 +48,7 @@ def coerce_geometry(value: Any) -> dict[str, int] | None:
     return None
 
 
-def point_in_geometry(center: dict[str, int], geometry: Any) -> bool:
+def point_in_geometry(center: Mapping[str, Any], geometry: Any) -> bool:
     bounds = coerce_geometry(geometry)
     if not bounds:
         return False
@@ -102,8 +103,8 @@ def find_text_matches(
     query: str,
     *,
     max_results: int = 20,
-    prefer_active_window: bool = False,
-    within_active_window: bool = False,
+    prefer_active_window: object = False,
+    within_active_window: object = False,
     active_window_geometry: Any = None,
 ) -> list[dict[str, Any]]:
     query_norm = normalize_text(query)
@@ -158,7 +159,7 @@ def find_text_matches(
         ),
         reverse=True,
     )
-    return matches[:max(1, int(max_results or 20))]
+    return matches[:max(1, max_results or 20)]
 
 
 __all__ = [

@@ -45,7 +45,7 @@ def _resolve(provider_id: str) -> tuple[EmulatorProvider, str] | dict[str, Any]:
     return provider, binary
 
 
-def _run(argv: list[str], timeout: int) -> dict[str, Any]:
+def _run(argv: list[str], timeout: int | float | str) -> dict[str, Any]:
     """Run argv directly. No shell, no string interpolation."""
     try:
         cp = subprocess.run(  # nosec B603 -- argv list from a static provider table; shell is never used.
@@ -161,7 +161,7 @@ def attach(*, serial_hint: str = "", wait_s: int = 0, poll_s: float = 1.0) -> di
     except Exception as exc:  # pragma: no cover - mobile domain always present
         return _err(f"mobile_domain_unavailable: {type(exc).__name__}: {exc}")
 
-    deadline = time.monotonic() + max(0, int(wait_s))
+    deadline = time.monotonic() + max(0, wait_s)
     snapshot: dict[str, Any] = {}
     while True:
         snapshot = list_devices()
@@ -174,7 +174,7 @@ def attach(*, serial_hint: str = "", wait_s: int = 0, poll_s: float = 1.0) -> di
                 "devices": devices,
                 "adb_installed": snapshot.get("adb_installed"),
                 "hint": snapshot.get("hint"),
-                "waited_s": max(0, int(wait_s)) if not devices else None,
+                "waited_s": max(0, wait_s) if not devices else None,
                 "next": "Drive the device with mobile.shell / mobile.screenshot / mobile.tap / mobile.install.",
             }
         time.sleep(max(0.05, float(poll_s)))

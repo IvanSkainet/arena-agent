@@ -7,6 +7,7 @@ import re
 import socket
 import ssl
 import time
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import dns.resolver
@@ -15,7 +16,7 @@ import httpx
 
 def j(x): print(json.dumps(x, ensure_ascii=False, indent=2))
 def dns_lookup(domain, types):
-    out={}
+    out: dict[str, Any] = {}
     for rt in types:
         try:
             out[rt]=[r.to_text() for r in dns.resolver.resolve(domain, rt, lifetime=6)]
@@ -30,6 +31,8 @@ def tls_check(host, port=443):
         with socket.create_connection((host, port), timeout=8) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as s:
                 cert=s.getpeercert()
+                if cert is None:   # no certificate from the peer: reported like every other failure here
+                    raise ssl.SSLError('the peer sent no certificate')
                 return {'ok': True, 'host': host, 'port': port, 'elapsed_sec': round(time.time()-t,3), 'version': s.version(), 'cipher': s.cipher(), 'subject': cert.get('subject'), 'issuer': cert.get('issuer'), 'notBefore': cert.get('notBefore'), 'notAfter': cert.get('notAfter'), 'san': cert.get('subjectAltName')}
     except Exception as e:
         return {'ok': False, 'host': host, 'port': port, 'error': repr(e)}

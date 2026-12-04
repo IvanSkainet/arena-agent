@@ -98,7 +98,7 @@ def write_relauncher(
     task_name: str = "ArenaUnifiedBridge",
 ) -> tuple[Path, Path]:
     """Write the wait/relaunch CMD and its detached WSH shim."""
-    port = _bridge_port() if port is None else int(port)
+    port = _bridge_port() if port is None else port
     root = str(install_root).replace("/", "\\")
     cmd = install_root / ".arena-restart.cmd"
     shim = install_root / ".arena-restart.vbs"
@@ -130,7 +130,7 @@ def prepare_relaunch(
     task_name: str = "ArenaUnifiedBridge",
 ) -> dict[str, Any]:
     """Write and start the helper before the bridge schedules its exit."""
-    parent_pid = os.getpid() if parent_pid is None else int(parent_pid)
+    parent_pid = os.getpid() if parent_pid is None else parent_pid
     cmd, shim = write_relauncher(
         install_root,
         parent_pid=parent_pid,

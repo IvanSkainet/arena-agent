@@ -41,7 +41,7 @@ def _display_for_window(before: dict[str, Any] | None, displays: list[dict[str, 
 
 
 def plan_window_action_geometry(action: str, *, before: dict[str, Any] | None, displays: list[dict[str, Any]], target_display: str = "") -> dict[str, Any]:
-    action = str(action or "").strip().lower()
+    action = (action or "").strip().lower()
     geometry = coerce_geometry((before or {}).get("geometry"))
     if not geometry:
         return {"ok": False, "error": "missing_window_geometry", "status": 400}
