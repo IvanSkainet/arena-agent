@@ -41,7 +41,7 @@ def _type_handler(env: dict[str, Any], desktop_exec: Any = None) -> Any:
 
 
 def test_ydotool_clear_with_empty_text_sends_ctrl_a_then_backspace() -> None:
-    """ydotool clear=True with empty text deletes the selection instead of typing ''."""
+    """Verify ydotool clear=True with empty text deletes the selection instead of typing ''."""
     cmd, tool, err = build_type_command(env={"has_ydotool": True}, text="", delay=25, clear=True)
     assert err is None
     assert tool == "ydotool"
@@ -49,7 +49,7 @@ def test_ydotool_clear_with_empty_text_sends_ctrl_a_then_backspace() -> None:
 
 
 def test_xdotool_clear_with_empty_text_sends_ctrl_a_then_backspace() -> None:
-    """xdotool clear=True with empty text deletes the selection instead of typing ''."""
+    """Verify xdotool clear=True with empty text deletes the selection instead of typing ''."""
     cmd, tool, err = build_type_command(env={"has_xdotool": True}, text="", delay=25, clear=True)
     assert err is None
     assert tool == "xdotool"
@@ -115,10 +115,8 @@ def test_http_type_route_returns_503_for_wtype_clear() -> None:
     assert desktop_exec.await_count == 0
 
 
-def test_windows_type_clear_with_empty_text_sends_ctrl_a_and_backspace(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Windows /v1/desktop/type with clear=True and text='' sends Ctrl+A then Backspace."""
+def _record_windows_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """Patch win_backend.key and win_backend.type_text to record ordered calls."""
     calls: list[tuple[Any, ...]] = []
     monkeypatch.setattr(
         win_backend,
@@ -130,28 +128,24 @@ def test_windows_type_clear_with_empty_text_sends_ctrl_a_and_backspace(
         "type_text",
         lambda t, delay_ms=0: calls.append(("type", t, delay_ms)),
     )
-    handler = _type_handler({"has_win32_input": True})
-    resp = asyncio.run(handler(_json_request({"text": "", "clear": True})))
-    assert resp.status == 200
-    assert calls == [("key", "a", ["ctrl"]), ("key", "backspace", None)]
+    return calls
 
 
-def test_windows_type_clear_with_non_empty_text_keeps_ctrl_a_then_type(
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"text": "", "clear": True}, [("key", "a", ["ctrl"]), ("key", "backspace", None)]),
+        ({"text": "ok", "clear": True, "delay": 10}, [("key", "a", ["ctrl"]), ("type", "ok", 10)]),
+    ],
+)
+def test_windows_type_clear_behaviour(
     monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, Any],
+    expected: list[tuple[Any, ...]],
 ) -> None:
-    """Windows /v1/desktop/type with clear=True and non-empty text keeps Ctrl+A then type_text."""
-    calls: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(
-        win_backend,
-        "key",
-        lambda k, modifiers=None: calls.append(("key", k, modifiers)),
-    )
-    monkeypatch.setattr(
-        win_backend,
-        "type_text",
-        lambda t, delay_ms=0: calls.append(("type", t, delay_ms)),
-    )
+    """Windows /v1/desktop/type sends Backspace for empty clear and type_text otherwise."""
+    calls = _record_windows_calls(monkeypatch)
     handler = _type_handler({"has_win32_input": True})
-    resp = asyncio.run(handler(_json_request({"text": "ok", "clear": True, "delay": 10})))
+    resp = asyncio.run(handler(_json_request(payload)))
     assert resp.status == 200
-    assert calls == [("key", "a", ["ctrl"]), ("type", "ok", 10)]
+    assert calls == expected
