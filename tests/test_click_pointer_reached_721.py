@@ -224,19 +224,32 @@ def test_a_pointer_moved_during_the_second_click_is_an_error_after_its_release(s
     assert [at for _flags, at in screen.seen.presses] == [(300, 400)] * 3 + [(299, 400)]
 
 
-@pytest.mark.parametrize(("pause", "sent"), [(1, 2), (3, 4)])
-def test_a_button_that_went_down_comes_up_when_the_pointer_cannot_be_read(screen, pause, sent):
+# How far the click had got when the pointer could not be read: the pause, the words, the events sent.
+_BLIND_DOUBLE = [
+    (0, "the pointer position is not available to this process", 0),
+    (1, "the pointer position was not available when the button came up; the second click was not made", 2),
+    (2, "the pointer position was not available after the first click; the second click was not made", 2),
+    (3, "the pointer position was not available when the button came up for the second click", 4),
+]
+
+
+@pytest.mark.parametrize(("pause", "words", "sent"), _BLIND_DOUBLE)
+def test_a_pointer_that_cannot_be_read_says_how_far_two_clicks_had_got(screen, pause, words, sent):
+    """A button that went down comes up, and the error is not the one from before any press (review of #726)."""
     screen.faults.blind_on = pause
-    with pytest.raises(OSError, match="the pointer position is not available"):
+    with pytest.raises(OSError) as caught:
         windows.click(300, 400, button="right", double=True)
+    assert str(caught.value) == words
     assert [flags for flags, _at in screen.seen.presses] == [RIGHT[0], RIGHT[1]] * (sent // 2)
 
 
-def test_a_pointer_that_cannot_be_read_between_two_clicks_stops_before_the_second(screen):
-    screen.faults.blind_on = 2
-    with pytest.raises(OSError, match="the pointer position is not available"):
-        windows.click(300, 400, double=True)
-    assert len(screen.seen.presses) == 2
+def test_a_pointer_that_cannot_be_read_with_the_button_down_says_the_click_was_sent(screen):
+    screen.faults.blind_on = 1
+    with pytest.raises(OSError) as caught:
+        windows.click(300, 400)
+    assert str(caught.value) == "the pointer position was not available when the button came up"
+    assert isinstance(caught.value.__cause__, OSError)
+    assert [flags for flags, _at in screen.seen.presses] == [LEFT[0], LEFT[1]]
 
 
 @pytest.mark.parametrize("early", [1, 2, 10])

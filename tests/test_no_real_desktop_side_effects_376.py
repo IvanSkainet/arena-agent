@@ -417,12 +417,27 @@ def _replaces_backend_user32(node: ast.AST) -> bool:
     return getattr(owner, "id", "") in _BACKENDS_WITH_USER32 and isinstance(name, ast.Constant) and name.value == "user32"
 
 
+# A function or a lambda written inside a fixture runs when something calls
+# it, if anything does: its `yield` is not the fixture's, and a replacement
+# in it is not made by the fixture's setup. A class body does run where it
+# stands (second review of #726).
+def _runs_with(func: ast.AST) -> Iterator[ast.AST]:
+    """The nodes that run when `func` runs: its body without the bodies of functions and lambdas defined in it."""
+    waiting = list(ast.iter_child_nodes(func))
+    while waiting:
+        node = waiting.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            waiting.extend(ast.iter_child_nodes(node))
+
+
 # What a fixture does after its `yield` happens after the test: a replacement
 # there covers nothing the test did (review of #726).
 def _replaces_before_the_test(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True if the fixture replaces the backend's `user32` above its first `yield`, or has none."""
-    first_yield = min((node.lineno for node in ast.walk(func) if isinstance(node, (ast.Yield, ast.YieldFrom))), default=None)
-    rows = [node.lineno for node in ast.walk(func) if _replaces_backend_user32(node)]
+    """True if the fixture itself replaces the backend's `user32` above its first `yield`, or has none."""
+    own = list(_runs_with(func))
+    first_yield = min((node.lineno for node in own if isinstance(node, (ast.Yield, ast.YieldFrom))), default=None)
+    rows = [node.lineno for node in own if _replaces_backend_user32(node)]
     return any(first_yield is None or row < first_yield for row in rows)
 
 
@@ -548,6 +563,37 @@ def early(monkeypatch):
     yield
     monkeypatch.undo()
 
+@pytest.fixture
+def nested(monkeypatch):
+    def events():
+        yield 1
+    monkeypatch.setattr(windows, "user32", object())
+    yield events
+
+@pytest.fixture
+def handed(monkeypatch):
+    def replace():
+        monkeypatch.setattr(windows, "user32", object())
+    return replace
+
+@pytest.fixture
+def handed_async(monkeypatch):
+    async def replace():
+        monkeypatch.setattr(windows, "user32", object())
+    return replace
+
+@pytest.fixture
+def handed_lambda(monkeypatch):
+    return lambda: monkeypatch.setattr(windows, "user32", object())
+
+@pytest.fixture
+def in_a_class(monkeypatch):
+    class Later:
+        monkeypatch.setattr(windows, "user32", object())
+        def go(self):
+            yield 1
+    yield Later
+
 def test_covered_click(screen):
     windows.click(1, 2)
 
@@ -573,6 +619,21 @@ def test_with_a_fixture_that_replaces_between_two_yields(between):
     windows.click(1, 2)
 
 def test_covered_by_a_fixture_that_yields(early):
+    windows.click(1, 2)
+
+def test_covered_by_a_fixture_with_a_generator_inside(nested):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_hands_out_the_replacement(handed):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_hands_out_the_replacement_as_a_coroutine(handed_async):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_hands_out_the_replacement_as_a_lambda(handed_lambda):
+    windows.click(1, 2)
+
+def test_covered_by_a_class_body_that_runs_in_the_fixture(in_a_class):
     windows.click(1, 2)
 
 def test_with_a_fixture_that_only_reads(looks):
@@ -613,6 +674,9 @@ def test_a_stand_in_for_the_backend_user32_is_not_the_real_pointer() -> None:
         "test_raw_call_beside_the_fixture",
         "test_the_helper_beside_the_fixture",
         "test_with_a_fixture_for_another_module",
+        "test_with_a_fixture_that_hands_out_the_replacement",
+        "test_with_a_fixture_that_hands_out_the_replacement_as_a_coroutine",
+        "test_with_a_fixture_that_hands_out_the_replacement_as_a_lambda",
         "test_with_a_fixture_that_only_reads",
         "test_with_a_fixture_that_replaces_after_the_test",
         "test_with_a_fixture_that_replaces_between_two_yields",

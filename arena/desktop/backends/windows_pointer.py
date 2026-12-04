@@ -25,7 +25,9 @@
 # which the routes answer with 400); what is left for `OSError` is a pointer
 # the system or a person kept elsewhere. A refused move says where the pointer
 # is. And the looks do not stop at the first press: `require_pointer_stayed`
-# is called before the release and before the second click of two.
+# is called before the release and before the second click of two. If that
+# look itself fails, the error says the same thing about how far the click
+# had got.
 #
 # A look and the event after it are two calls, and the pointer can move
 # between them; no number of looks closes that. What the looks give is that
@@ -76,7 +78,12 @@ def require_pointer_stayed(user32: Any, point: tuple[int, int], when: str) -> No
     """Raise `OSError` unless the pointer is still on `point`; `when` says how far the click had got."""
     # Only what was seen: where the pointer was at this look. Whether it left before the press
     # reached the system or after is not known (measured: both happen).
-    here = pointer_position(user32)
+    try:
+        here = pointer_position(user32)
+    except OSError as exc:
+        # A look that failed says how far the click had got too: without it this error
+        # reads like the one before any press (second review of #726).
+        raise OSError(f"the pointer position was not available {when}") from exc
     if here != point:
         raise OSError(f"the pointer was at ({here[0]}, {here[1]}), not at ({point[0]}, {point[1]}), {when}")
 
