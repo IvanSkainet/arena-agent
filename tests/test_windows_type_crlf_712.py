@@ -33,7 +33,7 @@ def _record_user32(sent: list[int]) -> Any:
     ],
 )
 def test_windows_typing_collapses_crlf_to_single_lf(text: str, expected_units: list[int]) -> None:
-    """windows_typing.type_text drops CR from CRLF pairs while preserving lone CR and LF."""
+    """Verify windows_typing.type_text drops CR from CRLF while preserving lone CR and LF."""
     sent: list[int] = []
     count = windows_typing.type_text(_record_user32(sent), text, delay_ms=0)
     assert sent == expected_units
@@ -43,13 +43,14 @@ def test_windows_typing_collapses_crlf_to_single_lf(text: str, expected_units: l
 def test_windows_typing_reports_original_index_for_surrogate_after_crlf() -> None:
     """Lone surrogate error index reflects caller input before CRLF collapsing."""
     sent: list[int] = []
+    fake_user32 = _record_user32(sent)
     with pytest.raises(ValueError, match="index 3"):
-        windows_typing.type_text(_record_user32(sent), "a\r\n\ud83d", delay_ms=0)
-    assert sent == []
+        windows_typing.type_text(fake_user32, "a\r\n\ud83d", delay_ms=0)
+    assert not sent
 
 
 def test_code_units_remains_unmodified_for_crlf() -> None:
-    """code_units stays a raw UTF-16 converter without altering CRLF."""
+    """Verify code_units stays a raw UTF-16 converter without altering CRLF."""
     assert windows_typing.code_units("a\r\nb") == [[ord("a")], [0x000D], [0x000A], [ord("b")]]
 
 
@@ -67,7 +68,7 @@ def test_helper_do_type_collapses_crlf_to_single_lf(
     text: str,
     expected_units: list[int],
 ) -> None:
-    """helper_server.do_type collapses CRLF to LF and reports normalized sent length."""
+    """Verify helper_server.do_type collapses CRLF to LF and reports normalized sent length."""
     sent: list[int] = []
 
     def _fake_send(*events: Any) -> int:
@@ -84,7 +85,7 @@ def test_helper_do_type_collapses_crlf_to_single_lf(
 def test_helper_do_type_reports_original_index_for_surrogate_after_crlf(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """helper_server.do_type preserves the raw surrogate index on refusal after CRLF."""
+    """Verify helper_server.do_type preserves the raw surrogate index on refusal after CRLF."""
     called = False
 
     def _boom(*_events: Any) -> int:
