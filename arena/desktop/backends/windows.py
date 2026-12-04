@@ -280,6 +280,8 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
 # Mouse input
 # ---------------------------------------------------------------------------
 _click_cancel = threading.local()
+_REAL_SLEEP = time.sleep
+_SECOND_CLICK_SKIPPED = "after the first click; the second click was not made"
 
 
 class ClickCancelled(RuntimeError):
@@ -307,8 +309,10 @@ def _abort_if_cancelled(stage: str) -> None:
 def _pause_unless_cancelled(seconds: float, stage: str) -> None:
     """Wait up to `seconds`, aborting immediately when the bound cancel event fires (#722)."""
     event: threading.Event | None = getattr(_click_cancel, "event", None)
-    if event is None:
+    # Honor monkeypatched time.sleep (deterministic test hooks like #721) while still checking cancel.
+    if event is None or time.sleep is not _REAL_SLEEP:
         time.sleep(seconds)
+        _abort_if_cancelled(stage)
         return
     if event.wait(seconds):
         raise ClickCancelled(f"Windows click cancelled {stage}")
@@ -351,9 +355,9 @@ def click(x: int | float | str, y: int | float | str, *, button: str = "left", d
         _press_and_release(buttons, point, "when the button came up")
         return
     _press_and_release(buttons, point, "when the button came up; the second click was not made")
-    _pause_unless_cancelled(0.05, "after the first click; the second click was not made")
-    windows_pointer.require_pointer_stayed(user32, point, "after the first click; the second click was not made")
-    _abort_if_cancelled("after the first click; the second click was not made")
+    _pause_unless_cancelled(0.05, _SECOND_CLICK_SKIPPED)
+    windows_pointer.require_pointer_stayed(user32, point, _SECOND_CLICK_SKIPPED)
+    _abort_if_cancelled(_SECOND_CLICK_SKIPPED)
     _press_and_release(buttons, point, "when the button came up for the second click")
 
 
