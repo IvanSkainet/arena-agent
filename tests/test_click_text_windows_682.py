@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import unified_bridge as ub  # noqa: E402
 from arena.desktop import text_action  # noqa: E402
 from arena.desktop.backends import windows  # noqa: E402
+from arena.desktop.backends.windows_pointer import PointNotOnScreen  # noqa: E402
 from arena.desktop.click_point import Click, click_failure, click_point  # noqa: E402
 from arena.desktop.input_handlers import make_desktop_input_handlers  # noqa: E402
 from arena.desktop.ocr_handler import make_desktop_ocr_handlers  # noqa: E402
@@ -273,6 +274,15 @@ def test_click_text_reports_a_failed_command_as_500_and_counts_it(monkeypatch):
 
 # --- desktop.text_action with action "click" -----------------------------
 
+def test_click_text_on_windows_answers_400_for_a_point_on_no_screen_and_counts_it(monkeypatch):
+    """The text was found, the offset put the point outside every screen: the caller's mistake, like in desktop.click (#721)."""
+    host = _Host(monkeypatch, WINDOWS, backend_error=PointNotOnScreen("the point (5155, 150) is on no screen"))
+    status, answer = _click_text(host, offset_x=5000)
+    assert status == 400
+    assert answer == {"ok": False, "error": "the point (5155, 150) is on no screen"}
+    assert host.clicks == [(5155, 150, "left", False)]
+    assert (host.errors, host.actions) == (1, 0)
+
 
 async def _resolved(**kwargs):
     return {"ok": True, "query": kwargs.get("query"), "best_match": MATCH, "matches": [MATCH],
@@ -316,6 +326,16 @@ def test_text_action_click_on_windows_reports_a_backend_error_as_500(monkeypatch
     assert answer["error"] == "Windows click failed: access denied"
     assert "clicked" not in answer
     assert host.actions == 0
+
+
+def test_text_action_click_on_windows_answers_400_for_a_point_on_no_screen_and_counts_it(monkeypatch):
+    host = _Host(monkeypatch, WINDOWS, backend_error=PointNotOnScreen("the point (155, -4850) is on no screen"))
+    status, answer = _text_action(monkeypatch, host, offset_y=-5000)
+    assert status == 400
+    assert (answer["ok"], answer["error"]) == (False, "the point (155, -4850) is on no screen")
+    assert "clicked" not in answer
+    assert host.clicks == [(155, -4850, "left", False)]
+    assert (host.errors, host.actions) == (1, 0)
 
 
 def test_text_action_click_with_xdotool_still_runs_the_command(monkeypatch):

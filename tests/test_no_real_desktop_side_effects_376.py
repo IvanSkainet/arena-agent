@@ -383,14 +383,117 @@ def _parsed(path: Path) -> ast.AST:
         return ast.Module(body=[], type_ignores=[])
 
 
+# The modules whose `user32` the backend's `click` and `mouse_move` go through,
+# by the names the tests import them under.
+_BACKENDS_WITH_USER32 = frozenset({"windows", "win_backend", "_win"})
+
+
+def _is_fixture(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True for a function under `@pytest.fixture`, with or without arguments."""
+    targets = [dec.func if isinstance(dec, ast.Call) else dec for dec in func.decorator_list]
+    return any(getattr(target, "attr", getattr(target, "id", "")) == "fixture" for target in targets)
+
+
+def _fixture_name(func: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """The name tests ask for it by: `name=` of the decorator, or the function's own."""
+    for dec in func.decorator_list:
+        for keyword in getattr(dec, "keywords", []):
+            if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
+                return str(keyword.value.value)
+    return func.name
+
+
+def _is_setattr_call(node: ast.AST) -> bool:
+    """`<something>.setattr(...)`."""
+    func = getattr(node, "func", None)
+    return isinstance(node, ast.Call) and isinstance(func, ast.Attribute) and func.attr == "setattr"
+
+
+def _replaces_backend_user32(node: ast.AST) -> bool:
+    """`monkeypatch.setattr(windows, "user32", stand_in)`: the backend by name, the attribute by its literal."""
+    if not _is_setattr_call(node):
+        return False
+    owner, name = (*getattr(node, "args", ()), None, None)[:2]
+    return getattr(owner, "id", "") in _BACKENDS_WITH_USER32 and isinstance(name, ast.Constant) and name.value == "user32"
+
+
+# A function or a lambda written inside a fixture runs when something calls
+# it, if anything does: its `yield` is not the fixture's, and a replacement
+# in it is not made by the fixture's setup. A class body does run where it
+# stands (second review of #726). A generator expression runs when something
+# iterates it; only its first iterable is evaluated where it is written
+# (third review).
+#
+# This reads syntax, not a run: a replacement under a condition that turns
+# out false, or one undone before the test, still counts. The guard is for a
+# test that reaches the real pointer by oversight, not for a fixture written
+# to get past it.
+_RUNS_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _runs_with(func: ast.AST) -> Iterator[ast.AST]:
+    """The nodes that run when `func` runs: its body without what functions, lambdas and generator expressions in it put off."""
+    waiting = list(ast.iter_child_nodes(func))
+    while waiting:
+        node = waiting.pop()
+        yield node
+        if isinstance(node, ast.GeneratorExp):
+            waiting.append(node.generators[0].iter)
+        elif not isinstance(node, _RUNS_LATER):
+            waiting.extend(ast.iter_child_nodes(node))
+
+
+# What a fixture does after its `yield` happens after the test: a replacement
+# there covers nothing the test did (review of #726).
+def _replaces_before_the_test(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True if the fixture itself replaces the backend's `user32` above its first `yield`, or has none."""
+    own = list(_runs_with(func))
+    first_yield = min((node.lineno for node in own if isinstance(node, (ast.Yield, ast.YieldFrom))), default=None)
+    rows = [node.lineno for node in own if _replaces_backend_user32(node)]
+    return any(first_yield is None or row < first_yield for row in rows)
+
+
+# A test of `windows.click` against a stand-in screen moves nothing, on Linux
+# or on a Windows desktop, and has no position to put back (#721). The
+# replacement has to be the fixture's own `setattr` on the backend, for the
+# same reason as with the notifier above: a word in a comment is not a
+# replacement.
+def _stand_in_fixtures(tree: ast.AST) -> set[str]:
+    """Fixtures of this module that put a stand-in where the backend's `user32` is."""
+    return {
+        _fixture_name(func)
+        for func in ast.walk(tree)
+        if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_fixture(func)
+        and _replaces_before_the_test(func)
+    }
+
+
+def _goes_through_the_backend(node: ast.AST) -> bool:
+    """`windows.click(...)` or `windows.mouse_move(...)`: a call that reaches the pointer through the backend's `user32` only."""
+    func = getattr(node, "func", None)
+    return (isinstance(func, ast.Attribute) and func.attr in ("click", "mouse_move")
+            and getattr(func.value, "id", "") in _BACKENDS_WITH_USER32)
+
+
+# With a stand-in fixture among the arguments the calls through the backend
+# are out; a raw `SetCursorPos`, the input helper and the `SendInput` driver
+# have a `user32` of their own and still count.
+def _moves_the_real_pointer(func: ast.FunctionDef | ast.AsyncFunctionDef, stand_ins: set[str]) -> bool:
+    """True if a call in `func` can reach the real pointer."""
+    arguments = {arg.arg for arg in (*func.args.args, *func.args.kwonlyargs)}
+    covered = bool(arguments & stand_ins)
+    return any(_is_pointer_call(node) and not (covered and _goes_through_the_backend(node)) for node in _live_calls(func))
+
+
 def _leaking_pointer_functions(tree: ast.AST) -> Iterator[str]:
     """Names of functions that move the pointer without restoring it."""
+    stand_ins = _stand_in_fixtures(tree)
     for func in ast.walk(tree):
         # Async too: an `async def` test is an AsyncFunctionDef and was
         # invisible to this walk entirely (review).
         if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if not any(_is_pointer_call(n) for n in _live_calls(func)):
+        if not _moves_the_real_pointer(func, stand_ins):
             continue
         if not _restores_the_saved_position(func):
             yield func.name
@@ -418,6 +521,212 @@ def test_a_test_that_moves_the_real_pointer_puts_it_back() -> None:
         "these tests move the real mouse pointer without restoring the "
         "saved position in a finally; the pointer ends the run wherever "
         "they left it:\n  " + "\n  ".join(offenders))
+
+
+_STAND_IN = """
+import pytest
+from arena.desktop.backends import windows
+from arena.input_helper import helper_server
+
+@pytest.fixture(name="screen")
+def _screen(monkeypatch):
+    monkeypatch.setattr(windows, "user32", object())
+
+@pytest.fixture
+def other(monkeypatch):
+    # windows, "user32": a word in a comment is not a replacement
+    monkeypatch.setattr(windows, "_IS_WINDOWS", True)
+
+@pytest.fixture
+def elsewhere(monkeypatch):
+    monkeypatch.setattr(helper_server, "user32", object())
+
+def helper(monkeypatch):
+    monkeypatch.setattr(windows, "user32", object())
+
+@pytest.fixture
+def bare(monkeypatch):
+    monkeypatch.setattr(win_backend, "user32", object())
+
+@pytest.fixture(scope="function")
+def scoped(monkeypatch):
+    monkeypatch.setattr(_win, "user32", object())
+
+@pytest.fixture
+def looks():
+    inspect.getattr_static(windows, "user32", None)
+
+@pytest.fixture
+def late(monkeypatch):
+    yield
+    monkeypatch.setattr(windows, "user32", object())
+
+@pytest.fixture
+def between(monkeypatch, request):
+    if request.param:
+        yield 1
+        monkeypatch.setattr(windows, "user32", object())
+    else:
+        yield 2
+
+@pytest.fixture
+def early(monkeypatch):
+    monkeypatch.setattr(windows, "user32", object())
+    yield
+    monkeypatch.undo()
+
+@pytest.fixture
+def nested(monkeypatch):
+    def events():
+        yield 1
+    monkeypatch.setattr(windows, "user32", object())
+    yield events
+
+@pytest.fixture
+def handed(monkeypatch):
+    def replace():
+        monkeypatch.setattr(windows, "user32", object())
+    return replace
+
+@pytest.fixture
+def handed_async(monkeypatch):
+    async def replace():
+        monkeypatch.setattr(windows, "user32", object())
+    return replace
+
+@pytest.fixture
+def handed_lambda(monkeypatch):
+    return lambda: monkeypatch.setattr(windows, "user32", object())
+
+@pytest.fixture
+def put_off(monkeypatch):
+    pending = (monkeypatch.setattr(windows, "user32", object()) for _ in [0])
+    yield pending
+
+@pytest.fixture
+def first_iterable(monkeypatch):
+    return (n for n in [monkeypatch.setattr(windows, "user32", object())])
+
+@pytest.fixture
+def second_iterable(monkeypatch):
+    return (n for m in [0] for n in [monkeypatch.setattr(windows, "user32", object())])
+
+@pytest.fixture
+def in_a_list(monkeypatch):
+    return [monkeypatch.setattr(windows, "user32", object()) for _ in [0]]
+
+@pytest.fixture
+def in_a_class(monkeypatch):
+    class Later:
+        monkeypatch.setattr(windows, "user32", object())
+        def go(self):
+            yield 1
+    yield Later
+
+def test_covered_click(screen):
+    windows.click(1, 2)
+
+def test_covered_move(screen):
+    windows.mouse_move(1, 2)
+
+def test_covered_by_keyword(*, screen):
+    windows.click(1, 2)
+
+def test_covered_by_a_bare_fixture(bare):
+    win_backend.click(1, 2)
+
+def test_covered_by_a_scoped_fixture(scoped):
+    _win.mouse_move(1, 2)
+
+def test_another_name_on_the_backend(screen):
+    windows.system_driver()
+
+def test_with_a_fixture_that_replaces_after_the_test(late):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_replaces_between_two_yields(between):
+    windows.click(1, 2)
+
+def test_covered_by_a_fixture_that_yields(early):
+    windows.click(1, 2)
+
+def test_covered_by_a_fixture_with_a_generator_inside(nested):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_hands_out_the_replacement(handed):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_hands_out_the_replacement_as_a_coroutine(handed_async):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_hands_out_the_replacement_as_a_lambda(handed_lambda):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_puts_the_replacement_off_in_a_generator_expression(put_off):
+    windows.mouse_move(1, 2)
+
+def test_covered_by_the_first_iterable_of_a_generator_expression(first_iterable):
+    windows.click(1, 2)
+
+def test_with_a_replacement_in_a_later_iterable_of_a_generator_expression(second_iterable):
+    windows.click(1, 2)
+
+def test_covered_by_a_list_comprehension_that_runs_in_the_fixture(in_a_list):
+    windows.click(1, 2)
+
+def test_covered_by_a_class_body_that_runs_in_the_fixture(in_a_class):
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_only_reads(looks):
+    windows.click(1, 2)
+
+def test_by_the_function_name(_screen):
+    windows.click(1, 2)
+
+def test_without_the_fixture():
+    windows.click(1, 2)
+
+def test_with_a_fixture_that_replaces_something_else(other):
+    windows.mouse_move(1, 2)
+
+def test_with_a_fixture_for_another_module(elsewhere):
+    windows.click(1, 2)
+
+def test_with_a_plain_function_of_that_name(helper):
+    windows.click(1, 2)
+
+def test_raw_call_beside_the_fixture(screen):
+    windows.user32.SetCursorPos(1, 2)
+
+def test_the_helper_beside_the_fixture(screen):
+    helper_server.do_click(1, 2)
+
+def test_another_route_beside_the_fixture(screen):
+    windows_input.mouse_move(1, 2, absolute=False)
+"""
+
+
+def test_a_stand_in_for_the_backend_user32_is_not_the_real_pointer() -> None:
+    """Only the calls through the backend are let off, and only by the fixture that replaces its `user32` (#721)."""
+    assert sorted(_leaking_pointer_functions(ast.parse(_STAND_IN))) == [
+        "test_another_name_on_the_backend",
+        "test_another_route_beside_the_fixture",
+        "test_by_the_function_name",
+        "test_raw_call_beside_the_fixture",
+        "test_the_helper_beside_the_fixture",
+        "test_with_a_fixture_for_another_module",
+        "test_with_a_fixture_that_hands_out_the_replacement",
+        "test_with_a_fixture_that_hands_out_the_replacement_as_a_coroutine",
+        "test_with_a_fixture_that_hands_out_the_replacement_as_a_lambda",
+        "test_with_a_fixture_that_only_reads",
+        "test_with_a_fixture_that_puts_the_replacement_off_in_a_generator_expression",
+        "test_with_a_fixture_that_replaces_after_the_test",
+        "test_with_a_fixture_that_replaces_between_two_yields",
+        "test_with_a_fixture_that_replaces_something_else",
+        "test_with_a_plain_function_of_that_name",
+        "test_with_a_replacement_in_a_later_iterable_of_a_generator_expression",
+        "test_without_the_fixture",
+    ]
 
 
 def test_the_probe_that_found_this_is_not_left_behind() -> None:
