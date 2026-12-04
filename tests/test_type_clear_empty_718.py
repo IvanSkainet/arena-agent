@@ -84,7 +84,7 @@ def test_clear_with_text_selects_all_and_then_types_the_replacement(
     {"has_xdotool": True, "session_type": "wayland"},
 ], ids=["wtype-only", "wayland-session", "wayland-display", "xdotool-only-on-wayland"])
 def test_clear_is_refused_where_no_tool_can_do_it(env: dict[str, Any], text: str) -> None:
-    """wtype is not used for clear, and on Wayland xdotool's Ctrl+A would not reach the window."""
+    """Nothing here can clear: wtype is not used for it, and on Wayland xdotool's Ctrl+A would not reach the window."""
     cmd, tool, err = build_type_command(env=env, text=text, clear=True)
     assert (cmd, tool) == (None, "none")
     assert isinstance(err, MissingTool)
