@@ -5,7 +5,7 @@ import encodings
 import json
 import os
 import pkgutil
-import subprocess
+import subprocess  # nosec B404 -- TimeoutExpired, raised by the runners under test
 from types import SimpleNamespace
 from typing import Any
 
@@ -256,7 +256,7 @@ def test_utf8_cut_inside_its_last_character_stays_utf8(cut: int) -> None:
 @pytest.mark.usefixtures("cp866")
 @pytest.mark.parametrize(("cut", "text", "lossy"), [(False, "ok р", False), (True, "ok \ufffd", True)])
 def test_a_last_byte_that_starts_a_utf8_character_is_cut_utf8_only_in_a_killed_command(cut: bool, text: str, lossy: bool) -> None:
-    """Found by Cubic and Sourcery: `ok р` in cp866 is `ok \\xe0`, and whole output lost its last letter."""
+    """Found by Cubic and Sourcery: `ok р` in cp866 ends with the byte 0xE0, and whole output lost its last letter."""
     read = job_run.decode_captured_bytes(b"ok \xe0", cut=cut)
     assert (read, read.lossy) == (text, lossy)
 
@@ -400,10 +400,12 @@ def test_a_killed_command_is_read_leniently_and_as_cut(monkeypatch: pytest.Monke
     assert job_run._as_killed(asked, None) == {"encoding": None, "errors": "replace", "cut": True}
 
     monkeypatch.setattr(job_run, "_console_pages", lambda: ["cp866"])
-    captured = tmp_path / "out"
-    captured.write_bytes(b"ok \xe0")
-    assert job_run._read_back(str(captured), asked) == "ok р"
-    assert job_run._read_back(str(captured), job_run._as_killed(asked, None)) == "ok \ufffd"
+    # A file for each reading: on Windows `_read_back` opens with O_TEMPORARY, and closing deletes the file.
+    whole, killed = tmp_path / "whole", tmp_path / "killed"
+    whole.write_bytes(b"ok \xe0")
+    killed.write_bytes(b"ok \xe0")
+    assert job_run._read_back(str(whole), asked) == "ok р"
+    assert job_run._read_back(str(killed), job_run._as_killed(asked, None)) == "ok \ufffd"
 
 
 @pytest.mark.usefixtures("cp866")
