@@ -22,7 +22,7 @@ def _text(captured: Any) -> str | None:
     return captured.decode("utf-8", "replace") if isinstance(captured, bytes) else captured
 
 
-def exec_answer(run_sd: Callable[..., tuple[int, str, str]], argv: list[str], timeout: Any) -> str:
+def exec_answer(run_sd: Callable[..., tuple[int, str, str]], argv: list[str] | str, timeout: Any) -> str:
     """Run the command through `run_sd` and return the JSON text of the answer."""
     # `timed_out` is in the answer only when this limit ended the command, and
     # then `exit` is null: there is no exit code to report.
