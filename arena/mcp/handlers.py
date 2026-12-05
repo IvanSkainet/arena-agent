@@ -14,9 +14,8 @@ from arena.app_keys import APP_MCP_SESSIONS
 from arena.exec.client_lifecycle import ClientDisconnected, await_while_client_connected
 from arena.handler_context import McpHandlerContext
 from arena.handler_helpers import authed
+from arena.mcp import sse_sessions
 from arena.mcp.runtime import now_ms, sid
-
-_SSE_CLOSED = object()
 
 
 @dataclass(frozen=True)
@@ -37,13 +36,54 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
                 and isinstance(params, dict)
                 and params.get("name") == "exec.script")
 
-    async def _run_script_rpc(request: web.Request, msg: dict[str, Any]) -> dict[str, Any] | None:
-        """Run the async script dispatcher on this loop; timeout cancellation kills its child."""
-        assert ctx.handle_rpc_async is not None
+    def _timeout_answer(msg: dict[str, Any]) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": msg.get("id"),
+                "error": {"code": -32000,
+                          "message": "MCP tools/call timed out in bridge transport"}}
+
+    async def _call_tool(request: web.Request, msg: dict[str, Any], *,
+                         watch_client: bool) -> dict[str, Any] | None:
+        """One `tools/call`: scripts on this loop, everything else in the pool."""
+        if _is_script_call(msg) and ctx.handle_rpc_async is not None:
+            assert ctx.handle_rpc_async is not None
+            call = ctx.handle_rpc_async(msg)
+            # Only the in-band transports watch the POST: an SSE reply travels on
+            # the stream, so cancelling the script when its POST closes would lose
+            # a result the client is still waiting for (Sourcery, #748).
+            if watch_client:
+                call = await_while_client_connected(request, call)
+            return await asyncio.wait_for(call, timeout=210)
+        loop = asyncio.get_running_loop()
         return await asyncio.wait_for(
-            await_while_client_connected(request, ctx.handle_rpc_async(msg)),
+            loop.run_in_executor(ctx.executor, ctx.handle_rpc, msg),
             timeout=210,
         )
+
+    async def _dispatch(request: web.Request, msg: dict[str, Any], *,
+                        watch_client: bool = True) -> dict[str, Any] | None:
+        """Dispatch one JSON-RPC message and answer a transport failure in its own form."""
+        try:
+            return await _call_tool(request, msg, watch_client=watch_client)
+        except asyncio.TimeoutError:
+            return _timeout_answer(msg)
+
+    async def _deliver(state: dict[str, Any], request: web.Request,
+                       msg: dict[str, Any]) -> None:
+        """Dispatch for an SSE session and publish the reply on its stream."""
+        try:
+            resp = await _dispatch(request, msg, watch_client=False)
+        except ClientDisconnected:
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- keep transport errors in JSON-RPC form
+            ctx.log_error("[MCP SSE] dispatch failed: %s", exc)
+            resp = {"jsonrpc": "2.0", "id": msg.get("id"),
+                    "error": {"code": -32603, "message": "Internal error"}}
+        # Notifications have no id and must not produce a server message.
+        if resp is not None and "id" in msg and not sse_sessions.publish(state, resp):
+            ctx.log_error("[MCP SSE] reply dropped: the reader is %s replies behind",
+                          sse_sessions.REPLY_BACKLOG)
 
     @authed(ctx)
     async def handle_mcp_post(request: web.Request) -> web.Response:
@@ -68,26 +108,10 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
             })
 
         if method == "tools/call":
-            if _is_script_call(msg) and ctx.handle_rpc_async is not None:
-                try:
-                    resp = await _run_script_rpc(request, msg)
-                except asyncio.TimeoutError:
-                    resp = {"jsonrpc": "2.0", "id": msg.get("id"),
-                            "error": {"code": -32000,
-                                      "message": "MCP tools/call timed out in bridge transport"}}
-                except ClientDisconnected:
-                    return web.Response(status=499, headers={"Access-Control-Allow-Origin": "*"})
-            else:
-                loop = asyncio.get_running_loop()
-                try:
-                    resp = await asyncio.wait_for(
-                        loop.run_in_executor(ctx.executor, ctx.handle_rpc, msg),
-                        timeout=210,
-                    )
-                except asyncio.TimeoutError:
-                    resp = {"jsonrpc": "2.0", "id": msg.get("id"),
-                            "error": {"code": -32000,
-                                      "message": "MCP tools/call timed out in bridge transport"}}
+            try:
+                resp = await _dispatch(request, msg)
+            except ClientDisconnected:
+                return web.Response(status=499, headers={"Access-Control-Allow-Origin": "*"})
         else:
             resp = ctx.handle_rpc(msg)
         if resp is None:
@@ -104,9 +128,14 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
             sess = request.headers.get("Mcp-Session-Id", "")
             state = request.app[APP_MCP_SESSIONS].pop(sess, None)
             if isinstance(state, dict):
-                queue = state.get("sse_queue")
-                if isinstance(queue, asyncio.Queue):
-                    queue.put_nowait(_SSE_CLOSED)
+                # A deleted session must not keep executing: an `exec.script` still
+                # running would apply its side effects with nobody to answer
+                # (Sourcery and CodeRabbit, #748). Cancelling the dispatch cancels
+                # the child it is waiting for.
+                stopped = sse_sessions.cancel_inflight(state)
+                if stopped:
+                    ctx.log_error("[MCP SSE] %d dispatch(es) cancelled with the session", stopped)
+                sse_sessions.push_closed(state)
             return web.Response(status=204, headers={"Access-Control-Allow-Origin": "*"})
         except Exception as e:
             return ctx.cors_json_response({"ok": False, "error": str(e)}, status=500)
@@ -117,10 +146,7 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
         """SSE transport — expose the POST endpoint and stream server replies."""
         session = sid()
         sessions = request.app[APP_MCP_SESSIONS]
-        state: dict[str, Any] = {
-            "created": now_ms(),
-            "sse_queue": asyncio.Queue(),
-        }
+        state = sse_sessions.new_state(now_ms())
         sessions[session] = state
 
         resp = web.StreamResponse(
@@ -139,7 +165,8 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
             await resp.prepare(request)
             await resp.write(
                 f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode("utf-8"))
-            queue = state["sse_queue"]
+            queue = sse_sessions.queue_of(state)
+            assert queue is not None
             while True:
                 try:
                     message = await asyncio.wait_for(queue.get(), timeout=15)
@@ -148,7 +175,7 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
                         break
                     await resp.write(b": keepalive\n\n")
                     continue
-                if message is _SSE_CLOSED:
+                if sse_sessions.is_closed(message):
                     break
                 payload = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
                 await resp.write(f"event: message\ndata: {payload}\n\n".encode("utf-8"))
@@ -190,46 +217,12 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
                 status=404,
             )
 
-        resp: dict[str, Any] | None = None
-        method = msg.get("method")
-        try:
-            if method == "tools/call":
-                if _is_script_call(msg) and ctx.handle_rpc_async is not None:
-                    try:
-                        resp = await _run_script_rpc(request, msg)
-                    except asyncio.TimeoutError:
-                        resp = {"jsonrpc": "2.0", "id": msg.get("id"),
-                                "error": {"code": -32000,
-                                          "message": "MCP tools/call timed out in bridge transport"}}
-                else:
-                    loop = asyncio.get_running_loop()
-                    try:
-                        resp = await asyncio.wait_for(
-                            loop.run_in_executor(ctx.executor, ctx.handle_rpc, msg),
-                            timeout=210,
-                        )
-                    except asyncio.TimeoutError:
-                        resp = {"jsonrpc": "2.0", "id": msg.get("id"),
-                                "error": {"code": -32000,
-                                          "message": "MCP tools/call timed out in bridge transport"}}
-            else:
-                resp = ctx.handle_rpc(msg)
-        except ClientDisconnected:
-            return web.Response(status=499)
-        except Exception as exc:  # noqa: BLE001 -- keep transport errors in JSON-RPC form
-            ctx.log_error("[MCP SSE] dispatch failed: %s", exc)
-            resp = {"jsonrpc": "2.0", "id": msg.get("id"),
-                    "error": {"code": -32603, "message": "Internal error"}}
-
-        # Notifications have no id and must not produce a server message.
-        if resp is not None and "id" in msg:
-            if sessions.get(session_id) is not state:
-                return ctx.cors_json_response(
-                    {"jsonrpc": "2.0", "id": msg.get("id"),
-                     "error": {"code": -32001, "message": "SSE session closed before response"}},
-                    status=410,
-                )
-            await queue.put(resp)
+        # The POST is accepted and the reply travels on the open stream, so a
+        # client that closes this connection does not cancel the work it asked
+        # for; the task is tracked so deleting the session does stop it.
+        task = asyncio.ensure_future(_deliver(state, request, msg))
+        sse_sessions.track(state, task)
+        task.add_done_callback(lambda finished: sse_sessions.untrack(state, finished))
         return web.Response(status=202, headers={"Access-Control-Allow-Origin": "*"})
 
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
@@ -262,24 +255,13 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
                         continue
 
                     if method == "tools/call":
-                        if _is_script_call(data) and ctx.handle_rpc_async is not None:
-                            resp = await _run_script_rpc(request, data)
-                        else:
-                            loop = asyncio.get_running_loop()
-                            resp = await asyncio.wait_for(
-                                loop.run_in_executor(ctx.executor, ctx.handle_rpc, data),
-                                timeout=210,
-                            )
+                        resp = await _dispatch(request, data)
                     else:
                         resp = ctx.handle_rpc(data)
                     if resp is not None:
                         await ws.send_json(resp)
                 except ClientDisconnected:
                     break
-                except asyncio.TimeoutError:
-                    await ws.send_json({"jsonrpc": "2.0", "id": data.get("id"), "error": {
-                        "code": -32000,
-                        "message": "MCP tools/call timed out in bridge transport"}})
                 except Exception as e:
                     await ws.send_json({"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}})
 
@@ -292,7 +274,7 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
         return ws
 
     @authed(ctx)
-    async def handle_v1_mcp_servers(request: web.Request) -> web.Response:
+    async def handle_v1_mcp_servers(_request: web.Request) -> web.Response:
         """GET /v1/mcp/servers -- registered external MCP servers + status.
 
         Powers the Dashboard MCP tab. Lives in the MCP handler layer
