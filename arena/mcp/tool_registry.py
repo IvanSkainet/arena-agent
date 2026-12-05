@@ -51,7 +51,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
          "text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}},
     {"name": "exec.exec", "description": "Namespaced alias for ``exec``. Run shell command outside bridge cgroup (via sd-exec).",
      "inputSchema": {"type": "object", "properties": {
-         "cmd": {"type": "string"}, "timeout": {"type": "integer", "default": 60}},
+         "cmd": {"type": "string"},
+         "timeout": {"type": "integer", "default": 60},
+         "encoding": {"type": "string", "description": (
+             "Optional codec for stdout/stderr. Default on Windows: UTF-8, and output that is not UTF-8 in the "
+             "likelier of the ANSI and OEM code pages; elsewhere: the locale's encoding. The answer's `decoding` "
+             "names the page, says when it was a guess, and says when bytes had to be replaced.")}},
          "required": ["cmd"], "additionalProperties": False}},
     {"name": "fs.read", "description": "Read file contents (utf-8)",
      "inputSchema": {"type": "object", "properties": {
