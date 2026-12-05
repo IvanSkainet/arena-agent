@@ -135,7 +135,7 @@ def test_the_helper_refuses_a_click_outside_the_screen_before_anything_moves(
 
 
 def test_the_helper_does_not_cut_a_number_too_large_for_a_point_to_a_point_of_the_screen(desk: _HelperScreen) -> None:
-    """ctypes cuts such a number to its low bits: it would be asked about as (300, 400)."""
+    """Such a number is cut to its low bits by ctypes: it would be asked about as (300, 400)."""
     _status, answer = _ask("/click", {"x": 2 ** 64 + 300, "y": 400})
     assert answer["ok"] is False
     assert answer["error"].startswith(f"the point ({2 ** 64 + 300}, 400) is on no screen")
@@ -238,16 +238,16 @@ def test_the_helper_moves_the_pointer_and_presses_nothing(desk: _HelperScreen) -
 
 def test_the_helper_refuses_a_move_outside_the_screen_and_moves_nothing(desk: _HelperScreen) -> None:
     _status, answer = _ask("/move", {"x": 3060, "y": 50})
-    assert answer == {"ok": False, "action": "move", "x": 3060, "y": 50,
-                      "error": "the point (3060, 50) is on no screen; the pointer was not moved"}
+    refusal = "the point (3060, 50) is on no screen; the pointer was not moved"
+    assert answer == {"ok": False, "action": "move", "x": 3060, "y": 50, "error": refusal}
     assert (desk.at, desk.seen.asked) == ((5, 5), [])
 
 
 def test_the_helper_says_where_the_pointer_is_when_a_program_keeps_it_from_the_point(desk: _HelperScreen) -> None:
     desk.clip = (351, 385, 790, 724)
     _status, answer = _ask("/move", {"x": 1531, "y": 545})
-    assert answer == {"ok": False, "action": "move", "x": 1531, "y": 545,
-                      "error": "the pointer is at (790, 545), not at (1531, 545)"}
+    refusal = "the pointer is at (790, 545), not at (1531, 545)"
+    assert answer == {"ok": False, "action": "move", "x": 1531, "y": 545, "error": refusal}
 
 
 def test_the_helper_waits_for_an_early_look_on_a_move_too(desk: _HelperScreen) -> None:
@@ -280,15 +280,17 @@ def test_the_driver_puts_the_cursor_on_the_point(stage: _DriverScreen) -> None:
 
 
 def test_the_driver_refuses_a_point_outside_the_screen_and_moves_nothing(stage: _DriverScreen) -> None:
+    driver = windows_input.WindowsInputDriver(stage)
     with pytest.raises(OSError, match=r"^the point \(3060, 50\) is on no screen; the cursor was not moved$"):
-        windows_input.WindowsInputDriver(stage).move_to(3060, 50)
+        driver.move_to(3060, 50)
     assert (stage.at, stage.seen.asked) == ((5, 5), [])
 
 
 def test_the_driver_says_where_the_cursor_is_when_a_program_keeps_it_from_the_point(stage: _DriverScreen) -> None:
     stage.clip = (351, 385, 790, 724)
+    driver = windows_input.WindowsInputDriver(stage)
     with pytest.raises(OSError, match=r"^the pointer is at \(790, 545\), not at \(1531, 545\)$"):
-        windows_input.WindowsInputDriver(stage).move_to(1531, 545)
+        driver.move_to(1531, 545)
 
 
 def test_the_driver_waits_for_a_cursor_still_read_at_the_point_before(stage: _DriverScreen) -> None:
@@ -299,8 +301,9 @@ def test_the_driver_waits_for_a_cursor_still_read_at_the_point_before(stage: _Dr
 
 def test_the_driver_says_so_when_the_system_refuses_the_move(stage: _DriverScreen) -> None:
     stage.faults.refuses = True
+    driver = windows_input.WindowsInputDriver(stage)
     with pytest.raises(OSError, match=r"^the system refused to move the pointer to \(10, 20\); it is at \(5, 5\)$"):
-        windows_input.WindowsInputDriver(stage).move_to(10, 20)
+        driver.move_to(10, 20)
 
 
 @pytest.mark.parametrize(("clip", "asked", "message"), [
@@ -335,8 +338,9 @@ def test_a_relative_move_arrives_by_the_delta(stage: _DriverScreen) -> None:
 def test_a_relative_move_off_the_screen_is_the_callers_mistake_and_moves_nothing(stage: _DriverScreen) -> None:
     """It used to stop at the edge and answer ok with the delta asked for."""
     stage.at = (2550, 100)
+    driver = windows_input.WindowsInputDriver(stage)
     with pytest.raises(windows_pointer.PointNotOnScreen, match=r"^the point \(2570, 100\) is on no screen$"):
-        windows_input.WindowsInputDriver(stage).shift_cursor(20, 0)
+        driver.shift_cursor(20, 0)
     assert (stage.at, stage.seen.asked) == ((2550, 100), [])
     assert not windows_input._CURSOR.locked()
 
@@ -344,6 +348,7 @@ def test_a_relative_move_off_the_screen_is_the_callers_mistake_and_moves_nothing
 def test_a_relative_move_a_program_cut_short_is_an_error_that_names_both_points(stage: _DriverScreen) -> None:
     stage.at = (780, 500)
     stage.clip = (351, 385, 790, 724)
+    driver = windows_input.WindowsInputDriver(stage)
     with pytest.raises(OSError, match=r"^the pointer is at \(790, 500\), not at \(800, 500\)$"):
-        windows_input.WindowsInputDriver(stage).shift_cursor(20, 0)
+        driver.shift_cursor(20, 0)
     assert not windows_input._CURSOR.locked()
