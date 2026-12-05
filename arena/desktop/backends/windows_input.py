@@ -17,6 +17,8 @@ import ctypes.wintypes as wt
 import threading
 from typing import Any
 
+from arena.desktop.backends import windows_pointer
+
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY = 0x0001
@@ -120,9 +122,17 @@ class WindowsInputDriver:
         self._mouse(MOUSEEVENTF_MOVE, (dx, dy))
 
     def move_to(self, x: int, y: int) -> None:
-        # SetCursorPos reports a refusal by returning zero, not by raising.
-        if not self._user32.SetCursorPos(x, y):
-            raise OSError("SetCursorPos failed: the system refused to move the cursor")
+        """Put the cursor on (x, y); `OSError` unless it is there (#727)."""
+        # `SetCursorPos` answers yes to a point it does not allow and puts the cursor on the nearest one it does, so
+        # the step after this one pressed there. The cursor is read back, as for `windows.click` (#721). One kind of
+        # failure for a step: the runner answers `OSError` with `input_failed` and releases what is held.
+        # Under `_CURSOR`: a relative move reads the cursor and writes it back, so an absolute move between those two
+        # would lose the delta and overwrite this step's point (Sourcery, #746).
+        with _CURSOR:
+            try:
+                windows_pointer.put_pointer(self._user32, x, y)
+            except windows_pointer.PointNotOnScreen as exc:
+                raise OSError(f"{exc}; the cursor was not moved") from exc
 
     def shift_cursor(self, dx: int, dy: int) -> None:
         """Move the cursor by exactly (dx, dy) pixels from where it is."""
@@ -133,7 +143,8 @@ class WindowsInputDriver:
         with _CURSOR:
             if not self._user32.GetCursorPos(ctypes.byref(here)):
                 raise OSError("GetCursorPos failed: the cursor position is not available to this process")
-            self.move_to(here.x + dx, here.y + dy)
+            # Not `move_to`: a point on no screen stays `PointNotOnScreen`, which the mouse route answers with 400.
+            windows_pointer.put_pointer(self._user32, here.x + dx, here.y + dy)
 
     def scroll(self, clicks: int) -> None:
         self._mouse(MOUSEEVENTF_WHEEL, data=clicks * WHEEL_DELTA)
@@ -157,6 +168,8 @@ def system_user32() -> Any:  # pragma: no cover -- needs a real user32
     user32.GetCursorPos.restype = wt.BOOL
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
     user32.SetCursorPos.restype = wt.BOOL
+    user32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
+    user32.MonitorFromPoint.restype = wt.HMONITOR
     return user32
 
 

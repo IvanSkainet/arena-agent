@@ -118,6 +118,11 @@ class FakeUser32:
         _expect(kind == 0, f"MapVirtualKeyW was asked for mapping {kind}, not virtual key to scan code")
         return 0x100 + vk
 
+    def MonitorFromPoint(self, point, flags):  # noqa: N802
+        """Every point is on this stand-in's screen; the screens with edges are in the tests of #721 and #727."""
+        _expect(flags == 0, f"MonitorFromPoint was asked with {flags}: the nearest screen instead of none")
+        return 0x10001
+
     def SetCursorPos(self, x, y):  # noqa: N802
         self.cursor_was_set_under_the_lock = windows_input._CURSOR.locked()
         if self.cursor_can_be_set:

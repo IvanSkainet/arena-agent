@@ -22,6 +22,7 @@ Endpoints:
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes as wt
 import hmac
 import json
 import os
@@ -56,6 +57,10 @@ WM_CHAR = 0x0102
 # None. The helper only runs on Windows, and ctypes.windll has no useful
 # static type regardless.
 user32: Any = ctypes.windll.user32 if sys.platform == "win32" else None
+if user32 is not None:  # pragma: no cover -- Windows only
+    # A point by value and a handle back: the default int would cut the handle short on 64-bit (#727).
+    user32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
+    user32.MonitorFromPoint.restype = wt.HMONITOR
 
 
 def _accepted(request: Any) -> bool:
@@ -189,30 +194,100 @@ def _send_input(*inputs):
 # Input actions
 # ---------------------------------------------------------------------------
 
-def do_click(x: int, y: int, button: str = "left", double: bool = False) -> dict:
-    user32.SetCursorPos(x, y)
-    time.sleep(0.03)
-    down_flag, up_flag = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
-    if button == "right":
-        down_flag, up_flag = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
-    elif button == "middle":
-        down_flag, up_flag = MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP
+# `SetCursorPos` answers yes to a point it does not allow and puts the pointer
+# on the nearest one it does: a point outside the screen becomes a point on its
+# edge, a point outside the rectangle a program clipped the pointer to becomes
+# a point inside it (measured for #721). `do_click` pressed there and answered
+# ok with the point asked for (#727). The pointer is read back, the way
+# arena/desktop/backends/windows_pointer.py does it for the bridge; this script
+# runs on its own and cannot import that module.
+#: How many times a look that differs is repeated, and how far apart, before the pointer counts as elsewhere: 50 ms.
+SETTLE_LOOKS = 10
+SETTLE_PAUSE_S = 0.005
+#: `MonitorFromPoint`: answer nothing, rather than the nearest screen, for a point that is on none.
+MONITOR_DEFAULTTONULL = 0
+_BUTTON_FLAGS = {
+    "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+    "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+}
 
+
+def _elsewhere(x: int, y: int) -> str | None:
+    """Why the pointer is not on (x, y) at this look, or None when it is."""
+    here = wt.POINT()
+    if not user32.GetCursorPos(ctypes.byref(here)):
+        return "the pointer position is not available to this process"
+    if (here.x, here.y) != (x, y):
+        return f"the pointer is at ({here.x}, {here.y}), not at ({x}, {y})"
+    return None
+
+
+def _pointer_now() -> str:
+    """Where the pointer is, in words, for an answer that has to say where it stayed."""
+    here = wt.POINT()
+    if not user32.GetCursorPos(ctypes.byref(here)):
+        return "the pointer position is not available to this process"
+    return f"the pointer is at ({here.x}, {here.y})"
+
+
+def _put_pointer(x: int, y: int) -> str | None:
+    """Move the pointer to (x, y); why it is not there, or None when it is."""
+    point = wt.POINT(x, y)
+    # A number too large for the system's point is cut to its low bits by ctypes: that would be another point.
+    if (point.x, point.y) != (x, y) or not user32.MonitorFromPoint(point, MONITOR_DEFAULTTONULL):
+        return f"the point ({x}, {y}) is on no screen; the pointer was not moved"
+    if not user32.SetCursorPos(x, y):
+        # Both points: the one that was asked for and the one the pointer stayed on (Sourcery, #727).
+        return f"the system refused to move the pointer to ({x}, {y}); {_pointer_now()}"
+    # The first look can be early: the pointer was still read at the point before for up to one frame.
+    for _ in range(SETTLE_LOOKS):
+        if _elsewhere(x, y) is None:
+            return None
+        time.sleep(SETTLE_PAUSE_S)
+    return _elsewhere(x, y)
+
+
+def do_click(x: int, y: int, button: str = "left", double: bool = False) -> dict:
+    """Click on (x, y); nothing is pressed unless the pointer is there (#727)."""
+    asked = {"action": "click", "x": x, "y": y, "button": button, "double": double}
+    refused = _put_pointer(x, y)
+    if not refused:
+        time.sleep(0.03)  # the pause before the press, as before; the pointer can leave during it
+        refused = _elsewhere(x, y)
+    if refused:
+        return {"ok": False, **asked, "error": f"{refused}; nothing was pressed"}
+    # An unsupported name is refused, not turned into a left click: the answer
+    # would say "rightt" while a left click was made (Cubic, #746).
+    pair = _BUTTON_FLAGS.get(button) if isinstance(button, str) else None
+    if pair is None:
+        return {"ok": False, **asked, "error": f"unsupported button: {button!r}; nothing was pressed"}
+    down_flag, up_flag = pair
     inp_down = INPUT(type=INPUT_MOUSE)
     inp_down.ii.mi.dwFlags = down_flag
     inp_up = INPUT(type=INPUT_MOUSE)
     inp_up.ii.mi.dwFlags = up_flag
-    _send_input(inp_down, inp_up)
+    sent = _send_input(inp_down, inp_up)
+    if sent == 0:
+        # `SendInput` reports how many events it accepted; zero is a refusal, and
+        # an ok answer would claim a click that never happened (Cubic, #746).
+        return {"ok": False, **asked, "error": "the system accepted no click events; nothing was pressed"}
 
     if double:
         time.sleep(0.05)
+        moved = _elsewhere(x, y)
+        if moved:
+            return {"ok": False, **asked, "clicks": 1, "error": f"{moved}; one click was made, the second was not"}
         _send_input(inp_down, inp_up)
 
-    return {"ok": True, "action": "click", "x": x, "y": y, "button": button, "double": double}
+    return {"ok": True, **asked}
 
 
 def do_move(x: int, y: int) -> dict:
-    user32.SetCursorPos(x, y)
+    """Move the pointer to (x, y); the answer is ok only when it is there (#727)."""
+    refused = _put_pointer(x, y)
+    if refused:
+        return {"ok": False, "action": "move", "x": x, "y": y, "error": refused}
     return {"ok": True, "action": "move", "x": x, "y": y}
 
 
