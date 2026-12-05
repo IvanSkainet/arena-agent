@@ -54,7 +54,7 @@ from arena.exec.ndjson_stream import (
 from arena.exec.request_gate import accept_exec_request
 from arena.exec.request_shape import OUTSIDE_ROOT
 from arena.exec.runner import run_shell_command_stream
-from arena.exec.script_service import ScriptExecutionContext, execute_raw_script
+from arena.exec.script_service import ScriptExecutionContext, ScriptRequest, execute_raw_script
 from arena.handler_context import ExecHandlerContext
 from arena.handler_helpers import authed, err_json, parse_json_body
 
@@ -182,12 +182,14 @@ def make_exec_handlers(ctx: ExecHandlerContext) -> ExecHandlers:
             outcome = await await_while_client_connected(
                 request,
                 execute_raw_script(
-                    body=body,
-                    interpreter_name=interpreter_name,
-                    timeout_value=timeout_value,
-                    cwd_value=cwd_value,
-                    request_id=request_id,
-                    client=request.remote or "127.0.0.1",
+                    request=ScriptRequest(
+                        body=body,
+                        interpreter_name=interpreter_name,
+                        timeout_value=timeout_value,
+                        cwd_value=cwd_value,
+                        request_id=request_id,
+                        client=request.remote or "127.0.0.1",
+                    ),
                     cfg=cfg,
                     ctx=script_context,
                     count_request_on_execution=True,

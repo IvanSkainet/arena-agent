@@ -11,7 +11,12 @@ from collections.abc import Callable
 from typing import Any
 
 from arena.exec.request_shape import unusable_shell_command
-from arena.exec.script_service import ScriptExecutionContext, ScriptExecutionOutcome, execute_raw_script
+from arena.exec.script_service import (
+    ScriptExecutionContext,
+    ScriptExecutionOutcome,
+    ScriptRequest,
+    execute_raw_script,
+)
 from arena.mcp.exec_answer import exec_answer
 from arena.mcp.tool_utils import text_content, win_cmd_runner_for
 from arena.security_commands import command_allowlist_reason
@@ -202,12 +207,14 @@ async def handle_exec_script_tool_async(
         return _script_error_result(parsed)
     body, interpreter, timeout, cwd = parsed
     outcome = await execute_raw_script(
-        body=body,
-        interpreter_name=interpreter,
-        timeout_value=timeout,
-        cwd_value=cwd,
-        request_id=str(uuid.uuid4()),
-        client="mcp",
+        request=ScriptRequest(
+            body=body,
+            interpreter_name=interpreter,
+            timeout_value=timeout,
+            cwd_value=cwd,
+            request_id=str(uuid.uuid4()),
+            client="mcp",
+        ),
         cfg=_script_config(ctx),
         ctx=script_context,
         count_request_on_execution=False,

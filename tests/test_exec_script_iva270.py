@@ -19,6 +19,7 @@ from arena.exec.interpreters import _INTERPRETERS
 from arena.exec.script_service import (
     ScriptExecutionContext,
     ScriptExecutionOutcome,
+    ScriptRequest,
     execute_raw_script,
 )
 from arena.extension_bridge.policy import classify_tool_risk
@@ -388,12 +389,14 @@ def test_raw_script_policy_gates_refuse_before_running(tmp_path: Path, monkeypat
 
     async def run(cfg, *, cwd="", control=None, matched=None, blocked=None):
         return await execute_raw_script(
-            body=body,
-            interpreter_name="python",
-            timeout_value=10,
-            cwd_value=cwd,
-            request_id="policy-270",
-            client="mcp",
+            request=ScriptRequest(
+                body=body,
+                interpreter_name="python",
+                timeout_value=10,
+                cwd_value=cwd,
+                request_id="policy-270",
+                client="mcp",
+            ),
             cfg=cfg,
             ctx=context(control=control, matched=matched, blocked=blocked),
             count_request_on_execution=False,

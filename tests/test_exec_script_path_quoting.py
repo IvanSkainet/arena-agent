@@ -93,7 +93,7 @@ def test_the_template_is_filled_with_a_quoted_path():
     """A ratchet: the bug was a bare `.format(path=tmp_path)`."""
     source = Path(script_service.__file__).read_text(encoding="utf-8")
 
-    assert "path=interpreter_path_arg(interp_cfg, tmp_path)" in source, (
+    assert "path=interpreter_path_arg(self.interp_cfg, tmp_path)" in source, (
         "the interpreter template is being filled with an unquoted path "
         "again; a root containing a space will break every script run"
     )
