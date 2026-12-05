@@ -371,8 +371,11 @@ def test_windows_the_timeout_ends_a_grandchild_and_returns_what_it_wrote(tmp_pat
     got = _exec(_real_run_sd(tmp_path), cmd=_powershell(script), timeout=15)
     elapsed = time.monotonic() - started
     assert got["exit"] is None and got["timed_out"] is True and got["timeout"] == 15
-    # Before #677 this call lasted the 120 s of the grandchild.
-    assert 15 <= elapsed < 60, elapsed
+    # Before #677 this call lasted the 120 s of the grandchild. The lower bound
+    # says only that the call did not return at once. It is not 15: the wait in
+    # the runner and this clock are two measurements, and on Windows a call that
+    # timed out as it should came back after 14.999999999999943 s (#744).
+    assert 14.5 <= elapsed < 60, elapsed
     assert got["stdout"].startswith("pid="), got
     pid = int(got["stdout"].split("=", 1)[1].split()[0])
     assert _until(lambda: not _alive(pid), 15), f"powershell {pid} outlived the timeout"
