@@ -126,10 +126,13 @@ class WindowsInputDriver:
         # `SetCursorPos` answers yes to a point it does not allow and puts the cursor on the nearest one it does, so
         # the step after this one pressed there. The cursor is read back, as for `windows.click` (#721). One kind of
         # failure for a step: the runner answers `OSError` with `input_failed` and releases what is held.
-        try:
-            windows_pointer.put_pointer(self._user32, x, y)
-        except windows_pointer.PointNotOnScreen as exc:
-            raise OSError(f"{exc}; the cursor was not moved") from exc
+        # Under `_CURSOR`: a relative move reads the cursor and writes it back, so an absolute move between those two
+        # would lose the delta and overwrite this step's point (Sourcery, #746).
+        with _CURSOR:
+            try:
+                windows_pointer.put_pointer(self._user32, x, y)
+            except windows_pointer.PointNotOnScreen as exc:
+                raise OSError(f"{exc}; the cursor was not moved") from exc
 
     def shift_cursor(self, dx: int, dy: int) -> None:
         """Move the cursor by exactly (dx, dy) pixels from where it is."""

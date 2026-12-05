@@ -223,6 +223,14 @@ def _elsewhere(x: int, y: int) -> str | None:
     return None
 
 
+def _pointer_now() -> str:
+    """Where the pointer is, in words, for an answer that has to say where it stayed."""
+    here = wt.POINT()
+    if not user32.GetCursorPos(ctypes.byref(here)):
+        return "the pointer position is not available to this process"
+    return f"the pointer is at ({here.x}, {here.y})"
+
+
 def _put_pointer(x: int, y: int) -> str | None:
     """Move the pointer to (x, y); why it is not there, or None when it is."""
     point = wt.POINT(x, y)
@@ -230,7 +238,8 @@ def _put_pointer(x: int, y: int) -> str | None:
     if (point.x, point.y) != (x, y) or not user32.MonitorFromPoint(point, MONITOR_DEFAULTTONULL):
         return f"the point ({x}, {y}) is on no screen; the pointer was not moved"
     if not user32.SetCursorPos(x, y):
-        return f"the system refused to move the pointer to ({x}, {y})"
+        # Both points: the one that was asked for and the one the pointer stayed on (Sourcery, #727).
+        return f"the system refused to move the pointer to ({x}, {y}); {_pointer_now()}"
     # The first look can be early: the pointer was still read at the point before for up to one frame.
     for _ in range(SETTLE_LOOKS):
         if _elsewhere(x, y) is None:
@@ -248,12 +257,21 @@ def do_click(x: int, y: int, button: str = "left", double: bool = False) -> dict
         refused = _elsewhere(x, y)
     if refused:
         return {"ok": False, **asked, "error": f"{refused}; nothing was pressed"}
-    down_flag, up_flag = _BUTTON_FLAGS.get(button, _BUTTON_FLAGS["left"])
+    # An unsupported name is refused, not turned into a left click: the answer
+    # would say "rightt" while a left click was made (Cubic, #746).
+    pair = _BUTTON_FLAGS.get(button) if isinstance(button, str) else None
+    if pair is None:
+        return {"ok": False, **asked, "error": f"unsupported button: {button!r}; nothing was pressed"}
+    down_flag, up_flag = pair
     inp_down = INPUT(type=INPUT_MOUSE)
     inp_down.ii.mi.dwFlags = down_flag
     inp_up = INPUT(type=INPUT_MOUSE)
     inp_up.ii.mi.dwFlags = up_flag
-    _send_input(inp_down, inp_up)
+    sent = _send_input(inp_down, inp_up)
+    if sent == 0:
+        # `SendInput` reports how many events it accepted; zero is a refusal, and
+        # an ok answer would claim a click that never happened (Cubic, #746).
+        return {"ok": False, **asked, "error": "the system accepted no click events; nothing was pressed"}
 
     if double:
         time.sleep(0.05)

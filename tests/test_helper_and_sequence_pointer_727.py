@@ -100,14 +100,24 @@ def test_the_helper_clicks_on_the_point_and_answers_as_before(desk: _HelperScree
     assert desk.seen.slept == [0.03]
 
 
-@pytest.mark.parametrize(("button", "flags"), [("left", LEFT), ("right", RIGHT), ("middle", MIDDLE), ("fourth", LEFT)])
-def test_the_helper_presses_the_button_asked_for_and_the_left_one_for_a_name_it_does_not_know(
+@pytest.mark.parametrize(("button", "flags"), [("left", LEFT), ("right", RIGHT), ("middle", MIDDLE)])
+def test_the_helper_presses_the_button_asked_for(
     desk: _HelperScreen, button: str, flags: tuple[int, int],
 ) -> None:
-    """A name that is none of the three was a left click before this change, and still is."""
+    """Each of the three names presses its own button."""
     _status, answer = _ask("/click", {"x": 10, "y": 20, "button": button})
     assert answer["ok"] is True
     assert desk.seen.presses == [(flags[0], (10, 20)), (flags[1], (10, 20))]
+
+
+@pytest.mark.parametrize("button", ["fourth", "rightt", ["left"], {"name": "left"}])
+def test_the_helper_refuses_a_button_it_does_not_know(desk: _HelperScreen, button: object) -> None:
+    """A name that is none of the three used to be a left click with the answer echoing the name (Cubic, #746)."""
+    status, answer = _ask("/click", {"x": 10, "y": 20, "button": button})
+    assert status == 200
+    assert answer["ok"] is False
+    assert answer["error"].startswith("unsupported button: ")
+    assert desk.seen.presses == []
 
 
 def test_the_helper_makes_two_clicks_on_the_point_when_asked_for_a_double(desk: _HelperScreen) -> None:
@@ -165,7 +175,9 @@ def test_the_helper_says_so_when_the_system_refuses_the_move_even_with_the_point
     desk.faults.refuses = True
     _status, answer = _ask("/click", {"x": 300, "y": 400})
     assert answer["ok"] is False
-    assert answer["error"] == "the system refused to move the pointer to (300, 400); nothing was pressed"
+    assert answer["error"] == (
+        "the system refused to move the pointer to (300, 400); "
+        "the pointer is at (300, 400); nothing was pressed")
     assert desk.seen.presses == []
 
 
