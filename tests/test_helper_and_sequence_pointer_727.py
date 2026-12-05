@@ -52,32 +52,31 @@ class _DriverScreen(_Screen):
         buffer.value = "Game"
 
 
-class _Asked(helper_server.InputHandler):
-    """One request to the helper's handler, without a socket; made by `_ask`, which does not call the constructor (it would read a socket)."""
+class _Wire:
+    """The two halves of a connection for one request: the handler reads the request from it and writes its answer to it."""
 
-    status = 0
+    def __init__(self, request: bytes) -> None:
+        """Hold the request; the answer starts empty."""
+        self._request = io.BytesIO(request)
+        self.answer = io.BytesIO()
 
-    def send_response(self, code: int, message: str | None = None) -> None:
-        """Keep the status."""
-        self.status = code
+    def makefile(self, *_args: Any, **_kwargs: Any) -> io.BytesIO:
+        """The reading half."""
+        return self._request
 
-    def send_header(self, keyword: str, value: str) -> None:
-        """Headers are not looked at."""
-
-    def end_headers(self) -> None:
-        """Nothing to flush."""
+    def sendall(self, data: bytes) -> None:
+        """The writing half."""
+        self.answer.write(data)
 
 
 def _ask(path: str, body: dict) -> tuple[int, dict]:
-    """The status and the answer of the helper for one request."""
+    """The status and the answer of the helper for one request, sent as the bytes a client would send."""
     raw = json.dumps(body).encode()
-    request = _Asked.__new__(_Asked)
-    request.path = path
-    request.headers = {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(len(raw))}  # type: ignore[assignment]
-    request.rfile = io.BytesIO(raw)
-    request.wfile = io.BytesIO()
-    request.do_POST()
-    return request.status, json.loads(request.wfile.getvalue().decode())
+    head = f"POST {path} HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: {len(raw)}\r\n\r\n".encode()
+    wire = _Wire(head + raw)
+    helper_server.InputHandler(wire, ("127.0.0.1", 0), None)  # type: ignore[arg-type]
+    status_line, _, rest = wire.answer.getvalue().partition(b"\r\n")
+    return int(status_line.split()[1]), json.loads(rest.partition(b"\r\n\r\n")[2].decode())
 
 
 @pytest.fixture(name="desk")
