@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from arena.desktop.backends import windows_input, windows_pointer
-from arena.desktop.input_sequence import Guard
+from arena.desktop.input_sequence import Guard, StepRefused
 from arena.input_helper import helper_server
 from tests._input_sequence_support import Clock, run
 from tests.test_click_pointer_reached_721 import LEFT, MIDDLE, RIGHT, _Screen
@@ -29,10 +29,16 @@ TOKEN = secrets.token_hex(8)
 class _HelperScreen(_Screen):
     """The screen with the helper's `SendInput`: each event is noted with where the pointer is."""
 
+    #: How many events each call takes, call by call; a call past the end of the list takes all it is given.
+    takes: tuple[int, ...] = ()
+    calls = 0
+
     def SendInput(self, count: int, events: Any, _size: int) -> int:
-        """Take every event."""
-        self.seen.presses.extend((events[at].ii.mi.dwFlags, self.at) for at in range(count))
-        return count
+        """Take every event, or as many as `takes` says for this call."""
+        taken = self.takes[self.calls] if self.calls < len(self.takes) else count
+        self.calls += 1
+        self.seen.presses.extend((events[at].ii.mi.dwFlags, self.at) for at in range(taken))
+        return taken
 
 
 class _DriverScreen(_Screen):
@@ -112,12 +118,58 @@ def test_the_helper_presses_the_button_asked_for(
 
 @pytest.mark.parametrize("button", ["fourth", "rightt", ["left"], {"name": "left"}])
 def test_the_helper_refuses_a_button_it_does_not_know(desk: _HelperScreen, button: object) -> None:
-    """A name that is none of the three used to be a left click with the answer echoing the name (Cubic, #746)."""
+    """A name that is none of the three used to be a left click with the answer echoing the name; a list or an object, a 500."""
     status, answer = _ask("/click", {"x": 10, "y": 20, "button": button})
     assert status == 200
+    assert answer == {
+        "ok": False, "action": "click", "x": 10, "y": 20, "button": button, "double": False,
+        "error": f"unsupported button: {button!r}; the pointer was not moved, nothing was pressed",
+    }
+    assert (desk.at, desk.seen.asked, desk.seen.screen_asked_with, desk.seen.presses) == ((5, 5), [], [], [])
+
+
+def test_the_helper_says_no_button_went_down_when_the_system_takes_no_event(desk: _HelperScreen) -> None:
+    """#747 for the click: `SendInput` says how many events it took, and the helper answered ok without reading it."""
+    desk.takes = (0,)
+    _status, answer = _ask("/click", {"x": 300, "y": 400})
+    assert answer == {
+        "ok": False, "action": "click", "x": 300, "y": 400, "button": "left", "double": False,
+        "error": "the system took none of the click events: no button went down",
+    }
+    assert (desk.seen.presses, desk.calls) == ([], 1)
+
+
+def test_the_helper_sends_the_release_again_when_the_system_took_only_the_press(desk: _HelperScreen) -> None:
+    """A button left down drags whatever the user touches next: the release is asked for once more, and that is a click."""
+    desk.takes = (1,)
+    _status, answer = _ask("/click", {"x": 300, "y": 400})
+    assert answer["ok"] is True
+    assert desk.seen.presses == [(LEFT[0], (300, 400)), (LEFT[1], (300, 400))]
+    assert desk.calls == 2
+
+
+def test_the_helper_says_the_button_may_be_down_when_the_system_never_takes_the_release(desk: _HelperScreen) -> None:
+    desk.takes = (1, 0)
+    _status, answer = _ask("/click", {"x": 300, "y": 400, "button": "right"})
     assert answer["ok"] is False
-    assert answer["error"].startswith("unsupported button: ")
-    assert desk.seen.presses == []
+    assert answer["error"] == "the system took the press and not its release: the button may still be down"
+    assert desk.seen.presses == [(RIGHT[0], (300, 400))]
+
+
+@pytest.mark.parametrize(("takes", "problem", "presses"), [
+    ((2, 0), "the system took none of the click events: no button went down", 2),
+    ((2, 1, 0), "the system took the press and not its release: the button may still be down", 3),
+])
+def test_the_helper_says_which_click_of_two_the_system_did_not_take(
+    desk: _HelperScreen, takes: tuple[int, ...], problem: str, presses: int,
+) -> None:
+    desk.takes = takes
+    _status, answer = _ask("/click", {"x": 300, "y": 400, "double": True})
+    assert answer == {
+        "ok": False, "action": "click", "x": 300, "y": 400, "button": "left", "double": True, "clicks": 1,
+        "error": f"{problem}, on the second click; the first was made",
+    }
+    assert len(desk.seen.presses) == presses
 
 
 def test_the_helper_makes_two_clicks_on_the_point_when_asked_for_a_double(desk: _HelperScreen) -> None:
@@ -170,15 +222,24 @@ def test_the_helper_clicks_a_point_inside_the_clip(desk: _HelperScreen) -> None:
     assert desk.seen.presses == [(LEFT[0], (500, 500)), (LEFT[1], (500, 500))]
 
 
-def test_the_helper_says_so_when_the_system_refuses_the_move_even_with_the_pointer_already_there(desk: _HelperScreen) -> None:
-    desk.at = (300, 400)
+@pytest.mark.parametrize("at", [(300, 400), (5, 5)])
+def test_the_helper_says_so_when_the_system_refuses_the_move_and_where_the_pointer_stayed(
+    desk: _HelperScreen, at: tuple[int, int],
+) -> None:
+    """Even with the pointer already on the point: a refusal is not an arrival."""
+    desk.at = at
     desk.faults.refuses = True
     _status, answer = _ask("/click", {"x": 300, "y": 400})
     assert answer["ok"] is False
-    assert answer["error"] == (
-        "the system refused to move the pointer to (300, 400); "
-        "the pointer is at (300, 400); nothing was pressed")
+    assert answer["error"] == f"the system refused to move the pointer to (300, 400); the pointer is at ({at[0]}, {at[1]}); nothing was pressed"
     assert desk.seen.presses == []
+
+
+def test_the_helper_says_so_when_the_system_refuses_the_move_and_the_pointer_cannot_be_read(desk: _HelperScreen) -> None:
+    desk.faults.refuses = True
+    desk.faults.blind = True
+    _status, answer = _ask("/move", {"x": 300, "y": 400})
+    assert answer["error"] == "the system refused to move the pointer to (300, 400); the pointer position is not available to this process"
 
 
 @pytest.mark.parametrize("early", [1, helper_server.SETTLE_LOOKS])
@@ -290,9 +351,19 @@ def test_the_driver_puts_the_cursor_on_the_point(stage: _DriverScreen) -> None:
     assert (stage.at, stage.seen.asked, stage.seen.presses) == ((1208, 976), [(1208, 976)], [])
 
 
+def test_the_driver_sets_the_cursor_under_the_lock_a_relative_move_holds(stage: _DriverScreen, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A relative move reads the cursor and writes it back under `_CURSOR`; an absolute move between the two would lose the delta."""
+    held = []
+    set_cursor = stage.SetCursorPos
+    monkeypatch.setattr(stage, "SetCursorPos", lambda x, y: held.append(windows_input._CURSOR.locked()) or set_cursor(x, y))
+    windows_input.WindowsInputDriver(stage).move_to(300, 400)
+    assert (held, stage.at) == ([True], (300, 400))
+    assert not windows_input._CURSOR.locked()
+
+
 def test_the_driver_refuses_a_point_outside_the_screen_and_moves_nothing(stage: _DriverScreen) -> None:
     driver = windows_input.WindowsInputDriver(stage)
-    with pytest.raises(OSError, match=r"^the point \(3060, 50\) is on no screen; the cursor was not moved$"):
+    with pytest.raises(StepRefused, match=r"^the point \(3060, 50\) is on no screen; the cursor was not moved$"):
         driver.move_to(3060, 50)
     assert (stage.at, stage.seen.asked) == ((5, 5), [])
 
@@ -317,18 +388,19 @@ def test_the_driver_says_so_when_the_system_refuses_the_move(stage: _DriverScree
         driver.move_to(10, 20)
 
 
-@pytest.mark.parametrize(("clip", "asked", "message"), [
-    ((351, 385, 790, 724), (1531, 545), "the pointer is at (790, 545), not at (1531, 545)"),
-    (None, (3060, 50), "the point (3060, 50) is on no screen; the cursor was not moved"),
+@pytest.mark.parametrize(("clip", "asked", "error", "message"), [
+    ((351, 385, 790, 724), (1531, 545), "input_failed", "the pointer is at (790, 545), not at (1531, 545)"),
+    # The caller's mistake, not a failure of the system: the route answers it with 400 (review of #746).
+    (None, (3060, 50), "step_refused", "the point (3060, 50) is on no screen; the cursor was not moved"),
 ])
 def test_a_sequence_stops_at_a_move_that_did_not_arrive_and_presses_nothing(
-    stage: _DriverScreen, clip: tuple | None, asked: tuple[int, int], message: str,
+    stage: _DriverScreen, clip: tuple | None, asked: tuple[int, int], error: str, message: str,
 ) -> None:
     """Measured for the issue: `move_to` then `click` pressed on the edge of the clip, or of the screen, with no error."""
     stage.clip = clip
     steps = [{"do": "move_to", "x": asked[0], "y": asked[1]}, {"do": "click", "button": "left"}]
     result, _driver, _clock = run(steps, windows_input.WindowsInputDriver(stage), clock=Clock(), guard=Guard("Game"))
-    assert (result["ok"], result["error"], result["message"]) == (False, "input_failed", message)
+    assert (result["ok"], result["error"], result["message"]) == (False, error, message)
     assert (result["steps_done"], result["steps_total"]) == (0, 2)
     assert stage.seen.presses == []
 

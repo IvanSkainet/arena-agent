@@ -17,6 +17,8 @@ _STOP_STATUS = {
     "control_paused": 403,
     "control_revoked": 403,
     "agent_halted": 403,
+    # The caller's mistake, like a malformed step, but found when the step was reached: the steps before it ran.
+    "step_refused": 400,
     "input_failed": 500,
     "input_overran": 500,
 }

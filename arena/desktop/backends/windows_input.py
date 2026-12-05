@@ -18,6 +18,7 @@ import threading
 from typing import Any
 
 from arena.desktop.backends import windows_pointer
+from arena.desktop.input_sequence import StepRefused
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -122,17 +123,18 @@ class WindowsInputDriver:
         self._mouse(MOUSEEVENTF_MOVE, (dx, dy))
 
     def move_to(self, x: int, y: int) -> None:
-        """Put the cursor on (x, y); `OSError` unless it is there (#727)."""
+        """Put the cursor on (x, y); `StepRefused` for a point on no screen, `OSError` unless the cursor is there (#727)."""
         # `SetCursorPos` answers yes to a point it does not allow and puts the cursor on the nearest one it does, so
-        # the step after this one pressed there. The cursor is read back, as for `windows.click` (#721). One kind of
-        # failure for a step: the runner answers `OSError` with `input_failed` and releases what is held.
+        # the step after this one pressed there. The cursor is read back, as for `windows.click` (#721). A cursor that
+        # is elsewhere is `OSError`, which the runner answers with `input_failed`; a point on no screen is the caller's
+        # mistake, `StepRefused`, which it answers with `step_refused`. Either way it releases what is held.
         # Under `_CURSOR`: a relative move reads the cursor and writes it back, so an absolute move between those two
-        # would lose the delta and overwrite this step's point (Sourcery, #746).
+        # would lose the delta and overwrite this step's point.
         with _CURSOR:
             try:
                 windows_pointer.put_pointer(self._user32, x, y)
             except windows_pointer.PointNotOnScreen as exc:
-                raise OSError(f"{exc}; the cursor was not moved") from exc
+                raise StepRefused(f"{exc}; the cursor was not moved") from exc
 
     def shift_cursor(self, dx: int, dy: int) -> None:
         """Move the cursor by exactly (dx, dy) pixels from where it is."""

@@ -238,7 +238,7 @@ def _put_pointer(x: int, y: int) -> str | None:
     if (point.x, point.y) != (x, y) or not user32.MonitorFromPoint(point, MONITOR_DEFAULTTONULL):
         return f"the point ({x}, {y}) is on no screen; the pointer was not moved"
     if not user32.SetCursorPos(x, y):
-        # Both points: the one that was asked for and the one the pointer stayed on (Sourcery, #727).
+        # Both points: the one that was asked for and the one the pointer stayed on.
         return f"the system refused to move the pointer to ({x}, {y}); {_pointer_now()}"
     # The first look can be early: the pointer was still read at the point before for up to one frame.
     for _ in range(SETTLE_LOOKS):
@@ -248,37 +248,48 @@ def _put_pointer(x: int, y: int) -> str | None:
     return _elsewhere(x, y)
 
 
+def _click_once(inp_down: Any, inp_up: Any) -> str | None:
+    """Send one press and its release; what went wrong, or None when the system took both."""
+    taken = _send_input(inp_down, inp_up)
+    if taken == 0:
+        # `SendInput` says how many events it took: none is a refusal, and ok would claim a click that was not made.
+        return "the system took none of the click events: no button went down"
+    if taken == 1 and _send_input(inp_up) != 1:
+        return "the system took the press and not its release: the button may still be down"
+    return None
+
+
 def do_click(x: int, y: int, button: str = "left", double: bool = False) -> dict:
     """Click on (x, y); nothing is pressed unless the pointer is there (#727)."""
     asked = {"action": "click", "x": x, "y": y, "button": button, "double": double}
+    # A name that is none of the three is refused before anything moves, not turned into a left click: the answer
+    # would say "rightt" for a left click. A list or an object is no name either (it used to be a 500).
+    pair = _BUTTON_FLAGS.get(button) if isinstance(button, str) else None
+    if pair is None:
+        return {"ok": False, **asked, "error": f"unsupported button: {button!r}; the pointer was not moved, nothing was pressed"}
     refused = _put_pointer(x, y)
     if not refused:
         time.sleep(0.03)  # the pause before the press, as before; the pointer can leave during it
         refused = _elsewhere(x, y)
     if refused:
         return {"ok": False, **asked, "error": f"{refused}; nothing was pressed"}
-    # An unsupported name is refused, not turned into a left click: the answer
-    # would say "rightt" while a left click was made (Cubic, #746).
-    pair = _BUTTON_FLAGS.get(button) if isinstance(button, str) else None
-    if pair is None:
-        return {"ok": False, **asked, "error": f"unsupported button: {button!r}; nothing was pressed"}
     down_flag, up_flag = pair
     inp_down = INPUT(type=INPUT_MOUSE)
     inp_down.ii.mi.dwFlags = down_flag
     inp_up = INPUT(type=INPUT_MOUSE)
     inp_up.ii.mi.dwFlags = up_flag
-    sent = _send_input(inp_down, inp_up)
-    if sent == 0:
-        # `SendInput` reports how many events it accepted; zero is a refusal, and
-        # an ok answer would claim a click that never happened (Cubic, #746).
-        return {"ok": False, **asked, "error": "the system accepted no click events; nothing was pressed"}
+    failed = _click_once(inp_down, inp_up)
+    if failed:
+        return {"ok": False, **asked, "error": failed}
 
     if double:
         time.sleep(0.05)
         moved = _elsewhere(x, y)
         if moved:
             return {"ok": False, **asked, "clicks": 1, "error": f"{moved}; one click was made, the second was not"}
-        _send_input(inp_down, inp_up)
+        failed = _click_once(inp_down, inp_up)
+        if failed:
+            return {"ok": False, **asked, "clicks": 1, "error": f"{failed}, on the second click; the first was made"}
 
     return {"ok": True, **asked}
 
