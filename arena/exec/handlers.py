@@ -22,14 +22,12 @@ instead of blocking on the full response.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import signal
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -43,14 +41,10 @@ from arena.exec.client_lifecycle import (
     record_client_disconnect,
 )
 from arena.exec.concurrency import ExecSlot, too_many_concurrent
-from arena.exec.control_gate import control_injection_response
 from arena.exec.interpreters import (
-    _INTERPRETERS,
-    _resolve_interpreter,
-    _which_interpreter,
-    interpreter_command,
-    interpreter_path_arg,
-    interpreter_runs_here,
+    _INTERPRETERS,  # noqa: F401 -- public compatibility re-export
+    _resolve_interpreter,  # noqa: F401 -- public compatibility re-export
+    _which_interpreter,  # noqa: F401 -- public compatibility re-export
 )
 from arena.exec.ndjson_stream import (
     close_command_stream,
@@ -58,12 +52,9 @@ from arena.exec.ndjson_stream import (
     record_stream_outcome,
 )
 from arena.exec.request_gate import accept_exec_request
-from arena.exec.request_shape import (
-    OUTSIDE_ROOT,
-    usable_cwd,
-)
+from arena.exec.request_shape import OUTSIDE_ROOT
 from arena.exec.runner import run_shell_command_stream
-from arena.exec.script_staging import stage_script
+from arena.exec.script_service import ScriptExecutionContext, execute_raw_script
 from arena.handler_context import ExecHandlerContext
 from arena.handler_helpers import authed, err_json, parse_json_body
 
@@ -169,221 +160,53 @@ def make_exec_handlers(ctx: ExecHandlerContext) -> ExecHandlers:
         finally:
             slot.release()
 
-    # v4.2.0 raw-script endpoint. Same auth + profile + control gates as
-    # /v1/exec, but body-shape is raw script bytes and interpreter comes
-    # from a header. Removes the need for agents to double-JSON-encode
-    # multi-line bash / python and then read stdout back through a
-    # nested string.
+    # v4.2.0 raw-script endpoint. Policy, staging, cleanup and process
+    # execution are shared with MCP in `script_service`.
     @authed(ctx, auto_record=False)
     async def handle_v1_exec_script(request: web.Request) -> web.Response:
         cfg = request.app[APP_CFG]
         request_id = str(request.headers.get("X-Arena-Request-Id") or uuid.uuid4())
-
-        # Read the raw script body. Cap defensively at 5 MiB — anything
-        # bigger should upload via /v1/upload + exec.
         body = await request.read()
-        if not body:
-            ctx.record_request(is_error=True, count_request=False)
-            return err_json(ctx, "empty script body", status=400, request_id=request_id)
-        max_script = 5 * 1024 * 1024
-        if len(body) > max_script:
-            ctx.record_request(is_error=True, count_request=False)
-            return err_json(
-                ctx,
-                f"script body too large: {len(body)} bytes; cap is {max_script}",
-                status=413, request_id=request_id,
-            )
-
-        # Interpreter selection.
-        interp_name = request.headers.get("X-Arena-Interpreter", "").strip()
-        resolved = _resolve_interpreter(interp_name)
-        if resolved is None:
-            ctx.record_request(is_error=True, count_request=False)
-            return err_json(
-                ctx,
-                f"unsupported interpreter {interp_name!r}. Supported: "
-                + ", ".join(sorted(_INTERPRETERS.keys())),
-                status=400, request_id=request_id,
-            )
-        interp_key, interp_cfg = resolved
-
-        # Refuse a shell the OS genuinely cannot run, so a clear 400 comes
-        # back instead of a mysterious shell error. Interpreters that exist
-        # on both platforms (python, node, pwsh) fall through to the PATH
-        # check below, which is the honest test of availability -- the
-        # table used to claim python was Unix-only and refused it on
-        # Windows machines that had it installed (#247).
-        if not interpreter_runs_here(interp_cfg):
-            ctx.record_request(is_error=True, count_request=False)
-            return err_json(
-                ctx, f"interpreter {interp_key!r} not available on this OS",
-                status=400, request_id=request_id,
-            )
-
-        if not _which_interpreter(interpreter_command(interp_cfg)):
-            ctx.record_request(is_error=True, count_request=False)
-            return err_json(
-                ctx, f"interpreter {interp_key!r} not installed / not on PATH",
-                status=400, request_id=request_id,
-            )
-
-        if cfg["profile"] == "cautious":
-            reason = "raw scripts require owner-shell; cautious cannot inspect script semantics"
-            ctx.audit({"type": "exec_script_blocked", "request_id": request_id,
-                       "interpreter": interp_key, "reason": reason,
-                       "client": request.remote or "local-client"})
-            ctx.record_request(is_error=True, count_request=False)
-            return err_json(ctx, reason, status=403, request_id=request_id)
-
-        blocked = control_injection_response(
-            ctx=ctx, request=request, command=ctx.decode_output(body),
-            request_id=request_id, event_type="exec_script_blocked_control",
-            audit_fields={"interpreter": interp_key},
+        interpreter_name = request.headers.get("X-Arena-Interpreter", "").strip()
+        timeout_value = request.headers.get("X-Arena-Timeout", cfg["timeout"])
+        cwd_value = request.headers.get("X-Arena-Cwd", "")
+        script_context = ScriptExecutionContext(
+            blocked_reason=ctx.blocked_reason,
+            control_check=ctx.control_check,
+            is_input_injection_cmd=ctx.is_input_injection_cmd,
+            under_root=ctx.under_root,
+            audit=ctx.audit,
+            record_request=ctx.record_request,
+            run_shell_command=ctx.run_shell_command,
+            decode_output=ctx.decode_output,
         )
-        if blocked is not None:
-            return blocked
-
-        # Timeout / cwd via headers (fall back to cfg defaults).
         try:
-            timeout = min(int(request.headers.get("X-Arena-Timeout", cfg["timeout"])),
-                          cfg["max_timeout"])
-        except (TypeError, ValueError):
-            timeout = int(cfg["timeout"])
-        max_output = int(cfg["max_output"])
-
-        root: Path = cfg["root"]
-        cwd_hdr = (request.headers.get("X-Arena-Cwd") or "").strip()
-        boundary = None if cfg["allow_any_cwd"] else ctx.under_root
-        cwd, cwd_error = usable_cwd(cwd_hdr, root, under_root=boundary)
-        if cwd_error:
-            return _cwd_refusal(ctx, cwd_error, request_id)
-        assert cwd is not None  # pyrefly: the error branch returned already
-
-        # Concurrency gate: same semaphore as /v1/exec so the two
-        # endpoints share fairness rather than doubling capacity.
-        # The slot is taken here, before the script is staged on disk:
-        # a request that cannot run must not create a tmpfile it will
-        # never use, and taking it later leaves the same check-then-wait
-        # gap this class exists to close.
-        slot = ExecSlot(cfg)
-        if not await slot.try_acquire():
-            return too_many_concurrent(ctx, request_id)
-
-        # From here to the outer `finally` everything runs inside the
-        # guard. It used to start below the staging block, which left two
-        # ways out holding the permit (cubic): `mkdir`/`mkstemp` raising,
-        # and -- the reachable one -- the 403 for a blocked interpreter
-        # cmdline, a `return` written when the acquire was still further
-        # down. Measured on that code: three blocked scripts took a
-        # capacity-three bridge to `active_exec` 3 and it answered 429 to
-        # everything afterwards, for the life of the process.
-        tmp_path: str | None = None
-        try:
-            tmp_path = stage_script(root, request_id, str(interp_cfg["suffix"]))
-            Path(tmp_path).write_bytes(body)
-            # Make the script executable so `sh <path>` works even when
-            # umask is unusually restrictive.
-            try:
-                os.chmod(tmp_path, 0o700)  # nosemgrep: insecure-file-permissions -- 0o700 is owner-only rwx; the script needs exec bit to run via `sh <path>` and no other user should read/execute it (see mkstemp above which already produced 0o600)
-            except Exception:
-                pass
-
-            # v4.163.0 (bug #52): interpolated bare, a space in the root
-            # split the path into two shell words --
-            # `bash: /tmp/root: No such file or directory` for any root
-            # like `C:\Users\Ivan Petrov`. See _quote_path.
-            full_cmd = interpreter_command(interp_cfg).format(
-                path=interpreter_path_arg(interp_cfg, tmp_path))
-
-            # Same blocklist that /v1/exec uses — but applied to the
-            # interpreter cmdline, not the script body. Script bodies
-            # are opaque to the blocklist; if you want to restrict what
-            # the script itself can do, use a --profile.
-            reason = ctx.blocked_reason(full_cmd)
-            if reason:
-                ctx.audit({"type": "exec_script_blocked", "request_id": request_id,
-                           "interpreter": interp_key, "reason": reason,
-                           "client": request.remote or "127.0.0.1"})
-                ctx.record_request(is_error=True, count_request=False)
-                return err_json(ctx, reason, status=403, request_id=request_id)
-
-            env = os.environ.copy()
-
-            ctx.audit({"type": "exec_script_start", "request_id": request_id,
-                       "interpreter": interp_key, "bytes": len(body),
-                       "cwd": str(cwd), "timeout": timeout,
-                       "client": request.remote or "127.0.0.1"})
-            try:
-                result = await await_while_client_connected(
-                    request,
-                    ctx.run_shell_command(
-                        request_id=request_id,
-                        cmd=full_cmd,
-                        cwd=cwd,
-                        env=env,
-                        timeout=timeout,
-                        max_output=max_output,
-                        decode_output_fn=ctx.decode_output,
-                    ),
-                )
-                event_type = "exec_script_timeout" if result.get("timed_out") else "exec_script_done"
-                ctx.audit({"type": event_type, "request_id": request_id,
-                           "interpreter": interp_key,
-                           "exit_code": result.get("exit_code"),
-                           "duration": result.get("duration_sec"),
-                           "truncated": result.get("truncated"),
-                           "stdout_bytes": result.get("stdout_bytes"),
-                           "stderr_bytes": result.get("stderr_bytes")})
-                ctx.record_request(duration=result.get("duration_sec", 0.0),
-                                   is_exec=True, is_error=not result.get("ok"))
-                response = dict(result)
-                response.pop("timed_out", None)
-                response["interpreter"] = interp_key
-                response["script_bytes"] = len(body)
-                return ctx.cors_json_response(
-                    response,
-                    status=408 if result.get("timed_out") else 200,
-                )
-            except ClientDisconnected:
-                return client_disconnect_response(
-                    ctx, request, event_type="exec_script_client_disconnected",
-                    request_id=request_id, interpreter=interp_key,
-                )
-            except Exception as e:  # noqa: BLE001
-                ctx.audit({"type": "exec_script_error", "request_id": request_id,
-                           "interpreter": interp_key, "error": repr(e)})
-                ctx.record_request(duration=0.0, is_exec=True, is_error=True)
-                return ctx.cors_json_response(
-                    {"ok": False, "request_id": request_id,
-                     "error": "Internal error", "duration_sec": 0.0,
-                     "interpreter": interp_key},
-                    status=500,
-                )
-        finally:
-            slot.release()
-            # Delete the tmp script even on error — no lingering
-            # bytes on disk. Ignore ENOENT if we never wrote it, and skip
-            # it entirely if staging never got far enough to name one.
-            if tmp_path is not None:
-                try:
-                    os.unlink(tmp_path)
-                except FileNotFoundError:
-                    pass
-                except OSError as unlink_error:
-                    # Not fatal to the response the caller already has,
-                    # but not silent either: a permission or filesystem
-                    # error here leaves a staged script on disk, and
-                    # without a record they accumulate unexplained
-                    # (cubic, corgea). Audit, do not raise -- and the
-                    # audit itself writes to a file, so it needs the same
-                    # treatment: an exception raised in a `finally`
-                    # replaces the pending return, which would turn a
-                    # successful run into a 500 (cubic).
-                    with contextlib.suppress(Exception):
-                        ctx.audit({"type": "exec_script_cleanup_failed",
-                                   "request_id": request_id,
-                                   "path": tmp_path,
-                                   "error": repr(unlink_error)})
+            outcome = await await_while_client_connected(
+                request,
+                execute_raw_script(
+                    body=body,
+                    interpreter_name=interpreter_name,
+                    timeout_value=timeout_value,
+                    cwd_value=cwd_value,
+                    request_id=request_id,
+                    client=request.remote or "127.0.0.1",
+                    cfg=cfg,
+                    ctx=script_context,
+                    count_request_on_execution=True,
+                ),
+            )
+            if outcome.result is None:
+                return ctx.cors_json_response(outcome.body, status=outcome.status)
+            response = dict(outcome.result)
+            response.pop("timed_out", None)
+            response["interpreter"] = outcome.interpreter
+            response["script_bytes"] = len(body)
+            return ctx.cors_json_response(response, status=outcome.status)
+        except ClientDisconnected:
+            return client_disconnect_response(
+                ctx, request, event_type="exec_script_client_disconnected",
+                request_id=request_id, interpreter=interpreter_name,
+            )
 
     # v4.3.0 NDJSON streaming endpoint. Same auth + gates as /v1/exec, but
     # emits one JSON event per line as bytes arrive from the child process
@@ -498,10 +321,13 @@ def make_exec_handlers(ctx: ExecHandlerContext) -> ExecHandlers:
             return jerr
         assert data is not None  # the guard above already proved this
         target_id = data.get("request_id")
-        if not target_id or target_id not in ctx.active_processes:
+        # One lookup, not `in` followed by indexing: an MCP worker can finish
+        # and remove this process between those operations.
+        info = (ctx.active_processes.get(target_id)
+                if isinstance(target_id, str) and target_id else None)
+        if info is None:
             ctx.record_request(is_error=True, count_request=False)
             return err_json(ctx, "process not found", status=404)
-        info = ctx.active_processes[target_id]
         try:
             os.kill(info["pid"], signal.SIGTERM if os.name != "nt" else signal.CTRL_BREAK_EVENT)
         except Exception:

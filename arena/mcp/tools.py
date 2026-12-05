@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from arena.control import _agent_halt_block_for_tool
+from arena.exec.runner import run_shell_command
+from arena.exec.script_service import ScriptExecutionContext
 from arena.mcp.custom_tools import handle_custom_tool, tool_defs as custom_tool_defs
 from arena.mcp.tool_agentic import handle_agentic_tool
 from arena.mcp.tool_asr import handle_asr_tool
@@ -26,7 +28,12 @@ from arena.mcp.tool_desktop_app import handle_desktop_app_tool
 from arena.mcp.tool_desktop_input import handle_desktop_input_tool
 from arena.mcp.tool_document import handle_document_tool
 from arena.mcp.tool_emulator import handle_emulator_tool
-from arena.mcp.tool_exec import handle_exec_tool
+from arena.mcp.tool_exec import (
+    _script_error_result,
+    handle_exec_script_tool,
+    handle_exec_script_tool_async,
+    handle_exec_tool,
+)
 from arena.mcp.tool_foundry import handle_foundry_tool
 from arena.mcp.tool_fs import handle_fs_tool
 from arena.mcp.tool_fs_search import handle_fs_search_tool
@@ -94,6 +101,13 @@ class McpToolContext:
     # message sent over HTTP was invisible to relay.check, verified by
     # running both against one bridge.
     relay_root: Callable[[], Any] | None = None
+    # Raw scripts use the same control/profile/cwd/runner gates as HTTP.
+    # Optional defaults keep older standalone/test contexts fail-closed.
+    control_check: Callable[[], dict[str, Any] | None] | None = None
+    is_input_injection_cmd: Callable[[str], str | None] | None = None
+    record_request: Callable[..., None] | None = None
+    run_shell_command: Callable[..., Any] | None = None
+    decode_output: Callable[[bytes], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +118,7 @@ class McpToolRuntime:
     text_content: Callable[[str], dict[str, Any]]
     call_tool: Callable[[str, dict[str, Any]], dict[str, Any]]
     handle_rpc: Callable[[dict[str, Any]], dict[str, Any] | None]
+    handle_rpc_async: Callable[[dict[str, Any]], Any]
 
 
 # One concept, one meaning -- whatever the handler happens to call it.
@@ -152,9 +167,35 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
     return out
 
 
+def _halt_refusal(name: str) -> dict[str, Any] | None:
+    """The same kill-switch result for sync and async tool dispatch."""
+    block = _agent_halt_block_for_tool(name)
+    if block is None:
+        return None
+    if name == "exec.script":
+        return _script_error_result(
+            str(block.get("message") or block.get("error") or "tool call blocked"))
+    return {"isError": True,
+            "content": [{"type": "text", "text": json.dumps(block, ensure_ascii=False)}]}
+
+
 def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
     run_local = make_run_local(ctx.subprocess_kwargs, bin_dir=ctx.bin_dir)
     run_sd = make_run_sd(bin_dir=ctx.bin_dir, subprocess_kwargs=ctx.subprocess_kwargs)
+    script_context = ScriptExecutionContext(
+        blocked_reason=ctx.blocked_reason,
+        control_check=ctx.control_check,
+        is_input_injection_cmd=ctx.is_input_injection_cmd,
+        under_root=ctx.under_root,
+        audit=ctx.audit,
+        record_request=ctx.record_request or (lambda **_kwargs: None),
+        run_shell_command=ctx.run_shell_command or run_shell_command,
+        decode_output=ctx.decode_output or (lambda data: data.decode("utf-8", "replace")),
+    )
+    script_tool_ctx = _types.SimpleNamespace(
+        app_config=ctx.app_config,
+        script_context=script_context,
+    )
     # Preserve historical module names for compatibility diagnostics/tests.
     try:
         run_local.__module__ = __name__
@@ -172,12 +213,9 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             # run; everything mutating is blocked while halted. This is the
             # authoritative gate for the agent, because every agent action --
             # MCP tools/call AND /v1/extension/execute -- funnels through here.
-            _halt_block = _agent_halt_block_for_tool(name)
-            if _halt_block is not None:
-                return {"isError": True,
-                        "content": [{"type": "text",
-                                     "text": json.dumps(_halt_block,
-                                                        ensure_ascii=False)}]}
+            refusal = _halt_refusal(name)
+            if refusal is not None:
+                return refusal
             for handler in (
                 # v4.96.0: agent-authored custom tools (self-extending
                 # environment). Resolved first; recursion goes back through
@@ -185,6 +223,8 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
                 # wrapped built-in call keeps its own policy/risk handling.
                 lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
                 lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
+                lambda: handle_exec_script_tool(
+                    name, args, ctx=script_tool_ctx),
                 lambda: handle_fs_tool(name, args, ctx=ctx),
                 lambda: handle_fs_search_tool(name, args, ctx=ctx),
                 lambda: handle_fs_tree_diff_tool(name, args, ctx=ctx),
@@ -237,7 +277,10 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
                 if result is not None:
                     return result
         except Exception as e:
-            return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {type(e).__name__}: {e}"}]}
+            error = f"ERROR: {type(e).__name__}: {e}"
+            if name == "exec.script":
+                return _script_error_result(error)
+            return {"isError": True, "content": [{"type": "text", "text": error}]}
         return {"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]}
 
 
@@ -264,6 +307,23 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             return None
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"Method not found: {m}"}}
 
+    async def handle_rpc_async(msg: dict) -> dict | None:
+        """Async raw-script dispatch; cancellation reaches the process-tree runner."""
+        params = msg.get("params") or {}
+        if msg.get("method") != "tools/call" or not isinstance(params, dict) \
+                or params.get("name") != "exec.script":
+            return handle_rpc(msg)
+        rid = msg.get("id")
+        refusal = _halt_refusal("exec.script")
+        try:
+            result = refusal or await handle_exec_script_tool_async(
+                "exec.script", params.get("arguments") or {},
+                ctx=ctx, script_context=script_context,
+            )
+        except Exception as exc:  # noqa: BLE001 -- match the sync dispatcher boundary
+            result = _script_error_result(f"ERROR: {type(exc).__name__}: {exc}")
+        return {"jsonrpc": "2.0", "id": rid, "result": result}
+
     return McpToolRuntime(
         tools=MCP_TOOLS,
         run_local=run_local,
@@ -271,4 +331,5 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
         text_content=text_content,
         call_tool=call_tool,
         handle_rpc=handle_rpc,
+        handle_rpc_async=handle_rpc_async,
     )

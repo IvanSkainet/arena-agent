@@ -6,13 +6,58 @@ of them owns it.
 """
 from __future__ import annotations
 
-import asyncio
+import threading
 
 from aiohttp import web
 
 from arena.handler_helpers import err_json
 
-__all__ = ["ExecSlot", "too_many_concurrent"]
+__all__ = ["ExecSlot", "ThreadSafeExecSemaphore", "too_many_concurrent"]
+
+
+class ThreadSafeExecSemaphore:
+    """Non-waiting execution capacity shared by the HTTP loop and MCP workers.
+
+    MCP dispatch runs in a thread pool. An ``asyncio.Semaphore`` cannot safely
+    be acquired from both that worker's loop and the bridge's aiohttp loop, so
+    production uses this loop-independent permit counter for the same slot all
+    exec transports share. ``locked`` and ``_value`` retain the small
+    introspection surface used by diagnostics and tests.
+    """
+
+    __slots__ = ("_available", "_lock", "_sem")
+
+    def __init__(self, value: int) -> None:
+        if value < 0:
+            raise ValueError("semaphore initial value must be >= 0")
+        self._available = value
+        self._lock = threading.Lock()
+        self._sem = threading.BoundedSemaphore(value)
+
+    def try_acquire_nowait(self) -> bool:
+        """Atomically reserve one permit from any thread or event loop."""
+        with self._lock:
+            if not self._sem.acquire(blocking=False):
+                return False
+            self._available -= 1
+            return True
+
+    def release(self) -> None:
+        """Return one permit; reject over-release like ``BoundedSemaphore``."""
+        with self._lock:
+            self._sem.release()
+            self._available += 1
+
+    def locked(self) -> bool:
+        """Whether no permit is immediately available."""
+        with self._lock:
+            return self._available == 0
+
+    @property
+    def _value(self) -> int:
+        """Remaining permits, matching asyncio.Semaphore's diagnostic field."""
+        with self._lock:
+            return self._available
 
 
 class ExecSlot:
@@ -38,32 +83,35 @@ class ExecSlot:
     Asking the semaphore itself, and only it, removes the disagreement:
     a slot is free or it is not, and "not" is a 429 rather than a wait.
     `active_exec` survives as the number `/v1/system` reports, now
-    maintained by this object rather than by each handler.
+    maintained by this object rather than by each handler. The production
+    semaphore is loop-independent because raw MCP scripts are dispatched via
+    a worker path as well as by HTTP.
     """
 
-    __slots__ = ("_cfg", "_sem", "_held")
+    __slots__ = ("_cfg", "_sem", "_held", "_counter_lock")
 
     def __init__(self, cfg: dict) -> None:
         self._cfg = cfg
-        self._sem: asyncio.Semaphore = cfg["semaphore"]
+        self._sem = cfg["semaphore"]
         self._held = False
+        self._counter_lock = cfg.setdefault("_exec_slot_counter_lock", threading.Lock())
 
     async def try_acquire(self) -> bool:
-        """Take a slot if one is free right now, never waiting for it.
-
-        `locked()` is documented as "cannot be acquired immediately", so
-        on the False branch `acquire()` takes its fast path -- decrement
-        and return -- without ever awaiting. A coroutine that does not
-        await does not yield to the event loop, so no other task can slip
-        in and take the slot between the check and the acquire. That is
-        what makes this pair atomic without touching the semaphore's
-        internals.
-        """
-        if self._sem.locked():
-            return False
-        await self._sem.acquire()
+        """Take a slot if one is free right now, never waiting for it."""
+        acquire_nowait = getattr(self._sem, "try_acquire_nowait", None)
+        if callable(acquire_nowait):
+            if not acquire_nowait():
+                return False
+        else:
+            # Test/legacy configurations may still provide asyncio.Semaphore.
+            # Its fast path is atomic within one loop; production uses the
+            # loop-independent semaphore above so a slot cannot cross loops.
+            if self._sem.locked():
+                return False
+            await self._sem.acquire()
         self._held = True
-        self._cfg["active_exec"] += 1
+        with self._counter_lock:
+            self._cfg["active_exec"] += 1
         return True
 
     def release(self) -> None:
@@ -71,7 +119,8 @@ class ExecSlot:
         if not self._held:
             return
         self._held = False
-        self._cfg["active_exec"] -= 1
+        with self._counter_lock:
+            self._cfg["active_exec"] -= 1
         self._sem.release()
 
 

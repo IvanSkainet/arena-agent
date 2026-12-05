@@ -70,6 +70,11 @@ def build_mcp_task_runtimes(g: MutableMapping[str, Any]) -> dict[str, Any]:
         skills_run_sync=lambda *args, **kwargs: g["_skills_run_sync"](*args, **kwargs),
         play_beep_sync=lambda *args, **kwargs: g["_play_beep_sync"](*args, **kwargs),
         send_notification_sync=lambda *args, **kwargs: g["_send_notification_sync"](*args, **kwargs),
+        control_check=env._control_check,
+        is_input_injection_cmd=env._is_input_injection_cmd,
+        record_request=env._record_request,
+        run_shell_command=env.run_shell_command,
+        decode_output=env.decode_output,
     )
     mcp_tool_runtime = env.make_mcp_tool_runtime(mcp_tool_ctx)
     registry.update({
@@ -83,6 +88,7 @@ def build_mcp_task_runtimes(g: MutableMapping[str, Any]) -> dict[str, Any]:
         "text_content": mcp_tool_runtime.text_content,
         "call_tool": mcp_tool_runtime.call_tool,
         "handle_rpc": mcp_tool_runtime.handle_rpc,
+        "handle_rpc_async": mcp_tool_runtime.handle_rpc_async,
     })
 
     task_runner_ctx = env.TaskRunnerContext(

@@ -15,6 +15,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import weakref
 from pathlib import Path
@@ -23,9 +24,11 @@ from typing import Any, AsyncGenerator, Callable
 from arena.exec import win_job
 
 ACTIVE_PROCESSES: dict[str, dict[str, Any]] = {}
+_ACTIVE_PROCESSES_LOCK = threading.RLock()
 
 # The Job Object of each Windows command that is still being cleaned up after.
 _JOBS: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+_JOBS_LOCK = threading.RLock()
 _CREATE_SUSPENDED = 0x00000004
 
 
@@ -51,7 +54,8 @@ def _new_job() -> Any:
 
 def _job_of(proc: Any) -> Any:
     try:
-        return _JOBS.get(proc)
+        with _JOBS_LOCK:
+            return _JOBS.get(proc)
     except TypeError:  # cannot be weakly referenced, so it was never registered
         return None
 
@@ -96,7 +100,8 @@ async def _spawn_shell(cmd: str, cwd: Path, env: dict[str, str]) -> asyncio.subp
         await _wait_for_exit(proc)
         await _release_pipes(proc)
         raise
-    _JOBS[proc] = job
+    with _JOBS_LOCK:
+        _JOBS[proc] = job
     return proc
 
 
@@ -105,7 +110,8 @@ def _release_job(proc: Any, completed: bool) -> None:
     job = _job_of(proc)
     if job is None:
         return
-    del _JOBS[proc]
+    with _JOBS_LOCK:
+        _JOBS.pop(proc, None)
     # A job that cannot be disarmed is closed armed: that kills what is left,
     # which is the safer of the two mistakes.
     _quietly(job.disarm if completed else job.terminate, job.close)
@@ -119,7 +125,8 @@ async def _end_command(proc: Any, request_id: str, completed: bool) -> None:
         # A second cancellation can interrupt the wait above. The job and the
         # bookkeeping are released whatever happens to it.
         _release_job(proc, completed)
-        ACTIVE_PROCESSES.pop(request_id, None)
+        with _ACTIVE_PROCESSES_LOCK:
+            ACTIVE_PROCESSES.pop(request_id, None)
 
 
 def _read_to_the_end(pumps: list[asyncio.Task]) -> bool:
@@ -310,7 +317,8 @@ async def run_shell_command(
     proc: asyncio.subprocess.Process | None = None
     try:
         proc = await _spawn_shell(cmd, cwd, env)
-        ACTIVE_PROCESSES[request_id] = {"cmd": cmd, "pid": proc.pid, "start": time.time()}
+        with _ACTIVE_PROCESSES_LOCK:
+            ACTIVE_PROCESSES[request_id] = {"cmd": cmd, "pid": proc.pid, "start": time.time()}
         stdout_bytes, stderr_bytes, timed_out = await _buffered_output(proc, timeout)
         completed = not timed_out
         exit_code = proc.returncode if proc.returncode is not None else -1
@@ -394,7 +402,8 @@ async def run_shell_command_stream(
     stderr_task: asyncio.Task | None = None
     try:
         proc = await _spawn_shell(cmd, cwd, env)
-        ACTIVE_PROCESSES[request_id] = {"cmd": cmd, "pid": proc.pid, "start": time.time()}
+        with _ACTIVE_PROCESSES_LOCK:
+            ACTIVE_PROCESSES[request_id] = {"cmd": cmd, "pid": proc.pid, "start": time.time()}
         yield {"type": "start", "pid": proc.pid}
 
         # Two reader tasks push chunks onto a shared queue. A ``None`` sentinel
@@ -447,6 +456,8 @@ async def run_shell_command_stream(
 
 def active_processes_snapshot(*, max_cmd_len: int = 200) -> list[dict[str, Any]]:
     now = time.time()
+    with _ACTIVE_PROCESSES_LOCK:
+        entries = list(ACTIVE_PROCESSES.items())
     return [
         {
             "request_id": request_id,
@@ -454,5 +465,5 @@ def active_processes_snapshot(*, max_cmd_len: int = 200) -> list[dict[str, Any]]
             "cmd": info["cmd"][:max_cmd_len],
             "uptime_sec": round(now - info["start"], 1),
         }
-        for request_id, info in ACTIVE_PROCESSES.items()
+        for request_id, info in entries
     ]

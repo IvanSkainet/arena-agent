@@ -102,7 +102,7 @@ def test_read_only_tools_allowed_while_halted(read_only_tool):
 
 
 @pytest.mark.parametrize("mutating_tool", [
-    "exec.exec", "fs.write", "fs.create", "fs.edit",
+    "exec.exec", "exec.script", "fs.write", "fs.create", "fs.edit",
     "desktop.click", "mobile.shell", "mobile.tap",
     "custom.create",            # medium authored-management
     "custom.remove",

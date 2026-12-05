@@ -1,7 +1,7 @@
 """v4.169.37 -- arena.exec.interpreters parity tests (mutation-driven).
 
 Pins every interpreter definition and path quoting behavior:
-* `_INTERPRETERS` exact dictionary schema and entries (bash, sh, python, python3, node, pwsh, powershell);
+* `_INTERPRETERS` exact dictionary schema and entries (bash, sh, python, python3, node, pwsh, powershell, cmd);
 * Default interpreter selection on Windows ("powershell") vs POSIX ("bash");
 * `_quote_path` on Windows (double quotes) vs POSIX (shlex.quote);
 * `_resolve_interpreter` case-insensitivity, whitespace stripping, and unknown fallback to None;
@@ -31,6 +31,8 @@ EXPECTED_INTERPRETERS = {
              "suffix": ".ps1", "platform": "any", "quote": False},
     "powershell": {"cmd": "powershell -NoProfile -Command \"& '{path}'; exit $LASTEXITCODE\"",
                    "suffix": ".ps1", "platform": "win", "quote": False},
+    "cmd": {"cmd": "cmd.exe /d /s /c call {path}",
+            "suffix": ".cmd", "platform": "win"},
 }
 
 
@@ -85,7 +87,7 @@ def test_resolve_interpreter_defaults(monkeypatch):
     assert posix_res == ("bash", EXPECTED_INTERPRETERS["bash"])
 
 
-@pytest.mark.parametrize("name", ["bash", "sh", "python", "python3", "node", "pwsh", "powershell"])
+@pytest.mark.parametrize("name", ["bash", "sh", "python", "python3", "node", "pwsh", "powershell", "cmd"])
 def test_resolve_interpreter_exact_and_case_insensitive(name):
     # exact
     assert interp._resolve_interpreter(name) == (name, EXPECTED_INTERPRETERS[name])

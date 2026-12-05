@@ -1,6 +1,7 @@
 """Standalone MCP HTTP handler."""
 from __future__ import annotations
 
+import queue
 from typing import Any
 
 from arena.mcp.standalone_common import (
@@ -14,7 +15,6 @@ from arena.mcp.standalone_common import (
     rpc_error,
     sid,
     sys,
-    time,
 )
 from arena.mcp.standalone_rpc import handle_rpc
 
@@ -24,6 +24,8 @@ from arena.mcp.standalone_rpc import handle_rpc
 from arena.mcp.standalone_tools import TOOLS
 
 ALLOWED_ORIGINS = {"http://localhost", "http://127.0.0.1", os.getenv("ARENA_BRIDGE_URL", ""), "null", ""}
+_SSE_CLOSED = object()
+
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
@@ -73,28 +75,48 @@ class H(BaseHTTPRequestHandler):
             return self._json({"ok": True, "service": "arena-mcp-stream", "version": VERSION,
                                "sessions": nsess, "endpoint": "/mcp", "tools": len(TOOLS)})
         if self.path.startswith("/sse"):
-            # SSE legacy: открыть стрим
+            # Keep the stream open for server replies to POST /messages.
             session = sid()
+            state = {"created": now_ms(), "queue": queue.Queue()}
             with SLOCK:
-                SESSIONS[session] = {"created": now_ms(), "queue": []}
-            self.send_response(200)
-            self._cors()
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "keep-alive")
-            self.end_headers()
+                SESSIONS[session] = state
             try:
-                self.wfile.write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
+                # The base server responds as HTTP/1.0 but accepts HTTP/1.1
+                # requests; explicitly close only after the SSE loop ends.
+                self.close_connection = True
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(
+                    f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode("utf-8"))
                 self.wfile.flush()
-                # держим открытым до DELETE/close
+                events = state["queue"]
                 while True:
-                    time.sleep(15)
-                    self.wfile.write(b": keepalive\n\n")
+                    try:
+                        message = events.get(timeout=15)
+                    except queue.Empty:
+                        with SLOCK:
+                            active = SESSIONS.get(session) is state
+                        if not active:
+                            break
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        continue
+                    if message is _SSE_CLOSED:
+                        break
+                    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+                    self.wfile.write(
+                        f"event: message\ndata: {payload}\n\n".encode("utf-8"))
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass
-            with SLOCK:
-                SESSIONS.pop(session, None)
+            finally:
+                with SLOCK:
+                    if SESSIONS.get(session) is state:
+                        SESSIONS.pop(session, None)
             return
         self.send_response(404)
         self.end_headers()
@@ -108,6 +130,8 @@ class H(BaseHTTPRequestHandler):
             msg = json.loads(body.decode("utf-8"))
         except Exception:
             return self._json(rpc_error(None, -32700, "Parse error"), 400)
+        if not isinstance(msg, dict):
+            return self._json(rpc_error(None, -32600, "Invalid Request"), 400)
 
         if self.path.startswith("/mcp"):
             # Streamable HTTP — основной endpoint
@@ -123,12 +147,40 @@ class H(BaseHTTPRequestHandler):
             return self._json(resp)
 
         if self.path.startswith("/messages"):
-            # SSE peer endpoint
+            # SSE peer endpoint: accept the POST and deliver request results on
+            # the matching open stream, never in the POST response body.
             from urllib.parse import parse_qs, urlparse
-            q = parse_qs(urlparse(self.path).query)
-            session = (q.get("session_id") or [""])[0]
-            resp = handle_rpc(msg)
-            # для SSE мы должны просто принять; ответ дойдёт через SSE стрим (упрощённо: возвращаем сразу)
+
+            parsed = urlparse(self.path)
+            q = parse_qs(parsed.query)
+            session = (q.get("session_id") or [self.headers.get("Mcp-Session-Id", "")])[0]
+            with SLOCK:
+                state = SESSIONS.get(session)
+            events = state.get("queue") if isinstance(state, dict) else None
+            if not isinstance(events, queue.Queue):
+                return self._json(
+                    rpc_error(msg.get("id"), -32001, "Unknown or inactive SSE session"),
+                    404,
+                )
+
+            try:
+                resp = handle_rpc(msg)
+            except Exception as exc:  # noqa: BLE001 -- return transport errors as JSON-RPC
+                self.log_message("SSE RPC dispatch failed: %s", exc)
+                resp = rpc_error(msg.get("id"), -32603, "Internal error")
+
+            if resp is not None and "id" in msg:
+                with SLOCK:
+                    active = SESSIONS.get(session) is state
+                    if active:
+                        events.put(resp)
+                if not active:
+                    return self._json(
+                        rpc_error(msg.get("id"), -32001,
+                                  "SSE session closed before response"),
+                        410,
+                    )
+
             self.send_response(202)
             self._cors()
             self.end_headers()
@@ -141,7 +193,10 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/mcp"):
             sess = self.headers.get("Mcp-Session-Id", "")
             with SLOCK:
-                SESSIONS.pop(sess, None)
+                state = SESSIONS.pop(sess, None)
+            events = state.get("queue") if isinstance(state, dict) else None
+            if isinstance(events, queue.Queue):
+                events.put(_SSE_CLOSED)
             self.send_response(204)
             self._cors()
             self.end_headers()

@@ -5,9 +5,9 @@ from pathlib import Path as _Path
 
 from arena.browser.navigation_policy import NavigationRejected, check_navigation
 from arena.clipped_output import clipped
+from arena.exec.request_shape import unusable_shell_command
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES as _BLOCKED_BASENAMES, _sensitivity_error
 from arena.home import agent_home
-from arena.mcp.exec_answer import exec_answer
 from arena.mcp.fs_write import store, wanted_bytes
 from arena.mcp.standalone_common import (
     BIN,
@@ -20,12 +20,12 @@ from arena.mcp.standalone_common import (
     text_content,
     time,
 )
-from arena.mcp.tool_exec import bind_encoding, validated_encoding
-from arena.mcp.tool_registry import MCP_TOOLS as TOOLS  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
+from arena.mcp.tool_exec import run_exec_command, validated_encoding
+from arena.mcp.tool_registry import MCP_TOOLS as _CATALOG_TOOLS
 from arena.util import under_root as _under_root
 
-# The three imports above that are NOT the star import are deliberate: the path
-# jail must not depend on names a `import *` might silently stop providing.
+# This lightweight server has no main-bridge execution context. It reuses the
+# shared metadata source below but advertises only tools its own dispatcher owns.
 
 
 class PathJailError(Exception):
@@ -96,11 +96,14 @@ def _tool_exec_echo(args: dict) -> dict:
 
 
 def _tool_exec_exec(args: dict) -> dict:
-    # The catalogue is shared with the bridge and offers `encoding`: refused or honoured here too (#676).
-    encoding, refused = validated_encoding(args.get("encoding"))
-    if refused:
-        return {"isError": True, "content": [{"type": "text", "text": refused}]}
-    return text_content(exec_answer(bind_encoding(run_sd, encoding), ["bash", "-lc", args["cmd"]], args.get("timeout", 60)))
+    """Validate a single command and use the same platform route as the main MCP server (#313)."""
+    cmd = args.get("cmd", "")
+    unusable = unusable_shell_command(cmd, when_empty="missing 'cmd' argument")
+    encoding, encoding_error = validated_encoding(args.get("encoding"))
+    error = f"ERROR: {unusable}" if unusable else encoding_error
+    if error:
+        return {"isError": True, "content": [{"type": "text", "text": error}]}
+    return run_exec_command(cmd, args.get("timeout", 60), run_sd, encoding)
 
 
 def _tool_fs_read(args: dict) -> dict:
@@ -257,6 +260,10 @@ _TOOL_HANDLERS = {
     "memory.recall": _tool_memory_recall,
     "memory.digest": _tool_memory_digest,
 }
+
+# Do not advertise the full bridge catalogue from this standalone dispatcher:
+# tools without the bridge's policy/runtime context cannot be executed here.
+TOOLS = [tool for tool in _CATALOG_TOOLS if tool.get("name") in _TOOL_HANDLERS]
 
 
 def call_tool(name: object, args: dict) -> dict:

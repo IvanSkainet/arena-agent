@@ -12,7 +12,6 @@ not here.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -23,6 +22,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import unified_bridge as ub
+from arena.exec.concurrency import ThreadSafeExecSemaphore
 
 MAX_CONCURRENT = 3
 """Capacity of this bridge, used for both the limit and the semaphore.
@@ -44,7 +44,7 @@ def build_app(root: Path, token: str) -> web.Application:
         # scripts/serve_bridge_for_fuzzing.py serves, so the fuzz gate
         # was hitting a bridge whose real capacity was a third of what
         # its own 429 gate was comparing against.
-        "semaphore": asyncio.Semaphore(MAX_CONCURRENT),
+        "semaphore": ThreadSafeExecSemaphore(MAX_CONCURRENT),
     })
     # Lifecycle hooks tear down the shared executor and poison later tests;
     # routing and parsing do not need the background workers.

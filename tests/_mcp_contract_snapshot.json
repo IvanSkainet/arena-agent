@@ -230,12 +230,14 @@
   {
     "file": "arena/mcp/tool_exec.py",
     "handlers": [
+      "handle_exec_script_tool",
       "handle_exec_tool"
     ],
     "tool_names": [
       "exec.echo",
       "exec.exec",
-      "exec.ping"
+      "exec.ping",
+      "exec.script"
     ]
   },
   {
@@ -533,6 +535,7 @@
       "exec.echo",
       "exec.exec",
       "exec.ping",
+      "exec.script",
       "exec.snapshot",
       "fs.create",
       "fs.diff",
