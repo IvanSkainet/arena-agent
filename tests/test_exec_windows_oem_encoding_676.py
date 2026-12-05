@@ -204,6 +204,9 @@ def test_exec_tool_omits_encoding_kwarg_when_not_requested() -> None:
     ("not-a-real-codec-xyz", "unknown 'encoding': not-a-real-codec-xyz"),
     ("hex", "cannot decode"), ("rot13", "cannot decode"), ("idna", "cannot decode"),
     ("undefined", "cannot decode"), ("zlib", "cannot decode"),
+    # Review of #742: the lookup raises `ValueError`, not `LookupError`, for these two, and it left the handler.
+    ("utf-8\x00", r"ERROR: 'encoding' is not a codec name: 'utf-8\x00'"),
+    ("\udcff", r"ERROR: 'encoding' is not a codec name: '\udcff'"),
 ])
 def test_exec_tool_rejects_invalid_encoding(bad_encoding: Any, reason: str) -> None:
     """Unknown, empty, or non-string encoding is refused with isError before running."""
@@ -223,6 +226,7 @@ def test_exec_tool_rejects_invalid_encoding(bad_encoding: Any, reason: str) -> N
     assert res is not None
     assert res.get("isError") is True
     assert reason in res["content"][0]["text"]
+    assert res["content"][0]["text"].encode("utf-8"), "half a surrogate pair in the answer could not be sent"
     assert ran is False
 
 

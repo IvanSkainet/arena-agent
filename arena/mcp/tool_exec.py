@@ -52,6 +52,10 @@ def validated_encoding(raw: Any) -> tuple[str | None, str | None]:
         codecs.lookup(name)
     except LookupError:
         return None, f"ERROR: unknown 'encoding': {name}"
+    except ValueError:
+        # The lookup refuses a name with a NUL in it, or with half a surrogate pair, with `ValueError`, which is not a
+        # `LookupError`. Written out with `ascii`: half a pair cannot be sent back as UTF-8.
+        return None, f"ERROR: 'encoding' is not a codec name: {ascii(name)}"
     try:
         # `hex`, `rot13`, `idna`, `undefined` are codecs too, and fail on the output of a command
         # that has already run. Refused here, before it runs.
