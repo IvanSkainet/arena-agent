@@ -79,12 +79,13 @@ def test_an_event_the_system_drops_is_an_error_and_not_a_silent_success(user32):
 
 
 def test_a_cursor_the_system_will_not_move_is_an_error(user32):
-    """A refused SetCursorPos answers zero; it does not raise."""
+    """A refused SetCursorPos answers zero; it does not raise. The error says where the cursor is (#727)."""
+    user32.cursor = (1, 2)
     user32.cursor_can_be_set = 0
     driver = windows_input.WindowsInputDriver(user32)
-    with pytest.raises(OSError, match="SetCursorPos failed"):
+    with pytest.raises(OSError, match=r"^the system refused to move the pointer to \(10, 20\); it is at \(1, 2\)$"):
         driver.move_to(10, 20)
-    assert user32.cursor is None
+    assert user32.cursor == (1, 2)
 
 
 def test_the_driver_reads_the_foreground_title_and_knows_its_keys(user32):

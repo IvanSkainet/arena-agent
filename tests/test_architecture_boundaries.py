@@ -53,6 +53,16 @@ LINE_ALLOWLIST = {
     # lands, split _<provider>_snapshot out into a per-
     # transport sibling and keep only the dispatch shell here.
     Path("arena/admin/tunnels.py"),
+    # #727: helper_server.py is one file by contract. It is started as
+    # `python helper_server.py` in the user's desktop session, outside the
+    # package, so it cannot import `arena` and has no sibling module to
+    # move code into: what it shares with the bridge it carries as its own
+    # copy, with a test that holds the two equal (the token comparison,
+    # and since #727 the look at where the pointer went, which took it
+    # from 566 lines to past 600). Reviewer note: this entry is for that
+    # constraint only. If the helper is ever shipped as more than one
+    # file, split it and remove the entry.
+    Path("arena/input_helper/helper_server.py"),
 }
 MAX_RUNTIME_LINES = 600
 MAX_UNIFIED_BRIDGE_LINES = 150
