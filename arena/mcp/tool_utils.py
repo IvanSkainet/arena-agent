@@ -9,7 +9,7 @@ import weakref
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from arena.exec.job_run import run_cmd_in_job, run_in_job
+from arena.exec.job_run import decode_captured_bytes, run_cmd_in_job, run_in_job
 
 _WIN_CMD_BY_RUNNER: weakref.WeakKeyDictionary[Any, Callable[..., tuple[int, str, str]]] = weakref.WeakKeyDictionary()
 
@@ -133,8 +133,22 @@ def make_run_local(subprocess_kwargs: Callable[[], dict[str, Any]],
     return run_local
 
 
+def _with_encoding(base: dict[str, Any], encoding: str | None) -> dict[str, Any]:
+    """Attach an explicit output encoding override (with `errors='replace'`) when requested (#676)."""
+    if encoding is None:
+        return base
+    return {**base, "encoding": encoding, "errors": "replace"}
+
+
+def _named_codec(encoding: str | None, *captured: Any) -> tuple[Any, ...]:
+    """Each capture that is bytes, read in the codec the caller named; as it is when none was named (#676)."""
+    if encoding is None:
+        return captured
+    return tuple(decode_captured_bytes(one, encoding, "replace") if isinstance(one, bytes) else one for one in captured)
+
+
 def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]):
-    def run_sd(argv: list[str], timeout: int = 60) -> tuple[int, str, str]:
+    def run_sd(argv: list[str], timeout: int = 60, *, encoding: str | None = None) -> tuple[int, str, str]:
         """Run command via sd-exec (Linux) or directly (Windows).
 
         No `shell=True` on the Windows branch. It was there with a `nosec`
@@ -159,11 +173,20 @@ def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]
         if platform.system() == "Windows":
             # Not subprocess.run: its timeout does not end the call while a
             # descendant holds the pipe (#677).
-            return run_in_job(argv, timeout, subprocess_kwargs())
+            return run_in_job(argv, timeout, _with_encoding(subprocess_kwargs(), encoding))
         sd = os.path.join(bin_dir, "sd-exec")
-        p = subprocess.run([sd, "--timeout", str(timeout), "--"] + argv,
-                           capture_output=True, text=True, timeout=timeout + 10, **subprocess_kwargs())
-        return p.returncode, p.stdout, p.stderr
+        # With a codec named the output is taken as bytes and read here, so that
+        # the answer can say when bytes were not in it, and so that what a
+        # timeout carries (bytes, whatever was asked) is read the same way.
+        try:
+            p = subprocess.run([sd, "--timeout", str(timeout), "--"] + argv,
+                               capture_output=True, text=encoding is None, timeout=timeout + 10, check=False,
+                               **subprocess_kwargs())
+        except subprocess.TimeoutExpired as expired:
+            expired.output, expired.stderr = _named_codec(encoding, expired.output, expired.stderr)
+            raise
+        out, err = _named_codec(encoding, p.stdout, p.stderr)
+        return p.returncode, out, err
 
     _WIN_CMD_BY_RUNNER[run_sd] = make_run_cmd(subprocess_kwargs=subprocess_kwargs)
     return run_sd
@@ -171,11 +194,11 @@ def make_run_sd(*, bin_dir: Any, subprocess_kwargs: Callable[[], dict[str, Any]]
 
 def make_run_cmd(*, subprocess_kwargs: Callable[[], dict[str, Any]]):
     """Build the Windows-only `exec.exec` runner that preserves double quotes via `cmd /d /s /c` (#700)."""
-    def run_cmd(cmd: str, timeout: int = 60) -> tuple[int, str, str]:
+    def run_cmd(cmd: str, timeout: int = 60, *, encoding: str | None = None) -> tuple[int, str, str]:
         """Run one operator shell command on Windows inside a Job Object without list2cmdline escaping."""
         if platform.system() != "Windows":
             raise NotImplementedError("run_cmd is only available on Windows")
-        return run_cmd_in_job(cmd.strip(), timeout, subprocess_kwargs())
+        return run_cmd_in_job(cmd.strip(), timeout, _with_encoding(subprocess_kwargs(), encoding))
 
     return run_cmd
 
