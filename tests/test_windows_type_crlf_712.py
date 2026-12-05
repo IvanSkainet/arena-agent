@@ -130,8 +130,10 @@ def test_helper_do_type_counts_a_refused_key_in_the_characters_it_sends(monkeypa
 
     monkeypatch.setattr(helper_server, "_send_input", _refuses_third_key)
     res = helper_server.do_type("a\r\nb", delay_ms=0)
-    assert res == {"ok": False, "action": "type", "typed": 2, "length": 3, "crlf_collapsed": 1,
-                   "error": "SendInput took 0 of 2 events at character 3 of 3"}
+    assert res == {
+        "ok": False, "action": "type", "typed": 2, "length": 3, "crlf_collapsed": 1,
+        "error": "SendInput took 0 of 2 events at character 3 of 3",
+    }
 
 
 @pytest.mark.parametrize(("text", "told"), [
@@ -146,8 +148,10 @@ def test_the_route_says_how_many_crlf_went_as_one_key(monkeypatch: pytest.Monkey
     status, answer = _post(_type_handler(monkeypatch, typed), {"text": text})
 
     assert status == 200
-    assert answer == {"ok": True, "text": text, "tool": "user32", "backend": "windows",
-                      "ensure_latin": True, "layout_switched": False, **told}
+    assert answer == {
+        "ok": True, "text": text, "tool": "user32", "backend": "windows",
+        "ensure_latin": True, "layout_switched": False, **told,
+    }
     assert typed == [("type", text)]
 
 
@@ -168,8 +172,9 @@ class _RefusesKey:
 @pytest.mark.parametrize(("refused", "pairs"), [(1, 0), (2, 0), (3, 1), (4, 1), (5, 2), (6, 2)])
 def test_a_stopped_call_counts_the_crlf_that_went_before_it(refused: int, pairs: int) -> None:
     """Found by CodeRabbit: a call that stops part way must not claim the pairs it never reached."""
+    user32 = _RefusesKey(refused)
     with pytest.raises(windows_typing.SendStopped) as stopped:
-        windows_typing.type_text(_RefusesKey(refused), "a\r\nb\r\n\rc", delay_ms=0)
+        windows_typing.type_text(user32, "a\r\nb\r\n\rc", delay_ms=0)
     assert stopped.value.crlf_collapsed == pairs
     assert f"; {refused - 1} were typed before it" in str(stopped.value)
 
@@ -190,8 +195,10 @@ def test_the_helper_counts_the_crlf_that_went_before_it_stopped(
 
     monkeypatch.setattr(helper_server, "_send_input", _refuses)
     res = helper_server.do_type("a\r\nb\r\n\rc", delay_ms=0)
-    assert res == {"ok": False, "action": "type", "typed": refused - 1, "length": 6, **told,
-                   "error": f"SendInput took 0 of 2 events at character {refused} of 6"}
+    assert res == {
+        "ok": False, "action": "type", "typed": refused - 1, "length": 6, **told,
+        "error": f"SendInput took 0 of 2 events at character {refused} of 6",
+    }
 
 
 @pytest.mark.parametrize(("pairs", "told"), [(2, {"crlf_collapsed": 2}), (0, {})])
