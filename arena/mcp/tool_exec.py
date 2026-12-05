@@ -78,6 +78,16 @@ def bind_encoding(
     return lambda target, timeout=60: runner(target, timeout=timeout, encoding=encoding)
 
 
+def shell_argv(normalized: str) -> list[str]:
+    """The argv that runs one command line in the shell of this platform (#700)."""
+    # One function so a test that asserts on the argv cannot drift from the
+    # runner that builds it, which is how the standalone check of #313 was
+    # written for POSIX only and went red on `windows-latest`.
+    if platform.system() == "Windows":
+        return ["cmd", "/c", normalized]
+    return ["bash", "-lc", normalized]
+
+
 def run_exec_command(
     cmd: object,
     timeout: Any,
@@ -90,8 +100,7 @@ def run_exec_command(
         win_cmd = win_cmd_runner_for(run_sd)
         if win_cmd is not None:
             return text_content(exec_answer(bind_encoding(win_cmd, encoding), normalized, timeout))
-        return text_content(exec_answer(bind_encoding(run_sd, encoding), ["cmd", "/c", normalized], timeout))
-    return text_content(exec_answer(bind_encoding(run_sd, encoding), ["bash", "-lc", normalized], timeout))
+    return text_content(exec_answer(bind_encoding(run_sd, encoding), shell_argv(normalized), timeout))
 
 
 def _script_call(args: Any) -> tuple[bytes, str, Any, str] | str:

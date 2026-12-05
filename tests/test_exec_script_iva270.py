@@ -58,7 +58,7 @@ def _exec_context(runner, audits: list[dict], records: list[dict], *,
         require_auth=lambda _request: None,
         record_request=lambda **kwargs: records.append(kwargs),
         cors_json_response=lambda payload, status=200: web.json_response(payload, status=status),
-        audit=lambda event: audits.append(event),
+        audit=audits.append,
         blocked_reason=lambda _command: blocked,
         control_check=lambda: control,
         is_input_injection_cmd=lambda _command: matched,
@@ -92,7 +92,7 @@ def _mcp_context(root: Path, cfg: dict, runner, audits: list[dict], records: lis
         load_facts=lambda *_args, **_kwargs: [],
         recall_sync=empty,
         recall_digest_sync=empty,
-        audit=lambda event: audits.append(event),
+        audit=audits.append,
         app_config=lambda: cfg,
         common_status=empty,
         build_plan=empty,
@@ -209,7 +209,10 @@ def test_http_and_mcp_call_the_same_script_runner(tmp_path: Path, monkeypatch) -
         assert call["cwd"] == tmp_path
         assert call["max_output"] == 10_000
         assert call["staged_bytes"] == SCRIPT.encode("utf-8")
-        assert "python3" in call["cmd"]
+        # `python` is `python3 {path}` on POSIX and `python {path}` on Windows,
+        # where `python3` is not a command the runner can rely on (#745, #748).
+        assert call["cmd"].split()[0] in {"python", "python3"}
+        assert str(tmp_path / ".arena_script_tmp") in call["cmd"]
     assert not list((tmp_path / ".arena_script_tmp").glob("*"))
     assert [event["type"] for event in audits].count("exec_script_start") == 2
     assert [event["type"] for event in audits].count("exec_script_done") == 2
@@ -218,8 +221,6 @@ def test_http_and_mcp_call_the_same_script_runner(tmp_path: Path, monkeypatch) -
 def test_mcp_streamable_http_exec_script_uses_async_structured_path(
     tmp_path: Path, monkeypatch,
 ) -> None:
-    from concurrent.futures import ThreadPoolExecutor
-
     from arena.app_keys import APP_MCP_SESSIONS
     from arena.exec import script_service
     from arena.handler_context import McpHandlerContext
@@ -337,8 +338,8 @@ def test_mcp_script_structured_timeout_and_refusal_shapes() -> None:
         status=408,
         body={},
         result={"ok": False, "request_id": "timeout-270", "exit_code": -1,
-                 "stdout": "partial", "stderr": "", "timed_out": True,
-                 "truncated": False, "error": "timeout after 3s"},
+                "stdout": "partial", "stderr": "", "timed_out": True,
+                "truncated": False, "error": "timeout after 3s"},
         interpreter="python",
     ))
     assert timed_out["structuredContent"]["exit"] is None
@@ -379,7 +380,7 @@ def test_raw_script_policy_gates_refuse_before_running(tmp_path: Path, monkeypat
             control_check=lambda: control,
             is_input_injection_cmd=lambda _cmd: matched,
             under_root=_under_root,
-            audit=lambda event: events.append(event),
+            audit=events.append,
             record_request=lambda **kwargs: records.append(kwargs),
             run_shell_command=never_run,
             decode_output=lambda data: data.decode("utf-8", "replace"),

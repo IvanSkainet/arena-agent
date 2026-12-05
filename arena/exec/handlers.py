@@ -41,7 +41,7 @@ from arena.exec.client_lifecycle import (
     record_client_disconnect,
 )
 from arena.exec.concurrency import ExecSlot, too_many_concurrent
-from arena.exec.interpreters import (
+from arena.exec.interpreters import (  # pylint: disable=unused-import
     _INTERPRETERS,  # noqa: F401 -- public compatibility re-export
     _resolve_interpreter,  # noqa: F401 -- public compatibility re-export
     _which_interpreter,  # noqa: F401 -- public compatibility re-export
@@ -71,12 +71,10 @@ class ExecHandlers:
 
 
 def _cwd_refusal(ctx: Any, message: str, request_id: str) -> web.Response:
-    """The 400 or 403 for a `cwd` the request may not have.
-
-    403 when the sandbox says no, 400 when the path itself is unusable --
-    written once because all three exec entry points answer it the same way,
-    and because the status is a decision, not a detail of each handler.
-    """
+    """The 400 or 403 for a `cwd` the request may not have."""
+    # 403 when the sandbox says no, 400 when the path itself is unusable --
+    # written once because all three exec entry points answer it the same way,
+    # and because the status is a decision, not a detail of each handler.
     ctx.record_request(is_error=True, count_request=False)
     status = 403 if message.startswith(OUTSIDE_ROOT) else 400
     return err_json(ctx, message, status=status, request_id=request_id)
@@ -84,7 +82,7 @@ def _cwd_refusal(ctx: Any, message: str, request_id: str) -> web.Response:
 
 def make_exec_handlers(ctx: ExecHandlerContext) -> ExecHandlers:
     @authed(ctx)
-    async def handle_v1_ps(request: web.Request) -> web.Response:
+    async def handle_v1_ps(_request: web.Request) -> web.Response:
         ps_list = ctx.active_processes_snapshot(max_cmd_len=200)
         return ctx.cors_json_response({"ok": True, "processes": ps_list, "count": len(ps_list)})
 

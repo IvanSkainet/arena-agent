@@ -16,18 +16,17 @@ __all__ = ["ExecSlot", "ThreadSafeExecSemaphore", "too_many_concurrent"]
 
 
 class ThreadSafeExecSemaphore:
-    """Non-waiting execution capacity shared by the HTTP loop and MCP workers.
-
-    MCP dispatch runs in a thread pool. An ``asyncio.Semaphore`` cannot safely
-    be acquired from both that worker's loop and the bridge's aiohttp loop, so
-    production uses this loop-independent permit counter for the same slot all
-    exec transports share. ``locked`` and ``_value`` retain the small
-    introspection surface used by diagnostics and tests.
-    """
+    """Non-waiting execution capacity shared by the HTTP loop and MCP workers."""
+    # MCP dispatch runs in a thread pool. An ``asyncio.Semaphore`` cannot safely
+    # be acquired from both that worker's loop and the bridge's aiohttp loop, so
+    # production uses this loop-independent permit counter for the same slot all
+    # exec transports share. ``locked`` and ``_value`` retain the small
+    # introspection surface used by diagnostics and tests.
 
     __slots__ = ("_available", "_lock", "_sem")
 
     def __init__(self, value: int) -> None:
+        """Build the counter with `value` permits, refusing a negative count."""
         if value < 0:
             raise ValueError("semaphore initial value must be >= 0")
         self._available = value
@@ -60,37 +59,38 @@ class ThreadSafeExecSemaphore:
             return self._available
 
 
+# A concurrency slot, taken without blocking or not at all (#333).
+#
+# The gate this replaces asked two questions and trusted the answer to
+# both:
+#
+# if sem.locked() and cfg["active_exec"] >= cfg["max_concurrent"]:
+# return 429
+# await sem.acquire()
+#
+# `sem` and `active_exec` are separate accounts of the same thing, and
+# nothing keeps them in step. Where the semaphore was built smaller than
+# `max_concurrent` -- which is how the fuzzing bridge is configured, and
+# how the fuzz gate found this -- `active_exec` never reaches the
+# threshold, so the `and` is never true, so 429 is unreachable and
+# every request over capacity queues on `acquire` instead. Measured on
+# that config with four concurrent requests: four 200s at 1.01, 2.02,
+# 3.02 and 4.03 seconds, no 429. A client with a 10-second timeout gets
+# silence rather than an answer it can act on.
+#
+# Asking the semaphore itself, and only it, removes the disagreement:
+# a slot is free or it is not, and "not" is a 429 rather than a wait.
+# `active_exec` survives as the number `/v1/system` reports, now
+# maintained by this object rather than by each handler. The production
+# semaphore is loop-independent because raw MCP scripts are dispatched via
+# a worker path as well as by HTTP.
 class ExecSlot:
-    """A concurrency slot, taken without blocking or not at all (#333).
-
-    The gate this replaces asked two questions and trusted the answer to
-    both:
-
-        if sem.locked() and cfg["active_exec"] >= cfg["max_concurrent"]:
-            return 429
-        await sem.acquire()
-
-    `sem` and `active_exec` are separate accounts of the same thing, and
-    nothing keeps them in step. Where the semaphore was built smaller than
-    `max_concurrent` -- which is how the fuzzing bridge is configured, and
-    how the fuzz gate found this -- `active_exec` never reaches the
-    threshold, so the `and` is never true, so 429 is unreachable and
-    every request over capacity queues on `acquire` instead. Measured on
-    that config with four concurrent requests: four 200s at 1.01, 2.02,
-    3.02 and 4.03 seconds, no 429. A client with a 10-second timeout gets
-    silence rather than an answer it can act on.
-
-    Asking the semaphore itself, and only it, removes the disagreement:
-    a slot is free or it is not, and "not" is a 429 rather than a wait.
-    `active_exec` survives as the number `/v1/system` reports, now
-    maintained by this object rather than by each handler. The production
-    semaphore is loop-independent because raw MCP scripts are dispatched via
-    a worker path as well as by HTTP.
-    """
+    """A concurrency slot, taken without blocking or not at all (#333)."""
 
     __slots__ = ("_cfg", "_sem", "_held", "_counter_lock")
 
     def __init__(self, cfg: dict) -> None:
+        """Wrap the semaphore the configuration already holds for this bridge."""
         self._cfg = cfg
         self._sem = cfg["semaphore"]
         self._held = False

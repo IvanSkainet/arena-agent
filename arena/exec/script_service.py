@@ -1,10 +1,8 @@
-"""Shared policy and execution path for HTTP and MCP raw scripts.
-
-Both transports feed this service bytes, interpreter, cwd, and timeout.  It owns
-all script-specific gates and the one process runner; adapters only translate
-transport inputs and results.  In particular, MCP must not call the HTTP route
-or grow a second policy implementation.
-"""
+"""Shared policy and execution path for HTTP and MCP raw scripts."""
+# Both transports feed this service bytes, interpreter, cwd, and timeout. It owns
+# all script-specific gates and the one process runner; adapters only translate
+# transport inputs and results. In particular, MCP must not call the HTTP route
+# or grow a second policy implementation.
 from __future__ import annotations
 
 import codecs
@@ -73,7 +71,7 @@ def _response_error(
 
 
 def _script_file_bytes(body: bytes, interpreter: str, *, windows: bool) -> bytes:
-    """PowerShell 5.1 needs a BOM to read UTF-8 source rather than ANSI."""
+    """Add the UTF-8 BOM PowerShell 5.1 needs to read UTF-8 source rather than ANSI."""
     if not windows or interpreter != "powershell":
         return body
     known_boms = (
@@ -107,12 +105,7 @@ async def execute_raw_script(
     ctx: ScriptExecutionContext,
     count_request_on_execution: bool,
 ) -> ScriptExecutionOutcome:
-    """Apply the HTTP script gates, stage one file, and run it once.
-
-    ``count_request_on_execution`` is true for HTTP, whose auth decorator does
-    not count the request. MCP counts its transport request before dispatch, so
-    it passes false and this service records only execution/error metrics.
-    """
+    """Apply the HTTP script gates, stage one file, and run it once; counts depend on the caller."""
     request_id = str(request_id or uuid.uuid4())
     client = client or "127.0.0.1"
 
@@ -194,8 +187,11 @@ async def execute_raw_script(
         ctx.record_request(is_error=True, count_request=False)
         return ScriptExecutionOutcome(
             status=503,
-            body={"ok": False, "request_id": request_id,
-                   "error": "script execution runtime is not configured"},
+            body={
+                "ok": False,
+                "request_id": request_id,
+                "error": "script execution runtime is not configured",
+            },
             interpreter=interp_key,
         )
 
@@ -224,10 +220,11 @@ async def execute_raw_script(
         tmp_path = stage_script(root, request_id, str(interp_cfg["suffix"]))
         staged_body = _script_file_bytes(body, interp_key, windows=os.name == "nt")
         Path(tmp_path).write_bytes(staged_body)
-        try:
-            os.chmod(tmp_path, 0o700)  # owner-only; needed for `sh <path>` on restrictive umasks
-        except Exception:
-            pass
+        # The staged file keeps mkstemp's 0o600. The interpreter reads it as an
+        # argument (`sh <path>`, `python <path>`), so no execute bit is needed,
+        # and AGENTS.md's file-mode discipline asks for 0o600 on tempfile paths.
+        # Only the containing `.arena_script_tmp` directory is 0o700, which is
+        # where `stage_script` sets it.
 
         full_cmd = interpreter_command(interp_cfg).format(
             path=interpreter_path_arg(interp_cfg, tmp_path))
@@ -282,9 +279,13 @@ async def execute_raw_script(
         )
         return ScriptExecutionOutcome(
             status=500,
-            body={"ok": False, "request_id": request_id,
-                   "error": "Internal error", "duration_sec": 0.0,
-                   "interpreter": interp_key},
+            body={
+                "ok": False,
+                "request_id": request_id,
+                "error": "Internal error",
+                "duration_sec": 0.0,
+                "interpreter": interp_key,
+            },
             interpreter=interp_key,
         )
     finally:

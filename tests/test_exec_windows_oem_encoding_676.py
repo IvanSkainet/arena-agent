@@ -14,7 +14,7 @@ import pytest
 from arena.exec import job_run
 from arena.mcp import standalone_tools
 from arena.mcp.exec_answer import exec_answer
-from arena.mcp.tool_exec import handle_exec_tool, validated_encoding
+from arena.mcp.tool_exec import handle_exec_tool, shell_argv, validated_encoding
 from arena.mcp.tool_registry import MCP_TOOLS
 from arena.mcp.tool_utils import make_run_sd
 from tests.test_exec_timeout_tree_677 import _Run
@@ -501,7 +501,10 @@ def test_the_standalone_server_passes_the_encoding_on(monkeypatch: pytest.Monkey
     standalone_tools._tool_exec_exec({"cmd": "echo ok", "encoding": "cp1251", "timeout": 7})
     standalone_tools._tool_exec_exec({"cmd": "echo ok"})
 
-    assert calls == [(["bash", "-lc", "echo ok"], 7, {"encoding": "cp1251"}), (["bash", "-lc", "echo ok"], 60, {})]
+    # The argv comes from the runner's own builder: the check is that the
+    # optional `encoding` is forwarded, not which shell this host has (#748).
+    expected_argv = shell_argv("echo ok")
+    assert calls == [(expected_argv, 7, {"encoding": "cp1251"}), (expected_argv, 60, {})]
 
 
 def test_the_standalone_server_refuses_a_codec_that_cannot_decode_before_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:

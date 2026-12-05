@@ -48,7 +48,8 @@ def test_standalone_sse_delivers_tool_results_and_closes_session(monkeypatch) ->
     base_url = f"http://127.0.0.1:{server.server_address[1]}"
     stream = None
     try:
-        stream = urlopen(f"{base_url}/sse", timeout=5)
+        # Closed by the `finally` below, after the assertions have read it.
+        stream = urlopen(f"{base_url}/sse", timeout=5)  # pylint: disable=consider-using-with
         assert stream.status == 200
         endpoint_event = _read_event(stream)
         assert endpoint_event is not None
