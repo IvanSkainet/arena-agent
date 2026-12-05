@@ -43,10 +43,13 @@ the 600-line "modular runtime" threshold enforced by
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ctypes.wintypes as wt
 import sys
+import threading
 import time
+from collections.abc import Generator
 from typing import Any
 
 from arena.desktop.backends import _win32_api as _api, windows_focus, windows_pointer
@@ -276,10 +279,67 @@ def move_window(hwnd: int, x: int, y: int, w: int, h: int) -> bool:
 # ---------------------------------------------------------------------------
 # Mouse input
 # ---------------------------------------------------------------------------
-def _press_and_release(buttons: tuple[int, int], point: tuple[int, int], when: str) -> None:
-    """One press and its release; `OSError` after the release if the pointer was not on `point` just before it (#721)."""
+_click_cancel = threading.local()
+_BEFORE_THE_PRESS = "before the press"
+_SECOND_CLICK_SKIPPED = "after the first click; the second click was not made"
+
+
+class ClickCancelled(RuntimeError):
+    """The request behind a Windows click was cancelled, so the next move or press was not made (#722)."""
+
+
+class ClickCancel:
+    """What the caller of a click holds to call it off: once `cancel()` has returned, no press is started (#722)."""
+
+    def __init__(self) -> None:
+        """Not cancelled, and nothing being sent."""
+        # Re-entrant: the thread that is sending an event may itself be the one that cancels.
+        self._lock = threading.RLock()
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        """Call the click off; waits for an event that is being sent right now, which was sent before the cancellation."""
+        with self._lock:
+            self._cancelled = True
+
+    def raise_if_cancelled(self, stage: str) -> None:
+        """Raise `ClickCancelled` naming `stage` if the click has been called off."""
+        if self._cancelled:
+            raise ClickCancelled(f"Windows click cancelled {stage}")
+
+    @contextlib.contextmanager
+    def unless_cancelled(self, stage: str) -> Generator[None, None, None]:
+        """Run the body with `cancel()` held off, or raise `ClickCancelled` if it has returned already."""
+        # One lock around the look and the event: a look alone leaves a moment
+        # after it in which the caller is told "cancelled" and the press follows
+        # (review of #740).
+        with self._lock:
+            self.raise_if_cancelled(stage)
+            yield
+
+
+@contextlib.contextmanager
+def click_cancel_scope(cancel: ClickCancel | None) -> Generator[None, None, None]:
+    """Bind `cancel` to `click()` calls in this thread; the previous binding returns on exit (#722)."""
+    prev = getattr(_click_cancel, "current", None)
+    _click_cancel.current = cancel
+    try:
+        yield
+    finally:
+        # Executor threads are reused: a cancellation left behind would stop a later caller's click.
+        _click_cancel.current = prev
+
+
+def _cancel_of_this_call() -> ClickCancel:
+    """The `ClickCancel` bound to this thread, or one nobody holds."""
+    return getattr(_click_cancel, "current", None) or ClickCancel()
+
+
+def _press_and_release(buttons: tuple[int, int], point: tuple[int, int], when: str, unless: str) -> None:
+    """One press and its release, no press if cancelled (`unless` says where); `OSError` after the release if the pointer left `point` (#721)."""
     down, up = buttons
-    user32.mouse_event(down, 0, 0, 0, None)
+    with _cancel_of_this_call().unless_cancelled(unless):
+        user32.mouse_event(down, 0, 0, 0, None)
     try:
         time.sleep(0.03)
         windows_pointer.require_pointer_stayed(user32, point, when)
@@ -302,18 +362,22 @@ def click(x: int | float | str, y: int | float | str, *, button: str = "left", d
     # the pause (a hand on the mouse moves it too). The pointer is looked at
     # again before each later event, and the error says what was sent by then.
     point = (int(x), int(y))
+    # A look only, no lock: the move settles over a few frames, `cancel()` runs
+    # on the event loop and would wait for all of them. A press is what must
+    # not follow a cancellation; that has the lock, in `_press_and_release`.
+    _cancel_of_this_call().raise_if_cancelled("before moving the pointer")
     windows_pointer.put_pointer(user32, *point)
     time.sleep(0.03)
     windows_pointer.require_pointer_at(user32, *point)
 
     buttons = _CLICK_EVENTS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
     if not double:
-        _press_and_release(buttons, point, "when the button came up")
+        _press_and_release(buttons, point, "when the button came up", _BEFORE_THE_PRESS)
         return
-    _press_and_release(buttons, point, "when the button came up; the second click was not made")
+    _press_and_release(buttons, point, "when the button came up; the second click was not made", _BEFORE_THE_PRESS)
     time.sleep(0.05)
-    windows_pointer.require_pointer_stayed(user32, point, "after the first click; the second click was not made")
-    _press_and_release(buttons, point, "when the button came up for the second click")
+    windows_pointer.require_pointer_stayed(user32, point, _SECOND_CLICK_SKIPPED)
+    _press_and_release(buttons, point, "when the button came up for the second click", _SECOND_CLICK_SKIPPED)
 
 
 def mouse_move(x: int | float | str, y: int | float | str) -> None:
