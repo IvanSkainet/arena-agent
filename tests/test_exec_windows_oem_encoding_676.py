@@ -356,7 +356,8 @@ def test_run_sd_reads_what_a_timeout_carries_in_the_codec_asked_for(
     with pytest.raises(subprocess.TimeoutExpired) as expired:
         run_sd(["true"], timeout=3, **({"encoding": encoding} if encoding else {}))
 
-    assert (expired.value.output, expired.value.stderr) == carried
+    got = (expired.value.output, expired.value.stderr)
+    assert got == carried
 
 
 # --- how the bytes were read, and the answer that says it ------------------------------------------------
