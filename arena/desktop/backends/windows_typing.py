@@ -47,19 +47,42 @@ def _press_and_release(units: list[int]) -> Any:
     return events
 
 
+class SendStopped(OSError):
+    """SendInput took fewer events than it was given; `crlf_collapsed` CRLF pairs had gone as one key by then."""
+
+    def __init__(self, message: str, crlf_collapsed: int) -> None:
+        """Keep the count beside the message."""
+        super().__init__(message)
+        self.crlf_collapsed = crlf_collapsed
+
+
+def crlf_among(text: str, sent: int) -> int:
+    """How many CRLF pairs of the text are among the first `sent` characters sent, a pair being one of them."""
+    pairs, at = 0, 0
+    for _ in range(sent):
+        pair = text.startswith("\r\n", at)
+        pairs += pair
+        at += 2 if pair else 1
+    return pairs
+
+
 def type_text(user32: Any, text: str, delay_ms: float = 0, sleep: Callable[[float], None] = time.sleep) -> int:
     """Type the text into the focused window and return the number of characters sent."""
-    characters = code_units(text)
+    # Asked of the caller's text first: half a surrogate pair is named by its index there.
+    # Then each CRLF goes as one LF: an edit control takes CR and LF as an Enter each (#712).
+    code_units(text)
+    characters = code_units(text.replace("\r\n", "\n"))
     for index, units in enumerate(characters):
         events = _press_and_release(units)
         taken = user32.SendInput(len(events), events, ctypes.sizeof(INPUT))
         if taken != len(events):
-            raise OSError(
+            # The answer of a stopped call counts the pairs that went, not the pairs asked for (CodeRabbit).
+            raise SendStopped(
                 f"SendInput took {taken} of {len(events)} events at character {index + 1} of {len(characters)} "
-                f"(blocked by UIPI or another input); {index} were typed before it")
+                f"(blocked by UIPI or another input); {index} were typed before it", crlf_among(text, index))
         if delay_ms > 0:
             sleep(delay_ms / 1000.0)
     return len(characters)
 
 
-__all__ = ["code_units", "type_text"]
+__all__ = ["SendStopped", "code_units", "crlf_among", "type_text"]
