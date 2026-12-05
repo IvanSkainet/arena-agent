@@ -149,3 +149,70 @@ def test_the_route_says_how_many_crlf_went_as_one_key(monkeypatch: pytest.Monkey
     assert answer == {"ok": True, "text": text, "tool": "user32", "backend": "windows",
                       "ensure_latin": True, "layout_switched": False, **told}
     assert typed == [("type", text)]
+
+
+class _RefusesKey:
+    """A user32 that takes every key but the one with this number."""
+
+    def __init__(self, number: int) -> None:
+        """Remember which key to refuse."""
+        self.number = number
+        self.calls = 0
+
+    def SendInput(self, count: int, _events: Any, _size: int) -> int:
+        """Take the events, or none of them for the refused key."""
+        self.calls += 1
+        return 0 if self.calls == self.number else count
+
+
+@pytest.mark.parametrize(("refused", "pairs"), [(1, 0), (2, 0), (3, 1), (4, 1), (5, 2), (6, 2)])
+def test_a_stopped_call_counts_the_crlf_that_went_before_it(refused: int, pairs: int) -> None:
+    """Found by CodeRabbit: a call that stops part way must not claim the pairs it never reached."""
+    with pytest.raises(windows_typing.SendStopped) as stopped:
+        windows_typing.type_text(_RefusesKey(refused), "a\r\nb\r\n\rc", delay_ms=0)
+    assert stopped.value.crlf_collapsed == pairs
+    assert f"; {refused - 1} were typed before it" in str(stopped.value)
+
+
+@pytest.mark.parametrize(("refused", "told"), [
+    (1, {}), (2, {}), (3, {"crlf_collapsed": 1}), (4, {"crlf_collapsed": 1}), (5, {"crlf_collapsed": 2}),
+    (6, {"crlf_collapsed": 2}),
+])
+def test_the_helper_counts_the_crlf_that_went_before_it_stopped(
+    monkeypatch: pytest.MonkeyPatch, refused: int, told: dict,
+) -> None:
+    """The helper's stopped answer says the pairs among the characters in `typed`, not the pairs of the text."""
+    calls: list[int] = []
+
+    def _refuses(*events: Any) -> int:
+        calls.append(len(events))
+        return 0 if len(calls) == refused else len(events)
+
+    monkeypatch.setattr(helper_server, "_send_input", _refuses)
+    res = helper_server.do_type("a\r\nb\r\n\rc", delay_ms=0)
+    assert res == {"ok": False, "action": "type", "typed": refused - 1, "length": 6, **told,
+                   "error": f"SendInput took 0 of 2 events at character {refused} of 6"}
+
+
+@pytest.mark.parametrize(("pairs", "told"), [(2, {"crlf_collapsed": 2}), (0, {})])
+def test_the_route_says_how_many_crlf_went_before_the_call_stopped(
+    monkeypatch: pytest.MonkeyPatch, pairs: int, told: dict,
+) -> None:
+    """The 500 of a call that stopped part way carries the count the backend gave, and nothing for none."""
+    typed: list[tuple] = []
+    failure = windows_typing.SendStopped("SendInput took 0 of 2 events", pairs)
+
+    status, answer = _post(_type_handler(monkeypatch, typed, fails_with=failure), {"text": "a\r\nb\r\nc\r\n"})
+
+    assert status == 500
+    assert answer == {"ok": False, "error": "Windows type failed: SendInput took 0 of 2 events", **told}
+
+
+def test_the_route_adds_nothing_to_a_failure_that_is_not_a_stopped_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another failure of the backend has no count; the text's own pairs are not put in its place."""
+    typed: list[tuple] = []
+
+    status, answer = _post(_type_handler(monkeypatch, typed, fails_with=OSError("no desktop")), {"text": "a\r\nb"})
+
+    assert status == 500
+    assert answer == {"ok": False, "error": "Windows type failed: no desktop"}

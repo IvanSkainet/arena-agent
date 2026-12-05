@@ -68,6 +68,13 @@ def _why_not_typed(text: object) -> str | None:
     return None
 
 
+def _with_crlf(answer: dict[str, Any], pairs: int) -> dict[str, Any]:
+    """The answer, saying how many CRLF pairs went as one key each when any did (#712)."""
+    if pairs:
+        answer["crlf_collapsed"] = pairs
+    return answer
+
+
 async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, Any]) -> web.Response:
     """Type through user32; text that cannot be typed is refused before anything is selected (#681)."""
     # Asked before Ctrl+A: a refusal that says "nothing was typed" must not
@@ -96,16 +103,15 @@ async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, 
         await asyncio.get_running_loop().run_in_executor(None, press)
     except Exception as exc:
         ctx.record_request(is_error=True, count_request=False)
-        return ctx.cors_json_response({"ok": False, "error": f"Windows type failed: {exc}"}, status=500)
+        # A call that stopped part way says how many pairs had gone by then (windows_typing.SendStopped).
+        stopped = _with_crlf({"ok": False, "error": f"Windows type failed: {exc}"}, getattr(exc, "crlf_collapsed", 0))
+        return ctx.cors_json_response(stopped, status=500)
     answer = {
         "ok": True, "text": text, "tool": "user32", "backend": "windows",
         "ensure_latin": asked["ensure_latin"], "layout_switched": False,
     }
-    pairs = text.count("\r\n")
-    if pairs:
-        # Each CRLF went as one key, not two (#712); `text` above is what was asked for.
-        answer["crlf_collapsed"] = pairs
-    return ctx.cors_json_response(answer)
+    # Each CRLF went as one key, not two (#712); `text` above is what was asked for.
+    return ctx.cors_json_response(_with_crlf(answer, text.count("\r\n")))
 
 
 def make_desktop_input_handlers(ctx: DesktopHandlerContext):
