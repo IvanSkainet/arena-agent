@@ -81,8 +81,11 @@ async def _windows_type(ctx: DesktopHandlerContext, text: Any, asked: dict[str, 
         from arena.desktop.backends import windows as _win
 
         if asked["clear"]:
-            # Ctrl+A then type — equivalent to the Linux "select all + type" combo.
+            # Ctrl+A then replace; with empty text, Backspace removes the selection (#718).
             _win.key("a", modifiers=["ctrl"])
+            if not text:
+                _win.key("backspace")
+                return
         # round(), not int(): int() truncates, so a 0.6 ms delay asked for by
         # a caller became 0 -- no delay at all -- and every fraction silently
         # lost precision. The Windows backend sleeps `delay_ms / 1000`, so the
@@ -182,6 +185,11 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
         if env.get("has_win32_input"):
             return await _windows_type(ctx, text, {"delay": delay, "clear": clear, "ensure_latin": ensure_latin})
 
+        # Before the layout switch: a request that is refused changes nothing on the desktop (#718).
+        cmd, tool, err = build_type_command(env=env, text=text, delay=delay, clear=clear)
+        if err:
+            body_, status = builder_refusal(err)
+            return ctx.cors_json_response(body_, status=status)
         layout_switched = False
         if ensure_latin:
             try:
@@ -189,10 +197,6 @@ def make_desktop_input_handlers(ctx: DesktopHandlerContext):
                 layout_switched = bool(res.get("ok"))
             except Exception:
                 layout_switched = False
-        cmd, tool, err = build_type_command(env=env, text=text, delay=delay, clear=clear)
-        if err:
-            body_, status = builder_refusal(err)
-            return ctx.cors_json_response(body_, status=status)
         result = await ctx.desktop_exec(cmd, timeout=15)
         if not result.get("ok"):
             ctx.record_request(is_error=True, count_request=False)
