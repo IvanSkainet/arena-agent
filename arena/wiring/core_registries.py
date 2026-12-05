@@ -40,6 +40,7 @@ def build_core_registries(g: MutableMapping[str, Any]) -> dict[str, Callable]:
             "record_request": env._record_request,
             "cors_json_response": env._cors_json_response,
             "handle_rpc": env.handle_rpc,
+            "handle_rpc_async": env.handle_rpc_async,
             "log_error": env.log.error,
             "executor": env._EXECUTOR,
         },

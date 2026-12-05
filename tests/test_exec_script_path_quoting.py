@@ -43,7 +43,7 @@ from pathlib import Path
 
 import pytest
 
-from arena.exec import handlers, interpreters
+from arena.exec import handlers, interpreters, script_service
 
 # ---------------------------------------------------------------------------
 # The quoting primitive.
@@ -91,7 +91,7 @@ def test_windows_paths_use_double_quotes(monkeypatch):
 
 def test_the_template_is_filled_with_a_quoted_path():
     """A ratchet: the bug was a bare `.format(path=tmp_path)`."""
-    source = Path(handlers.__file__).read_text(encoding="utf-8")
+    source = Path(script_service.__file__).read_text(encoding="utf-8")
 
     assert "path=interpreter_path_arg(interp_cfg, tmp_path)" in source, (
         "the interpreter template is being filled with an unquoted path "

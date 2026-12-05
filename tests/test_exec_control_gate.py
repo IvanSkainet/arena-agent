@@ -194,7 +194,7 @@ def test_raw_script_blocks_paused_input_before_writing_or_running(tmp_path: Path
     request = ScriptRequest(
         _script_cfg(tmp_path, "owner-shell"), b"xdotool key ctrl+l", interpreter,
     )
-    with patch("arena.exec.handlers._which_interpreter", return_value=True):
+    with patch("arena.exec.script_service._which_interpreter", return_value=True):
         response = asyncio.run(handlers.script.__wrapped__(request))
     assert response.status == 403
     assert json.loads(response.text)["matched"] == "xdotool key"
@@ -219,7 +219,7 @@ def test_full_halt_blocks_benign_raw_script_without_matcher(tmp_path: Path) -> N
     request = ScriptRequest(
         _script_cfg(tmp_path, "owner-shell"), b"echo harmless", interpreter,
     )
-    with patch("arena.exec.handlers._which_interpreter", return_value=True):
+    with patch("arena.exec.script_service._which_interpreter", return_value=True):
         response = asyncio.run(handlers.script.__wrapped__(request))
     body = json.loads(response.text)
     assert response.status == 403
@@ -238,7 +238,7 @@ def test_raw_script_is_unavailable_in_cautious_profile(tmp_path: Path) -> None:
     handlers = make_exec_handlers(ctx)
     interpreter = "powershell" if os.name == "nt" else "bash"
     request = ScriptRequest(_script_cfg(tmp_path, "cautious"), b"echo harmless", interpreter)
-    with patch("arena.exec.handlers._which_interpreter", return_value=True):
+    with patch("arena.exec.script_service._which_interpreter", return_value=True):
         response = asyncio.run(handlers.script.__wrapped__(request))
     body = json.loads(response.text)
     assert response.status == 403

@@ -15,6 +15,7 @@ from aiohttp import web
 
 from arena.app_keys import APP_CFG, APP_FILE_WATCH_LOOP, APP_LOG_CLEANUP, APP_MISSION_SCHEDULE_LOOP, APP_TASK_RUNNER
 from arena.async_lifecycle import cancel_background_tasks, spawn_background
+from arena.exec.concurrency import ThreadSafeExecSemaphore
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,7 @@ def make_lifecycle(ctx: LifecycleContext) -> LifecycleRuntime:
         await asyncio.get_running_loop().run_in_executor(ctx.executor, ctx.init_memory_db)
 
         cfg = app[APP_CFG]
-        cfg["semaphore"] = asyncio.Semaphore(cfg["max_concurrent"])
+        cfg["semaphore"] = ThreadSafeExecSemaphore(cfg["max_concurrent"])
         app[APP_TASK_RUNNER] = asyncio.ensure_future(ctx.task_runner_loop(app))
         app[APP_LOG_CLEANUP] = asyncio.ensure_future(ctx.log_cleanup_loop(app))
         app[APP_FILE_WATCH_LOOP] = asyncio.ensure_future(ctx.file_watch_loop(app))

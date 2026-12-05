@@ -49,7 +49,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {"name": "exec.echo", "description": "Namespaced alias for ``echo``. Echo arguments back.",
      "inputSchema": {"type": "object", "properties": {
          "text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}},
-    {"name": "exec.exec", "description": "Namespaced alias for ``exec``. Run shell command outside bridge cgroup (via sd-exec).",
+    {"name": "exec.exec", "description": "Run one shell command through sd-exec. On Windows this uses cmd.exe /c; use exec.script for multiline scripts or commands containing quotes.",
      "inputSchema": {"type": "object", "properties": {
          "cmd": {"type": "string"},
          "timeout": {"type": "integer", "default": 60},
@@ -58,6 +58,14 @@ MCP_TOOLS: list[dict[str, Any]] = [
              "likelier of the ANSI and OEM code pages; elsewhere: the locale's encoding. The answer's `decoding` "
              "names the page, says when it was a guess, and says when bytes had to be replaced.")}},
          "required": ["cmd"], "additionalProperties": False}},
+    {"name": "exec.script", "description": "Run raw script text with the selected interpreter through the same profile, control, cwd, timeout and audit gates as POST /v1/exec/script. Use this for multiline (multiple-line) scripts or anything with quotes instead of writing a file and calling exec.exec. Returns exit, stdout and stderr in structured fields, with a JSON text fallback for older clients. Supported names: bash, sh, python, python3, node, pwsh, powershell (Windows only), and cmd (Windows only).",
+     "inputSchema": {"type": "object", "properties": {
+         "script": {"type": "string", "description": "Script source text (UTF-8; maximum 5 MiB). Windows PowerShell 5.1 is staged with a UTF-8 BOM; cmd batch files are BOM-less and follow the active code page, so prefer Python or PowerShell for full Unicode."},
+         "interpreter": {"type": "string", "enum": ["bash", "sh", "python", "python3", "node", "pwsh", "powershell", "cmd"]},
+         "timeout": {"type": "integer", "default": 60},
+         "cwd": {"type": "string", "description": "Optional working directory, subject to the bridge root policy."}},
+         "required": ["script", "interpreter"], "additionalProperties": False}},
+
     {"name": "fs.read", "description": "Read file contents (utf-8)",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string"}, "max_bytes": {"type": "integer", "default": 200000}},

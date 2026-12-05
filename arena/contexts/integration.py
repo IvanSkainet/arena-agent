@@ -134,5 +134,6 @@ class McpHandlerContext:
     handle_rpc: Callable[[dict[str, Any]], dict[str, Any] | None]
     log_error: Callable[..., None]
     executor: Executor
+    handle_rpc_async: Callable[[dict[str, Any]], Any] | None = None
 
 __all__ = ['BatchHandlerContext', 'TlsHandlerContext', 'SandboxHandlerContext', 'ClusterHandlerContext', 'GrpcHandlerContext', 'ExtensionBridgeHandlerContext', 'EventHandlerContext', 'FileWatchHandlerContext', 'WatchdogHandlerContext', 'McpHandlerContext']

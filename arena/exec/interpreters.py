@@ -78,6 +78,10 @@ _INTERPRETERS: dict[str, dict[str, object]] = {
                    "suffix": ".ps1", "platform": "any", "quote": False},
     "powershell": {"cmd": PS_COMMAND_TEMPLATE.format(exe="powershell"),
                    "suffix": ".ps1", "platform": "win", "quote": False},
+    # A real batch file, not another `cmd /c` command string: raw scripts may
+    # contain newlines and cmd metacharacters that cannot safely travel inline.
+    "cmd": {"cmd": "cmd.exe /d /s /c call {path}",
+            "suffix": ".cmd", "platform": "win"},
 }
 
 
