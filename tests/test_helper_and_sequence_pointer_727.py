@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import secrets
 import types
 from typing import Any
 
@@ -21,7 +22,8 @@ from arena.input_helper import helper_server
 from tests._input_sequence_support import Clock, run
 from tests.test_click_pointer_reached_721 import LEFT, MIDDLE, RIGHT, _Screen
 
-TOKEN = "t-727"
+#: Made anew for each run: the helper answers nobody without one, and none is written here.
+TOKEN = secrets.token_hex(8)
 
 
 class _HelperScreen(_Screen):
@@ -51,16 +53,9 @@ class _DriverScreen(_Screen):
 
 
 class _Asked(helper_server.InputHandler):
-    """One request to the helper's handler, without a socket."""
+    """One request to the helper's handler, without a socket; made by `_ask`, which does not call the constructor (it would read a socket)."""
 
-    def __init__(self, path: str, body: dict) -> None:
-        """Hold the request the way the server would hand it over."""
-        raw = json.dumps(body).encode()
-        self.path = path
-        self.headers = {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(len(raw))}  # type: ignore[assignment]
-        self.rfile = io.BytesIO(raw)
-        self.wfile = io.BytesIO()
-        self.status = 0
+    status = 0
 
     def send_response(self, code: int, message: str | None = None) -> None:
         """Keep the status."""
@@ -75,7 +70,12 @@ class _Asked(helper_server.InputHandler):
 
 def _ask(path: str, body: dict) -> tuple[int, dict]:
     """The status and the answer of the helper for one request."""
-    request = _Asked(path, body)
+    raw = json.dumps(body).encode()
+    request = _Asked.__new__(_Asked)
+    request.path = path
+    request.headers = {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(len(raw))}  # type: ignore[assignment]
+    request.rfile = io.BytesIO(raw)
+    request.wfile = io.BytesIO()
     request.do_POST()
     return request.status, json.loads(request.wfile.getvalue().decode())
 
