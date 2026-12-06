@@ -61,6 +61,10 @@ class SequenceError(ValueError):
         self.index = index
 
 
+class StepRefused(ValueError):
+    """A step the platform will not carry out as it was written: the caller's mistake, known only when the step is reached."""
+
+
 class InputDriver(Protocol):
     """What a platform has to provide for a sequence to run on it."""
 
@@ -456,6 +460,9 @@ def run_sequence(steps: list[dict[str, Any]], driver: InputDriver, guard: Guard,
             done += 1
     except _Stopped as stop:
         result = {"ok": False, **stop.reason}
+    except StepRefused as exc:
+        # Not `input_failed`: the system refused nothing, the step asked for what cannot be (a point on no screen).
+        result = {"ok": False, "error": "step_refused", "message": str(exc)}
     except OSError as exc:
         result = {"ok": False, "error": "input_failed", "message": str(exc)}
     finally:
