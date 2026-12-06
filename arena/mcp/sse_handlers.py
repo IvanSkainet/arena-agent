@@ -58,7 +58,8 @@ async def _post_message(ctx: McpHandlerContext, request: web.Request) -> web.Res
     """`POST /messages`: 202 at once; the request runs apart from this connection and is answered on the stream."""
     try:
         msg = await request.json()
-    except Exception:
+    # Whatever the body could not be read as, the answer is the parse error, as it was before (#753).
+    except Exception:  # pylint: disable=broad-exception-caught
         ctx.record_request(is_error=True, count_request=False)
         return ctx.cors_json_response({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}, status=400)
     session = request.app[APP_MCP_SESSIONS].get(request.query.get("session_id", "")) or {}

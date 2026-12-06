@@ -120,7 +120,8 @@ async def answer_on_stream(stream: SseStream, rpc: Rpc, msg: dict[str, Any], log
     """Run one accepted request and put its answer on the stream it came for."""
     try:
         answer = await rpc(msg)
-    except Exception as exc:  # noqa: BLE001 -- the caller has a 202 and no other way to hear of it
+    # Every failure, on purpose: the caller has a 202 and no other way to hear of it.
+    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
         answer = refusal(msg, -32603, f"{type(exc).__name__}: {exc}")
     if answer is None:
         # A notification: nothing to say.

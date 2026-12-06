@@ -116,7 +116,8 @@ class H(BaseHTTPRequestHandler):
         status, refused = sse_refusal(msg, stream)
         if refused or stream is None:
             # Before anything runs: a tool run whose answer has nowhere to go is run for nothing.
-            return self._json(refused, status)
+            self._json(refused, status)
+            return
         run_apart(stream, handle_rpc, msg, sys.stderr.write)
         self.send_response(202)
         self._cors()

@@ -247,10 +247,14 @@ class Bridge:
         self.gate.set()
         self.log = mock.Mock()
         self.denied: web.Response | None = None
-        self.handlers = make_mcp_handlers(McpHandlerContext(
+        self.handlers = make_mcp_handlers(self.context(executor))
+
+    def context(self, executor: ThreadPoolExecutor) -> McpHandlerContext:
+        """What the handlers are given: this object's answers in place of the bridge's."""
+        return McpHandlerContext(
             require_auth=lambda request: self.denied, record_request=lambda *a, **k: None,
             cors_json_response=lambda body, status=200: web.json_response(body, status=status),
-            handle_rpc=self.rpc, log_error=self.log, executor=executor))
+            handle_rpc=self.rpc, log_error=self.log, executor=executor)
 
     def rpc(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         """Answer with the method, once the gate is open."""
@@ -277,7 +281,7 @@ class Bridge:
         """The id of the session that stream named in its first event."""
         await until(sink, 1)
         head, _, session = sink.wrote[0].decode().partition("event: endpoint\ndata: /messages?session_id=")
-        assert head == "" and session.endswith("\n\n"), sink.wrote[0]
+        assert not head and session.endswith("\n\n"), sink.wrote[0]
         return session.strip()
 
 

@@ -180,7 +180,7 @@ class Server:
         """Put the recording RPC layer in."""
         self.ran: list[str] = []
         self.streams: list[tuple[threading.Thread, Sink, tsse.ThreadStream]] = []
-        self.raised: list[BaseException] = []
+        self.raised: list[Exception] = []
         self.gate = threading.Event()
         self.gate.set()
         monkeypatch.setattr(standalone_http, "handle_rpc", self.rpc)
@@ -215,7 +215,8 @@ class Server:
         """`GET /sse` to its end; what it raised is kept."""
         try:
             self.handler("/sse", Wire(sink)).do_GET()
-        except BaseException as exc:  # noqa: BLE001 -- the test asserts there was none
+        # Kept, whatever it is: `close` asserts there was none.
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             self.raised.append(exc)
 
     def open_stream(self, sink: Sink) -> tuple[threading.Thread, str]:
@@ -225,7 +226,7 @@ class Server:
         # The headers and the endpoint event leave together, at the first flush.
         named = sink.until(1)[0].decode().partition("\r\n\r\n")[2]
         head, _, session = named.partition("event: endpoint\ndata: /messages?session_id=")
-        assert head == "" and session.endswith("\n\n"), named
+        assert not head and session.endswith("\n\n"), named
         self.streams.append((stream, sink, SESSIONS[session.strip()]["sse"]))
         return stream, session.strip()
 
