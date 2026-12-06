@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from arena.mcp.sse_transport import sse_refusal
 from arena.mcp.standalone_common import (
     SESSIONS,
     SLOCK,
@@ -14,9 +15,9 @@ from arena.mcp.standalone_common import (
     rpc_error,
     sid,
     sys,
-    time,
 )
 from arena.mcp.standalone_rpc import handle_rpc
+from arena.mcp.standalone_sse import ThreadStream, pump, run_apart, undelivered
 
 # Explicit: TOOLS is NOT provided by the star import above -- it lives in
 # arena.mcp.standalone_tools. Until v4.155.0 this module referenced it unbound, so the code path
@@ -73,30 +74,52 @@ class H(BaseHTTPRequestHandler):
             return self._json({"ok": True, "service": "arena-mcp-stream", "version": VERSION,
                                "sessions": nsess, "endpoint": "/mcp", "tools": len(TOOLS)})
         if self.path.startswith("/sse"):
-            # SSE legacy: открыть стрим
-            session = sid()
-            with SLOCK:
-                SESSIONS[session] = {"created": now_ms(), "queue": []}
-            self.send_response(200)
-            self._cors()
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "keep-alive")
-            self.end_headers()
-            try:
-                self.wfile.write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
-                self.wfile.flush()
-                # держим открытым до DELETE/close
-                while True:
-                    time.sleep(15)
-                    self.wfile.write(b": keepalive\n\n")
-                    self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            return self._open_stream()
+        self.send_response(404)
+        self.end_headers()
+
+    def _stream_write(self, data: bytes) -> None:
+        """One piece of the event stream, sent now."""
+        self.wfile.write(data)
+        self.wfile.flush()
+
+    def _open_stream(self) -> None:
+        """`GET /sse`: name the path to post to, then write the answers to what is posted there (#753)."""
+        session = sid()
+        stream = ThreadStream()
+        with SLOCK:
+            SESSIONS[session] = {"created": now_ms(), "sse": stream}
+        self.send_response(200)
+        self._cors()
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        try:
+            self._stream_write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
+            pump(stream, self._stream_write)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
             with SLOCK:
                 SESSIONS.pop(session, None)
-            return
-        self.send_response(404)
+            lost = undelivered(stream)
+            if lost:
+                sys.stderr.write(f"MCP SSE: the stream closed with {len(lost)} answers unsent, request ids {lost!r}\n")
+
+    def _post_message(self, msg: Any) -> None:
+        """`POST /messages`: 202 at once; the request runs in its own thread and is answered on the stream (#753)."""
+        from urllib.parse import parse_qs, urlparse
+        session = (parse_qs(urlparse(self.path).query).get("session_id") or [""])[0]
+        with SLOCK:
+            stream = (SESSIONS.get(session) or {}).get("sse")
+        status, refused = sse_refusal(msg, stream)
+        if refused or stream is None:
+            # Before anything runs: a tool run whose answer has nowhere to go is run for nothing.
+            return self._json(refused, status)
+        run_apart(stream, handle_rpc, msg, sys.stderr.write)
+        self.send_response(202)
+        self._cors()
         self.end_headers()
 
     def do_POST(self):
@@ -123,16 +146,7 @@ class H(BaseHTTPRequestHandler):
             return self._json(resp)
 
         if self.path.startswith("/messages"):
-            # SSE peer endpoint
-            from urllib.parse import parse_qs, urlparse
-            q = parse_qs(urlparse(self.path).query)
-            session = (q.get("session_id") or [""])[0]
-            resp = handle_rpc(msg)
-            # для SSE мы должны просто принять; ответ дойдёт через SSE стрим (упрощённо: возвращаем сразу)
-            self.send_response(202)
-            self._cors()
-            self.end_headers()
-            return
+            return self._post_message(msg)
 
         self.send_response(404)
         self.end_headers()

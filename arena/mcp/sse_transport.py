@@ -1,14 +1,12 @@
-"""The legacy SSE transport of MCP: what a stream holds, and how an answer gets onto it (#753).
-
-`GET /sse` opens a stream and names a `/messages?session_id=...` path. A request
-posted there was run and its answer thrown away: the stream carried the first
-`event: endpoint` and then nothing but keepalives, so a client waited for the
-answer to `initialize` for ever while its `tools/call` did run.
-
-Here a stream owns a queue. The POST is answered 202 at once and the request
-runs apart from that connection; its answer is written to the stream as
-`event: message`.
-"""
+"""The legacy SSE transport of MCP: what a stream holds, and how an answer gets onto it (#753)."""
+# `GET /sse` opens a stream and names a `/messages?session_id=...` path. A request
+# posted there was run and its answer thrown away: the stream carried the first
+# `event: endpoint` and then nothing but keepalives, so a client waited for the
+# answer to `initialize` for ever while its `tools/call` did run.
+#
+# Here a stream owns a queue. The POST is answered 202 at once and the request
+# runs apart from that connection; its answer is written to the stream as
+# `event: message`.
 from __future__ import annotations
 
 import asyncio
@@ -51,12 +49,10 @@ class SseStream:
 
 
 def frame(answer: dict[str, Any]) -> bytes:
-    """One `event: message` carrying the JSON-RPC object.
-
-    ASCII only: an id that is half a surrogate pair comes back in the answer
-    and cannot be encoded as UTF-8, which would end the stream for every
-    answer after it. Escaped, the data is also one line whatever it holds.
-    """
+    """One `event: message` carrying the JSON-RPC object."""
+    # ASCII only: an id that is half a surrogate pair comes back in the answer
+    # and cannot be encoded as UTF-8, which would end the stream for every
+    # answer after it. Escaped, the data is also one line whatever it holds.
     return b"event: message\ndata: " + json.dumps(answer, ensure_ascii=True).encode("ascii") + b"\n\n"
 
 
@@ -67,10 +63,8 @@ def refusal(msg: Any, code: int, text: str) -> dict[str, Any]:
 
 
 def sse_refusal(msg: Any, stream: SseStream | None) -> tuple[int, dict[str, Any] | None]:
-    """The HTTP status and the JSON-RPC error for a message that will not be run, or `(0, None)`.
-
-    A message that is not refused has taken its place on the stream.
-    """
+    """The HTTP status and the JSON-RPC error for a message that will not be run, or `(0, None)`."""
+    # A message that is not refused has taken its place on the stream.
     if not isinstance(msg, dict):
         return 400, refusal(msg, -32600, "Invalid Request: one JSON-RPC object per POST")
     if stream is None or not stream.open:

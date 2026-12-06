@@ -1,9 +1,7 @@
-"""#753: a request posted to the SSE transport of the bridge is answered on the stream.
-
-It was run and the answer was dropped: `GET /sse` wrote `event: endpoint` and
-keepalives, `POST /messages` answered 202 and kept nothing. No socket is opened
-here: the stream writes into a list, and the handlers get mocked requests.
-"""
+"""#753: a request posted to the SSE transport of the bridge is answered on the stream."""
+# It was run and the answer was dropped: `GET /sse` wrote `event: endpoint` and
+# keepalives, `POST /messages` answered 202 and kept nothing. No socket is opened
+# here: the stream writes into a list, and the handlers get mocked requests.
 from __future__ import annotations
 
 import asyncio
@@ -153,33 +151,24 @@ def test_the_answer_of_a_request_goes_on_the_queue_and_keeps_its_place_until_wri
 def test_a_request_that_raises_is_answered_with_the_error_on_the_stream() -> None:
     stream = sse.SseStream()
 
-    async def rpc(msg: dict[str, Any]) -> dict[str, Any]:
-        raise LookupError("no such thing")
-    on_stream(stream, rpc, {"id": "a", "method": "tools/call"})
+    on_stream(stream, mock.AsyncMock(side_effect=LookupError("no such thing")), {"id": "a", "method": "tools/call"})
     assert stream.queue.get_nowait() == {"jsonrpc": "2.0", "id": "a", "error": {"code": -32603, "message": "LookupError: no such thing"}}
 
 
 def test_a_notification_puts_nothing_on_the_stream_and_frees_its_place() -> None:
     stream = sse.SseStream()
 
-    async def rpc(msg: dict[str, Any]) -> None:
-        return None
-    log = on_stream(stream, rpc, {"method": "notifications/initialized"})
+    log = on_stream(stream, mock.AsyncMock(return_value=None), {"method": "notifications/initialized"})
     assert stream.queue.empty() and stream.owed == 0
     log.assert_not_called()
 
 
 def test_an_answer_that_is_ready_after_the_stream_closed_is_logged_with_its_id() -> None:
     stream = sse.SseStream()
-    stream.open = False
-
-    async def rpc(msg: dict[str, Any]) -> dict[str, Any]:
-        return answer(msg["id"])
-    stream.open = True
     assert stream.reserve()
     stream.open = False
     log = mock.Mock()
-    asyncio.run(sse.answer_on_stream(stream, rpc, {"id": 31, "method": "tools/call"}, log))
+    asyncio.run(sse.answer_on_stream(stream, mock.AsyncMock(return_value=answer(31)), {"id": 31, "method": "tools/call"}, log))
     assert stream.queue.empty() and stream.owed == 0
     assert "31" in said(log) and "tools/call" in said(log) and "not delivered" in said(log)
 
