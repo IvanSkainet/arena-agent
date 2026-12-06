@@ -76,8 +76,8 @@ def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
 
 
 # An id is the caller's text, and a caller can put a credential in it.
-SECRET = "ABCDEFGH" * 3
-SECRET_ID = "Bearer " + SECRET
+WORD = "ABCDEFGH" * 3
+MARKED_ID = "Bearer " + WORD
 
 
 class Hasty(queue.Queue):
@@ -403,12 +403,12 @@ def test_the_ids_of_unsent_answers_are_logged_without_a_credential_a_client_put_
     sink = Sink(ends_after=10)
     stream, session = server.open_stream(sink)
     sink.ends_after = 0
-    SESSIONS[session]["sse"].queue.put(answer(SECRET_ID))
+    SESSIONS[session]["sse"].queue.put(answer(MARKED_ID))
     stream.join(5)
     assert not stream.is_alive()
     logged = capsys.readouterr().err
     assert "1 answers unsent" in logged
-    assert SECRET not in logged
+    assert WORD not in logged
     assert "request ids ['<redacted:bearer>']\n" in logged
 
 
@@ -493,8 +493,32 @@ def test_a_request_no_thread_could_be_started_for_is_refused_and_gives_its_place
     monkeypatch.setattr(threading.Thread, "start", mock.Mock(side_effect=RuntimeError("can't start new thread")))
     status, refused = server.post("open", {"jsonrpc": "2.0", "id": 9, "method": "tools/call"})
     assert (status, refused["error"]["code"], refused["id"]) == (503, -32000, 9)
-    assert "could not start a thread" in refused["error"]["message"]
+    assert refused["error"]["message"] == "the server could not start a thread for this request: send it again"
     assert (server.ran, stream.owed) == ([], 0)
+
+
+def test_a_request_runs_in_a_daemon_thread_that_a_thread_dump_names() -> None:
+    stream = tsse.ThreadStream()
+    assert stream.reserve()
+    worker = tsse.run_apart(stream, lambda msg: answer(msg["id"]), {"id": 1, "method": "ping"}, mock.Mock())
+    assert worker is not None
+    worker.join(5)
+    # A daemon: a tool that never returns must not keep the server from exiting.
+    assert (worker.daemon, worker.name) == (True, "mcp-sse-request")
+    assert stream.queue.get_nowait() == answer(1)
+
+
+def test_a_get_of_a_path_the_server_does_not_have_is_404(server: Server) -> None:
+    out = io.BytesIO()
+    server.handler("/no-such-path", out).do_GET()
+    assert out.getvalue().split()[1] == b"404"
+
+
+def test_a_stream_is_kept_under_its_session_with_the_time_it_was_made(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(standalone_http, "now_ms", lambda: 1234)
+    _, session = server.open_stream(Sink(ends_after=10))
+    assert list(SESSIONS) == [session]
+    assert (set(SESSIONS[session]), SESSIONS[session]["created"]) == ({"created", "sse"}, 1234)
 
 
 class Shut:
