@@ -52,7 +52,10 @@ def sequence_path_item(title_guard: str, title_conflict: str) -> dict:
         "responses": {
             "200": {"description": "Every step ran, and everything still held was released"},
             "400": _refusal("A step is malformed or over a limit, require_active_title is missing, "
-                            "or the body is not an object", _BAD_REQUEST),
+                            "or the body is not an object. Also returned, with error `step_refused`, when a "
+                            "step asks for what the platform cannot carry out and that is known only when the "
+                            "step is reached (a `move_to` to a point on no screen): the steps before it ran, "
+                            "as `steps_done` says. " + _RELEASE, _BAD_REQUEST),
             "403": _refusal("Desktop control was paused or revoked during the run. " + _RELEASE),
             "409": _refusal(title_conflict + ". " + _RELEASE + " Also returned, with error "
                             "`sequence_in_progress` and nothing sent, while another sequence is still running: "

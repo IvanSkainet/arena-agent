@@ -236,6 +236,20 @@ def test_a_host_that_fell_behind_is_a_500_and_says_so(driver, monkeypatch):
     assert {"is_error": True, "count_request": False} in recorded
 
 
+@pytest.mark.usefixtures("driver")
+def test_a_step_the_platform_cannot_carry_out_is_a_400_and_says_so(monkeypatch):
+    """#727: a `move_to` to a point on no screen is the caller's mistake, not a failure of the system."""
+    def refused(*_plan):
+        return {"ok": False, "error": "step_refused", "message": "the point (3060, 50) is on no screen", "steps_done": 1}
+
+    monkeypatch.setattr(input_sequence_handler, "run_sequence", refused)
+    ctx, recorded = handler_ctx()
+    status, body = post(ctx, {"require_active_title": "game", "steps": [{"do": "tap", "key": "w"}]})
+    assert status == 400
+    assert (body["error"], body["steps_done"]) == ("step_refused", 1)
+    assert {"is_error": True, "count_request": False} in recorded
+
+
 def test_the_route_is_registered_and_guarded_on_a_running_bridge(tmp_path: Path):
     """Through the real application: auth first, then the window guard or the honest 501."""
     token = secrets.token_hex(8)
