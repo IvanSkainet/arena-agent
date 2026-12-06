@@ -38,7 +38,7 @@ class SseStream:
 
     def reserve(self) -> bool:
         """Take a place for one more request, or say there is none."""
-        if self.owed >= BACKLOG:
+        if self.owed > BACKLOG:
             return False
         self.owed += 1
         return True

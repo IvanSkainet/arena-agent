@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -38,11 +39,28 @@ class Sink:
         self.wrote.append(data)
 
 
+async def settled(problems: list[Any]) -> None:
+    """After a pump has ended: it left no task running and abandoned none on the way."""
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert [task for task in asyncio.all_tasks() if task is not asyncio.current_task()] == []
+    assert problems == []
+
+
+def watched() -> list[Any]:
+    """What the event loop complains of from now on, a task destroyed while pending among it."""
+    problems: list[Any] = []
+    asyncio.get_running_loop().set_exception_handler(lambda loop, context: problems.append(context["message"]))
+    return problems
+
+
 def run_pump(stream: sse.SseStream, sink: Sink, keepalive_s: float = 0.01) -> None:
     """The pump until its reader goes away."""
     async def scenario() -> None:
+        problems = watched()
         with pytest.raises(ConnectionResetError):
             await sse.pump(stream, sink.write, keepalive_s)
+        await settled(problems)
     asyncio.run(scenario())
 
 
@@ -78,12 +96,14 @@ def test_a_quiet_stream_gets_keepalives_and_the_answer_after_them_is_not_lost() 
     sink = Sink(ends_after=3)
 
     async def scenario() -> None:
+        problems = watched()
         pump = asyncio.ensure_future(sse.pump(stream, sink.write, 0.01))
-        while len(sink.wrote) < 2:
-            await asyncio.sleep(0.005)
+        await until(sink, 2)
         stream.queue.put_nowait(answer(7))
         with pytest.raises(ConnectionResetError):
             await pump
+        gc.collect()
+        await settled(problems)
     asyncio.run(scenario())
     assert sink.wrote[:2] == [b": keepalive\n\n", b": keepalive\n\n"]
     assert sink.wrote[2] == sse.frame(answer(7))
@@ -119,7 +139,8 @@ def test_a_getter_still_waiting_is_cancelled_when_the_pump_is_stopped() -> None:
         await asyncio.sleep(0)
         sse._stop_waiting(stream, waiting)
         sse._stop_waiting(stream, None)
-        await asyncio.gather(waiting, return_exceptions=True)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         return waiting.cancelled() and stream.queue.empty()
     assert asyncio.run(scenario())
 
@@ -217,8 +238,9 @@ class Bridge:
         self.gate = threading.Event()
         self.gate.set()
         self.log = mock.Mock()
+        self.denied: web.Response | None = None
         self.handlers = make_mcp_handlers(McpHandlerContext(
-            require_auth=lambda request: None, record_request=lambda *a, **k: None,
+            require_auth=lambda request: self.denied, record_request=lambda *a, **k: None,
             cors_json_response=lambda body, status=200: web.json_response(body, status=status),
             handle_rpc=self.rpc, log_error=self.log, executor=executor))
 
@@ -243,11 +265,12 @@ class Bridge:
         writer.drain = mock.AsyncMock()
         return asyncio.ensure_future(self.handlers.sse(make_mocked_request("GET", "/sse", app=self.app, writer=writer)))
 
-    async def session(self) -> str:
-        """The id of the one open session, once the stream has registered it."""
-        while not self.app[APP_MCP_SESSIONS]:
-            await asyncio.sleep(0.005)
-        return next(iter(self.app[APP_MCP_SESSIONS]))
+    async def session(self, sink: Sink) -> str:
+        """The id of the session that stream named in its first event."""
+        await until(sink, 1)
+        head, _, session = sink.wrote[0].decode().partition("event: endpoint\ndata: /messages?session_id=")
+        assert head == "" and session.endswith("\n\n"), sink.wrote[0]
+        return session.strip()
 
 
 def with_bridge(scenario: Any) -> Any:
@@ -275,7 +298,7 @@ def test_requests_posted_to_the_path_the_stream_names_are_answered_on_the_stream
     async def scenario(bridge: Bridge) -> None:
         sink = Sink(ends_after=3)
         stream = bridge.open_stream(sink)
-        session = await bridge.session()
+        session = await bridge.session(sink)
         assert sink.wrote == [f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode()]
         for rid, method in ((1, "initialize"), (2, "tools/call")):
             posted = await bridge.post(session, {"jsonrpc": "2.0", "id": rid, "method": method})
@@ -295,7 +318,7 @@ def test_the_post_is_answered_before_the_tool_has_finished() -> None:
     async def scenario(bridge: Bridge) -> None:
         sink = Sink(ends_after=9)
         stream = bridge.open_stream(sink)
-        session = await bridge.session()
+        session = await bridge.session(sink)
         bridge.gate.clear()
         posted = await bridge.post(session, {"jsonrpc": "2.0", "id": 1, "method": "tools/call"})
         assert posted.status == 202
@@ -330,4 +353,50 @@ def test_a_session_of_the_streamable_transport_is_not_a_stream_to_answer_on() ->
         bridge.app[APP_MCP_SESSIONS]["made-by-initialize"] = {"created": 0}
         posted = await bridge.post("made-by-initialize", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         assert posted.status == 404 and bridge.ran == []
+    with_bridge(scenario)
+
+
+def test_an_answer_goes_on_the_stream_of_the_session_it_was_posted_for() -> None:
+    async def scenario(bridge: Bridge) -> None:
+        first, second = Sink(ends_after=9), Sink(ends_after=9)
+        streams = [bridge.open_stream(first), bridge.open_stream(second)]
+        sessions = [await bridge.session(first), await bridge.session(second)]
+        assert sessions[0] != sessions[1]
+        await bridge.post(sessions[1], {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        await until(second, 2)
+        await bridge.post(sessions[0], {"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        await until(first, 2)
+        assert (first.wrote[1:], second.wrote[1:]) == ([sse.frame(answer(2, "ping"))], [sse.frame(answer(1, "ping"))])
+        for stream in streams:
+            stream.cancel()
+        await asyncio.gather(*streams, return_exceptions=True)
+    with_bridge(scenario)
+
+
+@pytest.mark.parametrize(("owed", "body", "told"), [
+    (0, [1, 2], (400, -32600, None)),
+    (sse.BACKLOG, {"jsonrpc": "2.0", "id": 6, "method": "tools/call"}, (503, -32000, 6)),
+])
+def test_a_post_an_open_stream_cannot_take_is_refused_and_nothing_runs(owed: int, body: Any, told: tuple) -> None:
+    async def scenario(bridge: Bridge) -> None:
+        stream = sse.SseStream()
+        stream.owed = owed
+        bridge.app[APP_MCP_SESSIONS]["open"] = {"created": 0, "sse": stream}
+        posted = await bridge.post("open", body)
+        refused = json.loads(posted.body)
+        assert (posted.status, refused["error"]["code"], refused.get("id")) == told
+        await asyncio.sleep(0.01)
+        assert bridge.ran == [] and stream.owed == owed and stream.queue.empty()
+    with_bridge(scenario)
+
+
+def test_a_post_without_the_token_is_turned_away_before_it_is_read() -> None:
+    async def scenario(bridge: Bridge) -> None:
+        stream = sse.SseStream()
+        bridge.app[APP_MCP_SESSIONS]["open"] = {"created": 0, "sse": stream}
+        bridge.denied = web.json_response({"error": "unauthorized"}, status=401)
+        posted = await bridge.post("open", {"jsonrpc": "2.0", "id": 1, "method": "tools/call"})
+        await asyncio.sleep(0.01)
+        assert posted.status == 401
+        assert bridge.ran == [] and stream.owed == 0 and stream.queue.empty()
     with_bridge(scenario)

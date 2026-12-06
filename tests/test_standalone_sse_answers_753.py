@@ -35,13 +35,32 @@ class Sink:
             self.grew.notify_all()
 
     def flush(self) -> None:
-        """Nothing is buffered."""
+        """Nothing is buffered here; `Wire` buffers."""
 
     def until(self, count: int) -> list[bytes]:
         """What was written, once it is that much."""
         with self.grew:
             assert self.grew.wait_for(lambda: len(self.wrote) >= count, timeout=5), self.wrote
             return list(self.wrote)
+
+
+class Wire:
+    """The `wfile` of a connection: what is written reaches the sink when it is flushed, as with a socket file."""
+
+    def __init__(self, sink: Sink) -> None:
+        """Start with nothing held."""
+        self.sink = sink
+        self.held = b""
+
+    def write(self, data: bytes) -> None:
+        """Hold the bytes."""
+        self.held += data
+
+    def flush(self) -> None:
+        """Send what is held, as one piece."""
+        data, self.held = self.held, b""
+        if data:
+            self.sink.write(data)
 
 
 def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
@@ -70,7 +89,7 @@ def test_a_quiet_stream_gets_a_keepalive_and_the_answer_after_it() -> None:
     stream = tsse.ThreadStream()
     stream.reserve()
     sink = Sink(ends_after=2)
-    pump = threading.Thread(target=pumped, args=(stream, sink))
+    pump = threading.Thread(target=pumped, args=(stream, sink), daemon=True)
     pump.start()
     assert sink.until(1) == [b": keepalive\n\n"]
     stream.queue.put(answer(7))
@@ -141,6 +160,7 @@ class Server:
         """Put the recording RPC layer in."""
         self.ran: list[str] = []
         self.streams: list[tuple[threading.Thread, Sink, tsse.ThreadStream]] = []
+        self.raised: list[BaseException] = []
         self.gate = threading.Event()
         self.gate.set()
         monkeypatch.setattr(standalone_http, "handle_rpc", self.rpc)
@@ -171,16 +191,23 @@ class Server:
         head, _, rest = out.getvalue().partition(b"\r\n\r\n")
         return int(head.split()[1]), json.loads(rest) if rest else None
 
+    def serve_stream(self, sink: Sink) -> None:
+        """`GET /sse` to its end; what it raised is kept."""
+        try:
+            self.handler("/sse", Wire(sink)).do_GET()
+        except BaseException as exc:  # noqa: BLE001 -- the test asserts there was none
+            self.raised.append(exc)
+
     def open_stream(self, sink: Sink) -> tuple[threading.Thread, str]:
         """`GET /sse` writing into the sink, in its own thread; the session it named."""
-        stream = threading.Thread(target=self.handler("/sse", sink).do_GET, daemon=True)
+        stream = threading.Thread(target=self.serve_stream, args=(sink,), daemon=True)
         stream.start()
-        named = b"".join(sink.until(1))
-        while b"session_id=" not in named:
-            named = b"".join(sink.until(len(sink.wrote) + 1))
-        session = named.split(b"session_id=")[1].split(b"\n")[0].decode()
-        self.streams.append((stream, sink, SESSIONS[session]["sse"]))
-        return stream, session
+        # The headers and the endpoint event leave together, at the first flush.
+        named = sink.until(1)[0].decode().partition("\r\n\r\n")[2]
+        head, _, session = named.partition("event: endpoint\ndata: /messages?session_id=")
+        assert head == "" and session.endswith("\n\n"), named
+        self.streams.append((stream, sink, SESSIONS[session.strip()]["sse"]))
+        return stream, session.strip()
 
     def close(self) -> None:
         """End every stream that is still open, so no thread outlives the test."""
@@ -191,6 +218,7 @@ class Server:
             thread.join(5)
             assert not thread.is_alive()
         SESSIONS.clear()
+        assert self.raised == []
 
 
 @pytest.fixture
@@ -254,3 +282,14 @@ def test_a_stream_that_owes_its_backlog_refuses_the_next_request(server: Server)
     status, refused = server.post("full", {"jsonrpc": "2.0", "id": 8, "method": "tools/call"})
     assert (status, refused["error"]["code"], refused["id"]) == (503, -32000, 8)
     assert server.ran == [] and stream.owed == BACKLOG
+
+
+def test_an_answer_goes_on_the_stream_of_the_session_it_was_posted_for(server: Server) -> None:
+    first, second = Sink(ends_after=10), Sink(ends_after=10)
+    sessions = [server.open_stream(first)[1], server.open_stream(second)[1]]
+    assert sessions[0] != sessions[1]
+    assert server.post(sessions[1], {"jsonrpc": "2.0", "id": 1, "method": "ping"}) == (202, None)
+    second.until(2)
+    assert server.post(sessions[0], {"jsonrpc": "2.0", "id": 2, "method": "ping"}) == (202, None)
+    first.until(2)
+    assert (frames(first), frames(second)) == ([frame(answer(2, "ping"))], [frame(answer(1, "ping"))])
