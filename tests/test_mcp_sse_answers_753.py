@@ -126,6 +126,11 @@ def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": rid, "result": {"text": text}}
 
 
+# An id is the caller's text, and a caller can put a credential in it.
+SECRET = "ABCDEFGH" * 3
+SECRET_ID = "Bearer " + SECRET
+
+
 def test_an_answer_is_one_message_event_and_frees_its_place() -> None:
     stream = sse.SseStream()
     assert stream.reserve()
@@ -279,10 +284,15 @@ def test_a_request_that_raises_is_answered_with_the_error_on_the_stream() -> Non
     assert stream.queue.get_nowait() == {"jsonrpc": "2.0", "id": "a", "error": {"code": -32603, "message": "LookupError: no such thing"}}
 
 
-def test_a_notification_puts_nothing_on_the_stream_and_frees_its_place() -> None:
+@pytest.mark.parametrize("msg", [
+    {"method": "notifications/initialized"},
+    # The RPC layer returns nothing for this method with an id as well, and "nothing" is not a frame to write.
+    {"id": 5, "method": "notifications/initialized"},
+])
+def test_a_message_the_rpc_layer_has_no_answer_for_puts_nothing_on_the_stream_and_frees_its_place(msg: dict[str, Any]) -> None:
     stream = sse.SseStream()
 
-    log = on_stream(stream, mock.AsyncMock(return_value=None), {"method": "notifications/initialized"})
+    log = on_stream(stream, mock.AsyncMock(return_value=None), msg)
     assert stream.queue.empty()
     assert stream.owed == 0
     log.assert_not_called()
@@ -497,6 +507,19 @@ def test_requests_posted_to_the_path_the_stream_names_are_answered_on_the_stream
     with_bridge(scenario)
 
 
+def test_the_ids_of_unsent_answers_are_logged_without_a_credential_a_client_put_in_one() -> None:
+    async def scenario(bridge: Bridge) -> None:
+        sink = Sink(ends_after=1)
+        stream = bridge.open_stream(sink)
+        session = await bridge.session(sink)
+        bridge.app[APP_MCP_SESSIONS][session]["sse"].queue.put_nowait(answer(SECRET_ID))
+        await stream
+        assert "1 answers unsent" in said(bridge.log)
+        assert SECRET not in said(bridge.log)
+        assert "<redacted:bearer>" in said(bridge.log)
+    with_bridge(scenario)
+
+
 def test_the_post_is_answered_before_the_tool_has_finished() -> None:
     async def scenario(bridge: Bridge) -> None:
         sink = Sink(ends_after=9)
@@ -527,7 +550,7 @@ def test_a_post_that_has_no_stream_to_answer_on_is_refused_and_nothing_runs(sess
         bridge.app[APP_MCP_SESSIONS]["made-by-initialize"] = {"created": 0}
         posted = await bridge.post(session, body)
         refused = json.loads(posted.body)
-        assert (posted.status, refused["error"]["code"], refused.get("id")) == told
+        assert (posted.status, refused["error"]["code"], refused["id"]) == told
         assert bridge.nothing_was_started()
     with_bridge(scenario)
 
@@ -569,7 +592,7 @@ def test_a_post_an_open_stream_cannot_take_is_refused_and_nothing_runs(owed: int
         bridge.app[APP_MCP_SESSIONS]["open"] = {"created": 0, "sse": stream}
         posted = await bridge.post("open", body)
         refused = json.loads(posted.body)
-        assert (posted.status, refused["error"]["code"], refused.get("id")) == told
+        assert (posted.status, refused["error"]["code"], refused["id"]) == told
         assert bridge.nothing_was_started()
         assert stream.owed == owed
         assert stream.queue.empty()

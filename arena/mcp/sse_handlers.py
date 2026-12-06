@@ -73,7 +73,7 @@ async def _post_message(ctx: McpHandlerContext, request: web.Request) -> web.Res
     # Whatever else the body could not be read as, the answer is the parse error, as it was before (#753).
     except Exception:  # pylint: disable=broad-exception-caught
         ctx.record_request(is_error=True, count_request=False)
-        return ctx.cors_json_response({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}, status=400)
+        return ctx.cors_json_response(refusal(None, -32700, "Parse error"), status=400)
     session = request.app[APP_MCP_SESSIONS].get(request.query.get("session_id", "")) or {}
     stream: SseStream | None = session.get("sse")
     status, refused = sse_refusal(msg, stream)

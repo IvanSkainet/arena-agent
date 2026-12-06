@@ -75,6 +75,11 @@ def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": rid, "result": {"text": text}}
 
 
+# An id is the caller's text, and a caller can put a credential in it.
+SECRET = "ABCDEFGH" * 3
+SECRET_ID = "Bearer " + SECRET
+
+
 class Hasty(queue.Queue):
     """The queue of a stream whose keepalive interval passes at once when no answer is ready."""
 
@@ -210,9 +215,14 @@ def test_a_request_that_raises_is_answered_with_the_error_on_the_stream() -> Non
     assert stream.queue.get_nowait() == {"jsonrpc": "2.0", "id": "a", "error": {"code": -32603, "message": "LookupError: no such thing"}}
 
 
-def test_a_notification_puts_nothing_on_the_stream_and_frees_its_place() -> None:
+@pytest.mark.parametrize("msg", [
+    {"method": "notifications/initialized"},
+    # The RPC layer returns nothing for this method with an id as well, and "nothing" is not a frame to write.
+    {"id": 5, "method": "notifications/initialized"},
+])
+def test_a_message_the_rpc_layer_has_no_answer_for_puts_nothing_on_the_stream_and_frees_its_place(msg: dict[str, Any]) -> None:
     stream = tsse.ThreadStream()
-    assert on_stream(stream, lambda msg: None, {"method": "notifications/initialized"}) == []
+    assert on_stream(stream, lambda msg: None, msg) == []
     assert stream.queue.empty()
     assert stream.owed == 0
 
@@ -389,6 +399,19 @@ def test_requests_posted_to_the_path_the_stream_names_are_answered_on_the_stream
     assert "request ids [3]\n" in logged
 
 
+def test_the_ids_of_unsent_answers_are_logged_without_a_credential_a_client_put_in_one(server: Server, capsys: pytest.CaptureFixture) -> None:
+    sink = Sink(ends_after=10)
+    stream, session = server.open_stream(sink)
+    sink.ends_after = 0
+    SESSIONS[session]["sse"].queue.put(answer(SECRET_ID))
+    stream.join(5)
+    assert not stream.is_alive()
+    logged = capsys.readouterr().err
+    assert "1 answers unsent" in logged
+    assert SECRET not in logged
+    assert "request ids ['<redacted:bearer>']\n" in logged
+
+
 def test_the_post_is_answered_before_the_tool_has_finished(server: Server) -> None:
     sink = Sink(ends_after=10)
     _, session = server.open_stream(sink)
@@ -411,7 +434,7 @@ def test_the_post_is_answered_before_the_tool_has_finished(server: Server) -> No
 def test_a_post_that_has_no_stream_to_answer_on_is_refused_and_nothing_runs(server: Server, session: str, body: Any, told: tuple) -> None:
     SESSIONS["made-by-initialize"] = {"created": 0, "queue": []}
     status, refused = server.post(session, body)
-    assert told == (status, refused["error"]["code"], refused.get("id"))
+    assert told == (status, refused["error"]["code"], refused["id"])
     assert (server.ran, server.started.call_count) == ([], 0)
 
 
