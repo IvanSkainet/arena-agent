@@ -94,20 +94,27 @@ def test_a_frame_is_ascii_and_one_data_line_whatever_the_answer_holds(value: str
 def test_a_quiet_stream_gets_keepalives_and_the_answer_after_them_is_not_lost() -> None:
     stream = sse.SseStream()
     stream.reserve()
-    sink = Sink(ends_after=3)
+    sink = Sink(ends_after=10_000)
 
     async def scenario() -> None:
         problems = watched()
         pump = asyncio.ensure_future(sse.pump(stream, sink.write, 0.01))
         await until(sink, 2)
         stream.queue.put_nowait(answer(7))
+        # How many keepalives pass before the answer is the timer's business, not the test's.
+        for _ in range(400):
+            if sse.frame(answer(7)) in sink.wrote:
+                break
+            await asyncio.sleep(0.005)
+        sink.ends_after = 0
         with pytest.raises(ConnectionResetError):
-            await pump
+            await asyncio.wait_for(pump, 5)
         gc.collect()
         await settled(problems)
     asyncio.run(scenario())
-    assert sink.wrote[:2] == [b": keepalive\n\n", b": keepalive\n\n"]
-    assert sink.wrote[2] == sse.frame(answer(7))
+    at = sink.wrote.index(sse.frame(answer(7)))
+    assert at >= 2 and set(sink.wrote[:at]) == {b": keepalive\n\n"}
+    assert set(sink.wrote[at + 1:]) <= {b": keepalive\n\n"}
     assert stream.owed == 0
 
 

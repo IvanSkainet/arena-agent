@@ -68,8 +68,8 @@ def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": rid, "result": {"text": text}}
 
 
-def pumped(stream: tsse.ThreadStream, sink: Sink) -> None:
-    """The pump until its reader goes away; in a thread, so that a pump that never ends fails the test."""
+def pumping(stream: tsse.ThreadStream, sink: Sink) -> tuple[threading.Thread, list[str]]:
+    """The pump in a thread, so that one that never ends fails the test; and how it ended."""
     ended: list[str] = []
 
     def run() -> None:
@@ -79,6 +79,12 @@ def pumped(stream: tsse.ThreadStream, sink: Sink) -> None:
             ended.append("the reader went away")
     pump = threading.Thread(target=run, daemon=True)
     pump.start()
+    return pump, ended
+
+
+def pumped(stream: tsse.ThreadStream, sink: Sink) -> None:
+    """The pump until its reader goes away."""
+    pump, ended = pumping(stream, sink)
     pump.join(5)
     assert ended == ["the reader went away"]
 
@@ -97,13 +103,18 @@ def test_an_answer_is_one_message_event_and_frees_its_place() -> None:
 def test_a_quiet_stream_gets_a_keepalive_and_the_answer_after_it() -> None:
     stream = tsse.ThreadStream()
     stream.reserve()
-    sink = Sink(ends_after=2)
-    pump = threading.Thread(target=pumped, args=(stream, sink), daemon=True)
-    pump.start()
-    assert sink.until(1) == [b": keepalive\n\n"]
+    sink = Sink(ends_after=10_000)
+    pump, ended = pumping(stream, sink)
+    assert sink.until(1)[0] == b": keepalive\n\n"
     stream.queue.put(answer(7))
+    # How many keepalives pass before the answer is the timer's business, not the test's.
+    with sink.grew:
+        assert sink.grew.wait_for(lambda: frame(answer(7)) in sink.wrote, timeout=5), sink.wrote
+    sink.ends_after = 0
     pump.join(5)
-    assert sink.wrote[1] == frame(answer(7)) and stream.owed == 0
+    assert ended == ["the reader went away"]
+    assert set(sink.wrote) == {b": keepalive\n\n", frame(answer(7))} and sink.wrote.count(frame(answer(7))) == 1
+    assert stream.owed == 0
 
 
 def test_answers_a_closed_stream_still_held_are_named() -> None:
