@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from arena.mcp.sse_transport import sse_refusal
+from arena.mcp.sse_transport import refusal, said, sse_refusal
 from arena.mcp.standalone_common import (
     SESSIONS,
     SLOCK,
@@ -23,6 +23,12 @@ from arena.mcp.standalone_sse import ThreadStream, pump, run_apart, undelivered
 # arena.mcp.standalone_tools. Until v4.155.0 this module referenced it unbound, so the code path
 # below raised AttributeError at runtime. Found while replacing star imports.
 from arena.mcp.standalone_tools import TOOLS
+
+
+def _log(text: str) -> None:
+    """One line on stderr, where this server logs."""
+    sys.stderr.write(text + "\n")
+
 
 ALLOWED_ORIGINS = {"http://localhost", "http://127.0.0.1", os.getenv("ARENA_BRIDGE_URL", ""), "null", ""}
 
@@ -52,7 +58,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
 
     def _json(self, obj, code=200, extra=None):
-        body = json.dumps(obj, ensure_ascii=False).encode()
+        # An id that is half a surrogate pair comes back in the answer and is not UTF-8.
+        # Written as its JSON escape it is the same value, and the answer is sent.
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8", "backslashreplace")
         self.send_response(code)
         self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -89,23 +97,26 @@ class H(BaseHTTPRequestHandler):
         stream = ThreadStream()
         with SLOCK:
             SESSIONS[session] = {"created": now_ms(), "sse": stream}
-        self.send_response(200)
-        self._cors()
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
+        # From here on the session is taken away again whatever fails, the headers included:
+        # a session left behind without a reader accepts requests nobody is answered for.
         try:
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
             self._stream_write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
             pump(stream, self._stream_write)
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
+            stream.close()
             with SLOCK:
                 SESSIONS.pop(session, None)
             lost = undelivered(stream)
             if lost:
-                sys.stderr.write(f"MCP SSE: the stream closed with {len(lost)} answers unsent, request ids {lost!r}\n")
+                _log(f"MCP SSE: the stream closed with {len(lost)} answers unsent, request ids {said(lost)}")
 
     def _post_message(self, msg: Any) -> None:
         """`POST /messages`: 202 at once; the request runs in its own thread and is answered on the stream (#753)."""
@@ -118,7 +129,9 @@ class H(BaseHTTPRequestHandler):
             # Before anything runs: a tool run whose answer has nowhere to go is run for nothing.
             self._json(refused, status)
             return
-        run_apart(stream, handle_rpc, msg, sys.stderr.write)
+        if run_apart(stream, handle_rpc, msg, _log) is None:
+            self._json(refusal(msg, -32000, "the server could not start a thread for this request: send it again"), 503)
+            return
         self.send_response(202)
         self._cors()
         self.end_headers()

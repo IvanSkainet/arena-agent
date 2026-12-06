@@ -12,9 +12,14 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Protocol
 
-__all__ = ["BACKLOG", "KEEPALIVE_S", "SseStream", "answer_on_stream", "frame", "pump", "refusal", "sse_refusal", "undelivered"]
+from arena.observability.redact import redact_string
+
+__all__ = [
+    "BACKLOG", "ID_MAX", "KEEPALIVE_S", "SseStream", "answer_on_stream", "frame", "named", "pump",
+    "refusal", "said", "settle", "sse_refusal", "undelivered", "written",
+]
 
 #: Requests a stream may have accepted and not yet written the answer of.
 #: Past it a POST is refused before anything runs: a reader that stopped
@@ -22,8 +27,25 @@ __all__ = ["BACKLOG", "KEEPALIVE_S", "SseStream", "answer_on_stream", "frame", "
 BACKLOG = 64
 #: A comment line this often keeps a quiet stream from being cut as idle.
 KEEPALIVE_S = 15.0
+#: The longest request id, in characters. The id comes back in the answer, and an
+#: answer waits on the queue of a stream nobody reads: without a limit the caller
+#: decides how much the server keeps.
+ID_MAX = 256
+_SAID_MAX = 80
+_NO_STREAM = "no open SSE stream for this session_id: open GET /sse and post to the path it names"
 
 Rpc = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]]
+Wait = Callable[..., Awaitable[tuple[set[Any], set[Any]]]]
+
+
+class Stream(Protocol):
+    """What the stream of either transport does for a request that was accepted."""
+
+    def publish(self, answer: dict[str, Any]) -> bool:
+        """Queue the answer for the reader, or say the reader is gone."""
+
+    def release(self) -> None:
+        """Give a place back."""
 
 
 class SseStream:
@@ -37,8 +59,8 @@ class SseStream:
         self.tasks: set[asyncio.Task[None]] = set()
 
     def reserve(self) -> bool:
-        """Take a place for one more request, or say there is none."""
-        if self.owed >= BACKLOG:
+        """Take a place for one more request, or say there is none: the stream is closed or owes its backlog."""
+        if not self.open or self.owed >= BACKLOG:
             return False
         self.owed += 1
         return True
@@ -46,6 +68,17 @@ class SseStream:
     def release(self) -> None:
         """Give a place back: the answer was written, or there is none to write."""
         self.owed -= 1
+
+    def publish(self, answer: dict[str, Any]) -> bool:
+        """Queue the answer for the reader, or say the reader is gone."""
+        if not self.open:
+            return False
+        self.queue.put_nowait(answer)
+        return True
+
+    def close(self) -> None:
+        """No reader any more: nothing is accepted and nothing is queued from here on."""
+        self.open = False
 
 
 def frame(answer: dict[str, Any]) -> bytes:
@@ -56,46 +89,88 @@ def frame(answer: dict[str, Any]) -> bytes:
     return b"event: message\ndata: " + json.dumps(answer, ensure_ascii=True).encode("ascii") + b"\n\n"
 
 
+def written(answer: dict[str, Any]) -> bytes:
+    """The frame of an answer; of an error with the same id when the answer is not JSON."""
+    # A tool can return what `json` cannot write. Raised in the pump that would
+    # look like a lost connection and end the stream for every answer after it.
+    try:
+        return frame(answer)
+    except (TypeError, ValueError, RecursionError) as exc:
+        return frame(refusal(answer, -32603, f"the answer could not be written as JSON: {type(exc).__name__}"))
+
+
+def _id_ok(rid: Any) -> bool:
+    """JSON-RPC: an id is a string, a number or null. Here a string also has a longest length."""
+    if isinstance(rid, str):
+        return len(rid) <= ID_MAX
+    return rid is None or _is_number(rid)
+
+
+def _is_number(rid: Any) -> bool:
+    """A JSON number. `True` and `False` are `int` to Python and are not numbers to JSON."""
+    return isinstance(rid, (int, float)) and not isinstance(rid, bool)
+
+
 def refusal(msg: Any, code: int, text: str) -> dict[str, Any]:
     """The JSON-RPC error for a message that was not run."""
     rid = msg.get("id") if isinstance(msg, dict) else None
-    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": text}}
+    return {"jsonrpc": "2.0", "id": rid if _id_ok(rid) else None, "error": {"code": code, "message": text}}
 
 
-def sse_refusal(msg: Any, stream: SseStream | None) -> tuple[int, dict[str, Any] | None]:
+def named(msg: dict[str, Any]) -> str:
+    """The id and the method of a request for a log line: one line, short, and no credential in it."""
+    # Both are the caller's text. `repr` keeps a line break from starting a
+    # forged log line; the redactor takes out what looks like a token.
+    rid, method = (redact_string(repr(msg.get(key)))[:_SAID_MAX] for key in ("id", "method"))
+    return f"id {rid} ({method})"
+
+
+def said(ids: list[Any]) -> str:
+    """The ids of lost answers for a log line, under the same rules as `named`."""
+    return redact_string(repr(ids))[:_SAID_MAX * 8]
+
+
+def sse_refusal(msg: Any, stream: Any) -> tuple[int, dict[str, Any] | None]:
     """The HTTP status and the JSON-RPC error for a message that will not be run, or `(0, None)`."""
-    # A message that is not refused has taken its place on the stream.
+    # A message that is not refused has taken its place on the stream. Whether the
+    # stream is open is asked inside `reserve`, in one step with taking the place:
+    # in the threaded server the stream can close between two separate questions.
     if not isinstance(msg, dict):
         return 400, refusal(msg, -32600, "Invalid Request: one JSON-RPC object per POST")
-    if stream is None or not stream.open:
-        return 404, refusal(msg, -32001, "no open SSE stream for this session_id: open GET /sse and post to the path it names")
-    if not stream.reserve():
+    if not _id_ok(msg.get("id")):
+        return 400, refusal(msg, -32600, f"Invalid Request: an id is a string of at most {ID_MAX} characters, a number or null")
+    if stream is None:
+        return 404, refusal(msg, -32001, _NO_STREAM)
+    if stream.reserve():
+        return 0, None
+    if stream.open:
         return 503, refusal(msg, -32000, f"the stream owes {BACKLOG} answers it has not been able to write: read it, then send again")
-    return 0, None
+    return 404, refusal(msg, -32001, _NO_STREAM)
 
 
-async def pump(stream: SseStream, write: Callable[[bytes], Awaitable[None]], keepalive_s: float = KEEPALIVE_S) -> None:
+async def pump(stream: SseStream, write: Callable[[bytes], Awaitable[None]], keepalive_s: float = KEEPALIVE_S, wait: Wait = asyncio.wait) -> None:
     """Write each answer as it arrives, and a keepalive when none did in time. Ends when `write` raises."""
+    # `wait` is `asyncio.wait`. A test passes its own, so that no test waits on a real timer.
     waiting: asyncio.Task[dict[str, Any]] | None = None
     try:
         while True:
             # One getter kept across keepalives. `wait_for` would cancel it at
             # each timeout, and a cancelled `Queue.get` can take an answer with it.
             waiting = waiting or asyncio.ensure_future(stream.queue.get())
-            done, _ = await asyncio.wait({waiting}, timeout=keepalive_s)
+            done, _ = await wait({waiting}, timeout=keepalive_s)
             if not done:
                 await write(b": keepalive\n\n")
                 continue
             answer, waiting = waiting.result(), None
             try:
-                await write(frame(answer))
+                await write(written(answer))
             except BaseException:
                 # Taken off the queue and not sent: back it goes, to be counted with the rest.
                 stream.queue.put_nowait(answer)
                 raise
             stream.release()
     finally:
-        stream.open = False
+        stream.close()
         _stop_waiting(stream, waiting)
 
 
@@ -123,13 +198,17 @@ async def answer_on_stream(stream: SseStream, rpc: Rpc, msg: dict[str, Any], log
     # Every failure, on purpose: the caller has a 202 and no other way to hear of it.
     except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
         answer = refusal(msg, -32603, f"{type(exc).__name__}: {exc}")
-    if answer is None:
-        # A notification: nothing to say.
+    settle(stream, msg, answer, log_error)
+
+
+def settle(stream: Stream, msg: dict[str, Any], answer: dict[str, Any] | None, log_error: Callable[..., Any]) -> None:
+    """What becomes of the answer to a request that has run: queued for the reader, or accounted for."""
+    if answer is None or "id" not in msg:
+        # A notification. JSON-RPC: it is not answered, whatever came of it.
         stream.release()
         return
-    if not stream.open:
-        # It ran, and the reader is gone. The 202 is long sent; the log is the only place left to say so.
-        stream.release()
-        log_error(f"MCP SSE: the answer to request id {msg.get('id')!r} ({msg.get('method')}) was not delivered: the stream had closed")
+    if stream.publish(answer):
         return
-    stream.queue.put_nowait(answer)
+    # It ran, and the reader is gone. The 202 is long sent; the log is the only place left to say so.
+    stream.release()
+    log_error(f"MCP SSE: the answer to request {named(msg)} was not delivered: the stream had closed")

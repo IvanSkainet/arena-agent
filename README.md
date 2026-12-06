@@ -27,8 +27,8 @@ One process · One port · REST + MCP + browser extension · Windows / Linux / m
 
 | Metric | Value |
 | --- | --- |
-| Runtime code | **126,855** lines across 895 files |
-| Test code | **151,763** lines across 752 files |
+| Runtime code | **126,981** lines across 895 files |
+| Test code | **152,212** lines across 752 files |
 | Test-to-code ratio | **1.20×** |
 | CI workflows | **18** |
 | Quality gates (ratchets) | **20** |
@@ -733,7 +733,7 @@ source. The full catalogue is in `arena/mcp/tool_registry.py`.
 
 For the MCP Streamable HTTP transport, calls go through `POST /mcp` with JSON body `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "<tool>", "arguments": {}}}`. Alternative transports are SSE (`GET /sse` with `POST /messages`) and WebSocket (`GET /ws`).
 
-Over SSE the first event of the stream names the path to post to. Each POST there is answered `202` at once and the JSON-RPC answer arrives on the stream as `event: message`. A POST for a `session_id` that has no open stream is `404` and runs nothing; a stream that owes 64 answers it has not been able to write refuses the next request with `503`.
+Over SSE the first event of the stream names the path to post to. A JSON-RPC request posted there is answered `202` at once, and its answer arrives on the stream as `event: message`. A notification (a message with no `id`) is answered `202` and nothing is written to the stream for it. What is refused is refused in the answer to the POST, and nothing runs: a body that is not JSON is `400` (`-32700`); a body that is not one JSON-RPC object, or whose `id` is not a string of at most 256 characters, a number or null, is `400` (`-32600`); a `session_id` that has no open stream is `404` (`-32001`); a stream that owes 64 answers it has not been able to write is `503` (`-32000`). On the bridge a tool call that takes longer than 210 seconds is answered on the stream with the same timeout error as `POST /mcp`. This transport is the one MCP deprecated in its 2025-03-26 revision; it is kept for clients that still use it.
 
 ---
 
