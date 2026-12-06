@@ -733,6 +733,8 @@ source. The full catalogue is in `arena/mcp/tool_registry.py`.
 
 For the MCP Streamable HTTP transport, calls go through `POST /mcp` with JSON body `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "<tool>", "arguments": {}}}`. Alternative transports are SSE (`GET /sse` with `POST /messages`) and WebSocket (`GET /ws`).
 
+Over SSE the first event of the stream names the path to post to. Each POST there is answered `202` at once and the JSON-RPC answer arrives on the stream as `event: message`. A POST for a `session_id` that has no open stream is `404` and runs nothing; a stream that owes 64 answers it has not been able to write refuses the next request with `503`.
+
 ---
 
 ## License

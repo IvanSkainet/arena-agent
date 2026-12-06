@@ -69,9 +69,18 @@ def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
 
 
 def pumped(stream: tsse.ThreadStream, sink: Sink) -> None:
-    """The pump until its reader goes away."""
-    with pytest.raises(BrokenPipeError):
-        tsse.pump(stream, sink.write, 0.01)
+    """The pump until its reader goes away; in a thread, so that a pump that never ends fails the test."""
+    ended: list[str] = []
+
+    def run() -> None:
+        try:
+            tsse.pump(stream, sink.write, 0.01)
+        except BrokenPipeError:
+            ended.append("the reader went away")
+    pump = threading.Thread(target=run, daemon=True)
+    pump.start()
+    pump.join(5)
+    assert ended == ["the reader went away"]
 
 
 def test_an_answer_is_one_message_event_and_frees_its_place() -> None:
@@ -221,8 +230,8 @@ class Server:
         assert self.raised == []
 
 
-@pytest.fixture
-def server(monkeypatch: pytest.MonkeyPatch) -> Any:
+@pytest.fixture(name="server")
+def _server(monkeypatch: pytest.MonkeyPatch) -> Any:
     """A server, and its sessions cleared after."""
     made = Server(monkeypatch)
     yield made

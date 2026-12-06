@@ -59,7 +59,8 @@ def run_pump(stream: sse.SseStream, sink: Sink, keepalive_s: float = 0.01) -> No
     async def scenario() -> None:
         problems = watched()
         with pytest.raises(ConnectionResetError):
-            await sse.pump(stream, sink.write, keepalive_s)
+            # Bounded: a pump that never writes again must fail the test, not hold it.
+            await asyncio.wait_for(sse.pump(stream, sink.write, keepalive_s), 5)
         await settled(problems)
     asyncio.run(scenario())
 
