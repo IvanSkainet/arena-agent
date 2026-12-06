@@ -5,6 +5,7 @@ from pathlib import Path as _Path
 
 from arena.browser.navigation_policy import NavigationRejected, check_navigation
 from arena.clipped_output import clipped
+from arena.exec.request_shape import unusable_shell_command
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES as _BLOCKED_BASENAMES, _sensitivity_error
 from arena.home import agent_home
 from arena.mcp.exec_answer import exec_answer
@@ -20,7 +21,7 @@ from arena.mcp.standalone_common import (
     text_content,
     time,
 )
-from arena.mcp.tool_exec import bind_encoding, validated_encoding
+from arena.mcp.tool_exec import bind_encoding, on_windows, run_exec_command, validated_encoding
 from arena.mcp.tool_registry import MCP_TOOLS as TOOLS  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
 from arena.util import under_root as _under_root
 
@@ -95,12 +96,35 @@ def _tool_exec_echo(args: dict) -> dict:
     return text_content(str(args.get("text", "")))
 
 
+#: `cmd.exe /c` runs the first line and drops the rest without a word (#223), and this server has no script route.
+_ONE_LINE = "cmd.exe would run the first line only, and this server has no script tool: send one command line per call"
+
+
+def _unusable_cmd(cmd: object, windows: bool) -> str | None:
+    """Why `cmd` is not a command line this server can run, or None."""
+    if cmd and not isinstance(cmd, str):
+        # A number or a list was an error before the shell was reached, and stays one: as text it would be run.
+        return f"'cmd' must be a string, not {type(cmd).__name__}"
+    # `bash` runs every line, so a newline is refused only where the rest would be dropped.
+    return unusable_shell_command(cmd, when_empty="missing 'cmd' argument", newline=_ONE_LINE if windows else None)
+
+
 def _tool_exec_exec(args: dict) -> dict:
+    """Run a command line: through `cmd /d /s /c` on Windows, as the bridge's `exec.exec` does (#737), `bash -lc` elsewhere."""
+    # It was `bash -lc` on every system. On Windows that is another shell where there is one, and no shell where not.
+    cmd = args.get("cmd", "")
+    windows = on_windows()
+    unusable = _unusable_cmd(cmd, windows)
     # The catalogue is shared with the bridge and offers `encoding`: refused or honoured here too (#676).
     encoding, refused = validated_encoding(args.get("encoding"))
-    if refused:
-        return {"isError": True, "content": [{"type": "text", "text": refused}]}
-    return text_content(exec_answer(bind_encoding(run_sd, encoding), ["bash", "-lc", args["cmd"]], args.get("timeout", 60)))
+    error = f"ERROR: {unusable}" if unusable else refused
+    if error:
+        return {"isError": True, "content": [{"type": "text", "text": error}]}
+    timeout = args.get("timeout", 60)
+    if windows:
+        return run_exec_command(cmd, timeout, run_sd, encoding)
+    # As it was sent, not trimmed: a space at the end can be an escaped one.
+    return text_content(exec_answer(bind_encoding(run_sd, encoding), ["bash", "-lc", cmd], timeout))
 
 
 def _tool_fs_read(args: dict) -> dict:

@@ -74,7 +74,12 @@ def bind_encoding(
     return lambda target, timeout=60: runner(target, timeout=timeout, encoding=encoding)
 
 
-def _run_exec(
+def on_windows() -> bool:
+    """Whether a command line goes to `cmd.exe` here, and not to `bash`."""
+    return platform.system() == "Windows"
+
+
+def run_exec_command(
     cmd: object,
     timeout: Any,
     run_sd: Callable[..., tuple[int, str, str]],
@@ -82,7 +87,7 @@ def _run_exec(
 ) -> dict[str, Any]:
     """Execute a validated command via `cmd /d /s /c` on Windows or `bash -lc` on POSIX (#700)."""
     normalized = str(cmd).strip()
-    if platform.system() == "Windows":
+    if on_windows():
         win_cmd = win_cmd_runner_for(run_sd)
         if win_cmd is not None:
             return text_content(exec_answer(bind_encoding(win_cmd, encoding), normalized, timeout))
@@ -107,4 +112,4 @@ def handle_exec_tool(
     first_error = error or enc_error
     if first_error:
         return {"isError": True, "content": [{"type": "text", "text": first_error}]}
-    return _run_exec(cmd, args.get("timeout", 60), run_sd, encoding)
+    return run_exec_command(cmd, args.get("timeout", 60), run_sd, encoding)
