@@ -72,7 +72,8 @@ def answer(rid: Any, text: str = "ok") -> dict[str, Any]:
 
 def test_an_answer_is_one_message_event_and_frees_its_place() -> None:
     stream = sse.SseStream()
-    assert stream.reserve() and stream.reserve()
+    assert stream.reserve()
+    assert stream.reserve()
     stream.queue.put_nowait(answer(1))
     stream.queue.put_nowait(answer(2))
     sink = Sink(ends_after=2)
@@ -87,7 +88,9 @@ def test_an_answer_is_one_message_event_and_frees_its_place() -> None:
 def test_a_frame_is_ascii_and_one_data_line_whatever_the_answer_holds(value: str) -> None:
     data = sse.frame(answer(value, value))
     data.decode("ascii")
-    assert data.count(b"\n") == 3 and data.endswith(b"\n\n") and b"\r" not in data
+    assert data.count(b"\n") == 3
+    assert data.endswith(b"\n\n")
+    assert b"\r" not in data
     assert json.loads(data.split(b"data: ", 1)[1]) == answer(value, value)
 
 
@@ -113,7 +116,8 @@ def test_a_quiet_stream_gets_keepalives_and_the_answer_after_them_is_not_lost() 
         await settled(problems)
     asyncio.run(scenario())
     at = sink.wrote.index(sse.frame(answer(7)))
-    assert at >= 2 and set(sink.wrote[:at]) == {b": keepalive\n\n"}
+    assert at >= 2
+    assert set(sink.wrote[:at]) == {b": keepalive\n\n"}
     assert set(sink.wrote[at + 1:]) <= {b": keepalive\n\n"}
     assert stream.owed == 0
 
@@ -188,7 +192,8 @@ def test_a_notification_puts_nothing_on_the_stream_and_frees_its_place() -> None
     stream = sse.SseStream()
 
     log = on_stream(stream, mock.AsyncMock(return_value=None), {"method": "notifications/initialized"})
-    assert stream.queue.empty() and stream.owed == 0
+    assert stream.queue.empty()
+    assert stream.owed == 0
     log.assert_not_called()
 
 
@@ -198,8 +203,11 @@ def test_an_answer_that_is_ready_after_the_stream_closed_is_logged_with_its_id()
     stream.open = False
     log = mock.Mock()
     asyncio.run(sse.answer_on_stream(stream, mock.AsyncMock(return_value=answer(31)), {"id": 31, "method": "tools/call"}, log))
-    assert stream.queue.empty() and stream.owed == 0
-    assert "31" in said(log) and "tools/call" in said(log) and "not delivered" in said(log)
+    assert stream.queue.empty()
+    assert stream.owed == 0
+    assert "31" in said(log)
+    assert "tools/call" in said(log)
+    assert "not delivered" in said(log)
 
 
 def closed_stream() -> sse.SseStream:
@@ -218,7 +226,7 @@ def closed_stream() -> sse.SseStream:
 def test_a_message_that_cannot_be_answered_is_refused_and_takes_no_place(msg: Any, stream: Any, told: tuple) -> None:
     target = stream()
     status, refused = sse.sse_refusal(msg, target)
-    assert (status, refused["error"]["code"], refused["id"]) == told
+    assert told == (status, refused["error"]["code"], refused["id"])
     assert target is None or target.owed == 0
 
 
@@ -281,7 +289,8 @@ class Bridge:
         """The id of the session that stream named in its first event."""
         await until(sink, 1)
         head, _, session = sink.wrote[0].decode().partition("event: endpoint\ndata: /messages?session_id=")
-        assert not head and session.endswith("\n\n"), sink.wrote[0]
+        assert not head, sink.wrote[0]
+        assert session.endswith("\n\n"), sink.wrote[0]
         return session.strip()
 
 
@@ -322,7 +331,8 @@ def test_requests_posted_to_the_path_the_stream_names_are_answered_on_the_stream
         bridge.app[APP_MCP_SESSIONS][session]["sse"].queue.put_nowait(answer(3))
         await stream
         assert bridge.app[APP_MCP_SESSIONS] == {}
-        assert "1 answers unsent" in said(bridge.log) and "[3]" in said(bridge.log)
+        assert "1 answers unsent" in said(bridge.log)
+        assert "[3]" in said(bridge.log)
     with_bridge(scenario)
 
 
@@ -334,7 +344,8 @@ def test_the_post_is_answered_before_the_tool_has_finished() -> None:
         bridge.gate.clear()
         posted = await bridge.post(session, {"jsonrpc": "2.0", "id": 1, "method": "tools/call"})
         assert posted.status == 202
-        assert bridge.ran == [] and len(sink.wrote) == 1
+        assert bridge.ran == []
+        assert len(sink.wrote) == 1
         bridge.gate.set()
         await until(sink, 2)
         assert sink.wrote[1] == sse.frame(answer(1, "tools/call"))
@@ -364,7 +375,8 @@ def test_a_session_of_the_streamable_transport_is_not_a_stream_to_answer_on() ->
     async def scenario(bridge: Bridge) -> None:
         bridge.app[APP_MCP_SESSIONS]["made-by-initialize"] = {"created": 0}
         posted = await bridge.post("made-by-initialize", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-        assert posted.status == 404 and bridge.ran == []
+        assert posted.status == 404
+        assert bridge.ran == []
     with_bridge(scenario)
 
 
@@ -398,7 +410,9 @@ def test_a_post_an_open_stream_cannot_take_is_refused_and_nothing_runs(owed: int
         refused = json.loads(posted.body)
         assert (posted.status, refused["error"]["code"], refused.get("id")) == told
         await asyncio.sleep(0.01)
-        assert bridge.ran == [] and stream.owed == owed and stream.queue.empty()
+        assert bridge.ran == []
+        assert stream.owed == owed
+        assert stream.queue.empty()
     with_bridge(scenario)
 
 
@@ -410,5 +424,7 @@ def test_a_post_without_the_token_is_turned_away_before_it_is_read() -> None:
         posted = await bridge.post("open", {"jsonrpc": "2.0", "id": 1, "method": "tools/call"})
         await asyncio.sleep(0.01)
         assert posted.status == 401
-        assert bridge.ran == [] and stream.owed == 0 and stream.queue.empty()
+        assert bridge.ran == []
+        assert stream.owed == 0
+        assert stream.queue.empty()
     with_bridge(scenario)

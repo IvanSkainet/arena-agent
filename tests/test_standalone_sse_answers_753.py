@@ -91,7 +91,8 @@ def pumped(stream: tsse.ThreadStream, sink: Sink) -> None:
 
 def test_an_answer_is_one_message_event_and_frees_its_place() -> None:
     stream = tsse.ThreadStream()
-    assert stream.reserve() and stream.reserve()
+    assert stream.reserve()
+    assert stream.reserve()
     stream.queue.put(answer(1))
     stream.queue.put(answer(2))
     sink = Sink(ends_after=2)
@@ -113,7 +114,8 @@ def test_a_quiet_stream_gets_a_keepalive_and_the_answer_after_it() -> None:
     sink.ends_after = 0
     pump.join(5)
     assert ended == ["the reader went away"]
-    assert set(sink.wrote) == {b": keepalive\n\n", frame(answer(7))} and sink.wrote.count(frame(answer(7))) == 1
+    assert set(sink.wrote) == {b": keepalive\n\n", frame(answer(7))}
+    assert sink.wrote.count(frame(answer(7))) == 1
     assert stream.owed == 0
 
 
@@ -132,7 +134,8 @@ def test_the_backlog_is_the_bridges_and_a_written_answer_frees_one_place() -> No
     assert [stream.reserve() for _ in range(BACKLOG + 1)] == [True] * BACKLOG + [False]
     assert stream.owed == BACKLOG
     stream.release()
-    assert stream.reserve() and not stream.reserve()
+    assert stream.reserve()
+    assert not stream.reserve()
 
 
 def on_stream(stream: tsse.ThreadStream, rpc: Any, msg: dict[str, Any]) -> list[str]:
@@ -160,7 +163,8 @@ def test_a_request_that_raises_is_answered_with_the_error_on_the_stream() -> Non
 def test_a_notification_puts_nothing_on_the_stream_and_frees_its_place() -> None:
     stream = tsse.ThreadStream()
     assert on_stream(stream, lambda msg: None, {"method": "notifications/initialized"}) == []
-    assert stream.queue.empty() and stream.owed == 0
+    assert stream.queue.empty()
+    assert stream.owed == 0
 
 
 def test_an_answer_that_is_ready_after_the_stream_closed_is_logged_with_its_id() -> None:
@@ -169,8 +173,11 @@ def test_an_answer_that_is_ready_after_the_stream_closed_is_logged_with_its_id()
     stream.open = False
     logged: list[str] = []
     tsse.answer_on_stream(stream, lambda msg: answer(msg["id"]), {"id": 31, "method": "tools/call"}, logged.append)
-    assert stream.queue.empty() and stream.owed == 0
-    assert "31" in logged[0] and "tools/call" in logged[0] and "not delivered" in logged[0]
+    assert stream.queue.empty()
+    assert stream.owed == 0
+    assert "31" in logged[0]
+    assert "tools/call" in logged[0]
+    assert "not delivered" in logged[0]
 
 
 class Server:
@@ -226,7 +233,8 @@ class Server:
         # The headers and the endpoint event leave together, at the first flush.
         named = sink.until(1)[0].decode().partition("\r\n\r\n")[2]
         head, _, session = named.partition("event: endpoint\ndata: /messages?session_id=")
-        assert not head and session.endswith("\n\n"), named
+        assert not head, named
+        assert session.endswith("\n\n"), named
         self.streams.append((stream, sink, SESSIONS[session.strip()]["sse"]))
         return stream, session.strip()
 
@@ -268,7 +276,8 @@ def test_requests_posted_to_the_path_the_stream_names_are_answered_on_the_stream
     sink.ends_after = 0
     SESSIONS[session]["sse"].queue.put(answer(3))
     stream.join(5)
-    assert not stream.is_alive() and SESSIONS == {}
+    assert not stream.is_alive()
+    assert SESSIONS == {}
     assert "1 answers unsent" in capsys.readouterr().err
 
 
@@ -278,7 +287,8 @@ def test_the_post_is_answered_before_the_tool_has_finished(server: Server) -> No
     before = len(sink.wrote)
     server.gate.clear()
     assert server.post(session, {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}) == (202, None)
-    assert server.ran == [] and len(sink.wrote) == before
+    assert server.ran == []
+    assert len(sink.wrote) == before
     server.gate.set()
     assert sink.until(before + 1)[-1] == frame(answer(1, "tools/call"))
 
@@ -292,7 +302,7 @@ def test_the_post_is_answered_before_the_tool_has_finished(server: Server) -> No
 def test_a_post_that_has_no_stream_to_answer_on_is_refused_and_nothing_runs(server: Server, session: str, body: Any, told: tuple) -> None:
     SESSIONS["made-by-initialize"] = {"created": 0, "queue": []}
     status, refused = server.post(session, body)
-    assert (status, refused["error"]["code"], refused.get("id")) == told
+    assert told == (status, refused["error"]["code"], refused.get("id"))
     assert server.ran == []
 
 
@@ -302,7 +312,8 @@ def test_a_stream_that_owes_its_backlog_refuses_the_next_request(server: Server)
     SESSIONS["full"] = {"created": 0, "sse": stream}
     status, refused = server.post("full", {"jsonrpc": "2.0", "id": 8, "method": "tools/call"})
     assert (status, refused["error"]["code"], refused["id"]) == (503, -32000, 8)
-    assert server.ran == [] and stream.owed == BACKLOG
+    assert server.ran == []
+    assert stream.owed == BACKLOG
 
 
 def test_an_answer_goes_on_the_stream_of_the_session_it_was_posted_for(server: Server) -> None:
