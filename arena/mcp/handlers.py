@@ -14,6 +14,7 @@ from arena.app_keys import APP_MCP_SESSIONS
 from arena.handler_context import McpHandlerContext
 from arena.handler_helpers import authed
 from arena.mcp.runtime import now_ms, sid
+from arena.mcp.sse_handlers import make_sse_handlers
 
 
 @dataclass(frozen=True)
@@ -80,57 +81,8 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
         except Exception as e:
             return ctx.cors_json_response({"ok": False, "error": str(e)}, status=500)
 
-    # SSE: this returns the StreamResponse it prepared, which is not a
-    # web.Response subclass. aiohttp accepts any StreamResponse.
-    async def handle_sse(request: web.Request) -> web.StreamResponse:
-        """SSE transport — open event stream."""
-        session = sid()
-        request.app[APP_MCP_SESSIONS][session] = {"created": now_ms()}
-
-        resp = web.StreamResponse(
-            status=200,
-            headers={
-                "Content-Type": "text/event-stream",
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "Access-Control-Allow-Origin": request.headers.get("Origin", "*"),
-                "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type, Mcp-Session-Id, Last-Event-ID, Authorization",
-                "Access-Control-Expose-Headers": "Mcp-Session-Id",
-            },
-        )
-        await resp.prepare(request)
-        await resp.write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
-
-        # Keep alive with periodic pings.
-        try:
-            while True:
-                await asyncio.sleep(15)
-                await resp.write(b": keepalive\n\n")
-        except (ConnectionResetError, asyncio.CancelledError):
-            pass
-        finally:
-            request.app[APP_MCP_SESSIONS].pop(session, None)
-
-        return resp
-
-    @authed(ctx)
-    async def handle_sse_messages(request: web.Request) -> web.Response:
-        """SSE peer message endpoint."""
-        try:
-            msg = await request.json()
-        except Exception:
-            ctx.record_request(is_error=True, count_request=False)
-            return ctx.cors_json_response({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}, status=400)
-
-        # Process the RPC message. Offload tools/call so the SSE message
-        # endpoint cannot freeze the event loop behind a blocking external MCP.
-        if msg.get("method") == "tools/call":
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(ctx.executor, ctx.handle_rpc, msg)
-        else:
-            ctx.handle_rpc(msg)
-        return web.Response(status=202, headers={"Access-Control-Allow-Origin": "*"})
+    # The legacy SSE transport lives in its own module (#753).
+    handle_sse, handle_sse_messages = make_sse_handlers(ctx)
 
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         """WebSocket MCP transport — full-duplex JSON-RPC."""
