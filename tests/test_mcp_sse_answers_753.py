@@ -423,6 +423,7 @@ class Bridge:
         self.gate = threading.Event()
         self.gate.set()
         self.log = mock.Mock()
+        self.counted = mock.Mock()
         self.denied: web.Response | None = None
         self.unread: Exception | None = None
         # What was handed to the executor: a request that was refused must not be among it.
@@ -433,7 +434,7 @@ class Bridge:
     def context(self, executor: ThreadPoolExecutor) -> McpHandlerContext:
         """What the handlers are given: this object's answers in place of the bridge's."""
         return McpHandlerContext(
-            require_auth=lambda request: self.denied, record_request=lambda *a, **k: None,
+            require_auth=lambda request: self.denied, record_request=self.counted,
             cors_json_response=lambda body, status=200: web.json_response(body, status=status),
             handle_rpc=self.rpc, log_error=self.log, executor=executor)
 
@@ -552,6 +553,14 @@ def test_a_post_that_has_no_stream_to_answer_on_is_refused_and_nothing_runs(sess
         refused = json.loads(posted.body)
         assert (posted.status, refused["error"]["code"], refused["id"]) == told
         assert bridge.nothing_was_started()
+    with_bridge(scenario)
+
+
+def test_a_body_that_is_not_json_is_counted_among_the_errors_of_the_bridge() -> None:
+    async def scenario(bridge: Bridge) -> None:
+        await bridge.post("no-such-session", b"{not json")
+        # Once as a request, by the token check, and once more as an error of that request.
+        assert bridge.counted.call_args_list == [mock.call(), mock.call(is_error=True, count_request=False)]
     with_bridge(scenario)
 
 
