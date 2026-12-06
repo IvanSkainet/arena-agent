@@ -388,19 +388,19 @@ def test_the_driver_says_so_when_the_system_refuses_the_move(stage: _DriverScree
         driver.move_to(10, 20)
 
 
-@pytest.mark.parametrize(("clip", "asked", "error", "message"), [
-    ((351, 385, 790, 724), (1531, 545), "input_failed", "the pointer is at (790, 545), not at (1531, 545)"),
+@pytest.mark.parametrize(("clip", "asked", "told"), [
+    ((351, 385, 790, 724), (1531, 545), ("input_failed", "the pointer is at (790, 545), not at (1531, 545)")),
     # The caller's mistake, not a failure of the system: the route answers it with 400 (review of #746).
-    (None, (3060, 50), "step_refused", "the point (3060, 50) is on no screen; the cursor was not moved"),
+    (None, (3060, 50), ("step_refused", "the point (3060, 50) is on no screen; the cursor was not moved")),
 ])
 def test_a_sequence_stops_at_a_move_that_did_not_arrive_and_presses_nothing(
-    stage: _DriverScreen, clip: tuple | None, asked: tuple[int, int], error: str, message: str,
+    stage: _DriverScreen, clip: tuple | None, asked: tuple[int, int], told: tuple[str, str],
 ) -> None:
     """Measured for the issue: `move_to` then `click` pressed on the edge of the clip, or of the screen, with no error."""
     stage.clip = clip
     steps = [{"do": "move_to", "x": asked[0], "y": asked[1]}, {"do": "click", "button": "left"}]
     result, _driver, _clock = run(steps, windows_input.WindowsInputDriver(stage), clock=Clock(), guard=Guard("Game"))
-    assert (result["ok"], result["error"], result["message"]) == (False, error, message)
+    assert (result["ok"], result["error"], result["message"]) == (False, *told)
     assert (result["steps_done"], result["steps_total"]) == (0, 2)
     assert stage.seen.presses == []
 
