@@ -26,6 +26,11 @@ OUTSIDE_ROOT = "cwd must be under root"
 SCRIPT_ROUTE = "use POST /v1/exec/script for multi-line scripts"
 
 
+def _has_line_break(cmd: str) -> bool:
+    """Whether the line is more than one: `cmd.exe` stops at either character."""
+    return "\n" in cmd or "\r" in cmd
+
+
 def unusable_command(cmd: str, *, newline: str | None = SCRIPT_ROUTE) -> str | None:
     """Why `subprocess` would refuse this command line, or None.
 
@@ -49,7 +54,7 @@ def unusable_command(cmd: str, *, newline: str | None = SCRIPT_ROUTE) -> str | N
         # streaming handler and out of `Popen` for the other, both 500s
         # (cubic). Short enough to pass every other check.
         return "cmd is not a usable command (unpaired surrogate)"
-    if newline is not None and ("\n" in cmd or "\r" in cmd):
+    if newline is not None and _has_line_break(cmd):
         # #223: on Windows the `cmd.exe /c "..."` wrapping truncates the
         # command line at the first newline, and everything after it is
         # *dropped* -- not executed and not reported. The response is
