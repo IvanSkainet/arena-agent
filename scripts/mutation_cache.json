@@ -450,7 +450,7 @@
    "total": 407
   },
   "arena/observability/redact.py": {
-   "fingerprint": "7ebfb65744fb36d69580e2efbd58518a433dd0158f30f7a0e2b4024f2e44b85a",
+   "fingerprint": "1da90221ea18ba7e78264b78e88a9638c6dc47f1e95565827d9170c1a8d9f04e",
    "reason": "fresh run",
    "survived": 0,
    "tests": [

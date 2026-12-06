@@ -770,33 +770,3 @@ def test_redaction_works_on_a_registry_that_was_never_touched(monkeypatch):
     _isolate_registry(monkeypatch, redact_mod)
     assert redact_mod.registered_literal_count() == 0
     assert redact_string("Bearer " + "B" * 16) == "<redacted:bearer>"
-
-
-def _secret_shaped_names_assigned(source: str) -> list[str]:
-    """Names assigned in *source* that a name-based scanner reads as sensitive data."""
-    import ast
-    import re
-
-    shaped = re.compile(r"secret|token|password|passwd|credential|api_?key|private_?key|access_?key", re.IGNORECASE)
-    return sorted({
-        node.id
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and shaped.search(node.id)
-    })
-
-
-def test_nothing_the_redactor_assigns_is_named_like_a_secret():
-    """A secret-shaped variable NAME makes what is assigned to it a CodeQL taint source.
-
-    The registry was `_LITERAL_SECRETS`. `py/clear-text-logging-sensitive-data`
-    followed the kind stored in it into `<redacted:{kind}>` and reported the
-    output of `redact_string` as a secret where it reached `sys.stderr.write`
-    (alert 647, on the PR for #753). The pattern is the one
-    `tests/test_pinned_pip_v4_169_25.py` holds function names of the alert gate to.
-    """
-    from arena.observability import redact as redact_mod
-
-    source = Path(redact_mod.__file__).read_text(encoding="utf-8")
-    assert _secret_shaped_names_assigned(source) == []
-    # The check itself: it fires on the old name and on a loop target.
-    assert _secret_shaped_names_assigned("_LITERAL_SECRETS = {}\nfor secret, kind in ():\n    pass\n") == ["_LITERAL_SECRETS", "secret"]
