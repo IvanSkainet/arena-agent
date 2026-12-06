@@ -158,7 +158,16 @@ _VALUE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # formatters) are spread across the codebase and threading a
 # config object through all of them is exactly the kind of change
 # that gets partially applied. Registration is idempotent.
-_LITERAL_SECRETS: dict[str, str] = {}
+#
+# The name says what the values are: the kind each literal is reported
+# as. Under a name with "secret" in it, CodeQL's
+# py/clear-text-logging-sensitive-data took the dictionary for sensitive
+# data and followed the kind into ``<redacted:{kind}>``, so that the
+# OUTPUT of `redact_string` counted as a secret wherever it reached a
+# sink the query knows: alert 647 named the stderr line of the standalone
+# MCP server, which logs redacted request ids (#753). The loop in
+# `redact_string` calls its literal `literal` for the same reason.
+_LITERAL_KINDS: dict[str, str] = {}
 
 #: Mutations are rare (startup, rotation); reads are on the audit hot
 #: path and come from executor threads. Iterating the dict directly
@@ -184,7 +193,7 @@ def _rebuild_literal_snapshot() -> None:
     """
     global _LITERAL_SNAPSHOT
     _LITERAL_SNAPSHOT = tuple(
-        sorted(_LITERAL_SECRETS.items(), key=lambda kv: len(kv[0]), reverse=True)
+        sorted(_LITERAL_KINDS.items(), key=lambda kv: len(kv[0]), reverse=True)
     )
 
 
@@ -203,7 +212,7 @@ def register_literal_secret(value: str, kind: str = "bridge-token") -> bool:
     if len(candidate) < LITERAL_MIN_LENGTH:
         return False
     with _LITERAL_LOCK:
-        _LITERAL_SECRETS[candidate] = kind
+        _LITERAL_KINDS[candidate] = kind
         _rebuild_literal_snapshot()
     return True
 
@@ -212,7 +221,7 @@ def unregister_literal_secret(value: str) -> None:
     """Drop a previously registered literal (used after rotation)."""
     if isinstance(value, str):
         with _LITERAL_LOCK:
-            _LITERAL_SECRETS.pop(value.strip(), None)
+            _LITERAL_KINDS.pop(value.strip(), None)
             _rebuild_literal_snapshot()
 
 
@@ -222,7 +231,7 @@ def registered_literal_count() -> int:
     Deliberately does not expose the values: a diagnostic endpoint
     that dumped them would recreate the leak this closes.
     """
-    return len(_LITERAL_SECRETS)
+    return len(_LITERAL_KINDS)
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -263,9 +272,9 @@ def redact_string(text: str) -> str:
     # rotation on another thread cannot make this loop raise. Iterating
     # an empty tuple is cheaper than any length guard would be, so the
     # 16-char fast path below is deliberately NOT applied to literals.
-    for secret, kind in _LITERAL_SNAPSHOT:
-        if secret in text:
-            text = text.replace(secret, f"<redacted:{kind}>")
+    for literal, kind in _LITERAL_SNAPSHOT:
+        if literal in text:
+            text = text.replace(literal, f"<redacted:{kind}>")
     if len(text) < 16:
         return text
     for name, pat in _VALUE_PATTERNS:

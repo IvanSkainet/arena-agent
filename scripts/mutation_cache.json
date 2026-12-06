@@ -450,8 +450,8 @@
    "total": 407
   },
   "arena/observability/redact.py": {
-   "fingerprint": "c101acc91f43c0e305c35d1ca6724ce994839efdbf2ccbd2649d13d4b345edaf",
-   "reason": "sweep run 47181846707 on 11aa4224: 95 killed",
+   "fingerprint": "7ebfb65744fb36d69580e2efbd58518a433dd0158f30f7a0e2b4024f2e44b85a",
+   "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_audit_master_token_redaction.py",
