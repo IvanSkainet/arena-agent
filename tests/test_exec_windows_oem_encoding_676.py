@@ -6,6 +6,7 @@ import json
 import os
 import pkgutil
 import subprocess  # nosec B404 -- TimeoutExpired, raised by the runners under test
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -501,7 +502,9 @@ def test_the_standalone_server_passes_the_encoding_on(monkeypatch: pytest.Monkey
     standalone_tools._tool_exec_exec({"cmd": "echo ok", "encoding": "cp1251", "timeout": 7})
     standalone_tools._tool_exec_exec({"cmd": "echo ok"})
 
-    assert calls == [(["bash", "-lc", "echo ok"], 7, {"encoding": "cp1251"}), (["bash", "-lc", "echo ok"], 60, {})]
+    # The shell is the system's own since #737; the argument is passed on under either.
+    shell = ["cmd", "/c"] if sys.platform == "win32" else ["bash", "-lc"]
+    assert calls == [([*shell, "echo ok"], 7, {"encoding": "cp1251"}), ([*shell, "echo ok"], 60, {})]
 
 
 def test_the_standalone_server_refuses_a_codec_that_cannot_decode_before_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:

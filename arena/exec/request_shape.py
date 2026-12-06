@@ -16,16 +16,22 @@ from arena.exec.environment import filter_caller_env
 from arena.handler_errors import BodyFieldError
 from arena.handler_params import body_int, body_str
 
-__all__ = ["OUTSIDE_ROOT", "limits_and_env", "requested_command", "requested_cwd",
+__all__ = ["OUTSIDE_ROOT", "SCRIPT_ROUTE", "limits_and_env", "requested_command", "requested_cwd",
            "unusable_command", "usable_cwd"]
 
 # Said three times otherwise, which SonarCloud counts (S1192) and which is
 # also how two of the three drifted apart in the first place.
 OUTSIDE_ROOT = "cwd must be under root"
+#: What a caller of the bridge is told to do with more than one line.
+SCRIPT_ROUTE = "use POST /v1/exec/script for multi-line scripts"
 
 
-def unusable_command(cmd: str) -> str | None:
+def unusable_command(cmd: str, *, newline: str | None = SCRIPT_ROUTE) -> str | None:
     """Why `subprocess` would refuse this command line, or None.
+
+    `newline` is what a caller who sent one is told to do instead; None where
+    a newline is not refused, which is only a server that has no script route
+    and a shell that runs every line (#737).
 
     A NUL cannot travel through `execve`, so `subprocess` answers it with
     `ValueError: embedded null byte` -- thrown from the spawn, long after
@@ -43,7 +49,7 @@ def unusable_command(cmd: str) -> str | None:
         # streaming handler and out of `Popen` for the other, both 500s
         # (cubic). Short enough to pass every other check.
         return "cmd is not a usable command (unpaired surrogate)"
-    if "\n" in cmd or "\r" in cmd:
+    if newline is not None and ("\n" in cmd or "\r" in cmd):
         # #223: on Windows the `cmd.exe /c "..."` wrapping truncates the
         # command line at the first newline, and everything after it is
         # *dropped* -- not executed and not reported. The response is
@@ -63,14 +69,11 @@ def unusable_command(cmd: str) -> str | None:
         # not mean two different things depending on the operator's OS,
         # and a caller writing a multi-line script has an endpoint that
         # takes one.
-        return (
-            "cmd contains a newline; use POST /v1/exec/script for "
-            "multi-line scripts"
-        )
+        return f"cmd contains a newline; {newline}"
     return None
 
 
-def unusable_shell_command(raw: Any, *, when_empty: str) -> str | None:
+def unusable_shell_command(raw: Any, *, when_empty: str, newline: str | None = SCRIPT_ROUTE) -> str | None:
     """Why this value cannot be run as a command line, or None.
 
     The same question `requested_command` answers for the JSON exec
@@ -97,7 +100,7 @@ def unusable_shell_command(raw: Any, *, when_empty: str) -> str | None:
     text = str(raw).strip()
     if not text:
         return when_empty
-    return unusable_command(text)
+    return unusable_command(text, newline=newline)
 
 
 def requested_command(data: dict[str, Any]) -> tuple[str, str | None]:
