@@ -30,7 +30,6 @@ TESTS = REPO / "tests"
 GIT_MODULES = (
     # Private release fixture consumer isolation regression.
     "test_ratchet_repo_isolation.py",
-    "test_readme_refresh_pr.py",
     "test_git_tools.py",
     "test_admin_proposal_core.py",
     "test_gitleaks_allowlist_v4_169_42.py",
