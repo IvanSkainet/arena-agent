@@ -52,6 +52,7 @@ class NoSocket:
     """A listening socket that accepts nobody: `accept` ends the server the way Ctrl+C does."""
 
     def __getattr__(self, name: str) -> Any:
+        """Whatever else the server calls on it (`bind`, `listen`, `close`, `start`) does nothing."""
         return lambda *args: None
 
     def accept(self) -> Any:
