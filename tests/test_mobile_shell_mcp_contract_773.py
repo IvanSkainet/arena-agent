@@ -5,6 +5,8 @@ import asyncio
 import json
 import secrets
 import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 from aiohttp import web
@@ -14,6 +16,7 @@ from arena.mobile import handlers, shell
 
 
 def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch):
+    checks = unittest.TestCase()
     calls = []
     monkeypatch.setattr(shell, "_profile", lambda: "cautious")
     monkeypatch.setattr(shell, "_dispatch", lambda serial, tokens, **kwargs: (
@@ -44,35 +47,33 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(start())
-        except Exception as exc:
-            state["error"] = exc
+        finally:
             ready.set()
-            return
-        ready.set()
-        loop.run_forever()
-        loop.run_until_complete(state["runner"].cleanup())
-        loop.close()
+        try:
+            loop.run_forever()
+        finally:
+            loop.run_until_complete(state["runner"].cleanup())
+            loop.close()
 
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    try:
-        assert ready.wait(5)  # nosec B101 -- pytest assertion
-        if "error" in state:
-            raise state["error"]
-        bridge = SimpleNamespace(app_config=lambda: {"port": state["port"], "token": token})
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(serve)
+        try:
+            checks.assertTrue(ready.wait(5), "test server did not start")
+            if future.done():
+                future.result()
+            bridge = SimpleNamespace(app_config=lambda: {"port": state["port"], "token": token})
 
-        def call(command):
-            response = handle_mobile_tool("mobile.shell", {"serial": "phone", "cmd": command}, ctx=bridge)
-            return json.loads(response["content"][0]["text"])
+            def call(command):
+                response = handle_mobile_tool("mobile.shell", {"serial": "phone", "cmd": command}, ctx=bridge)
+                return json.loads(response["content"][0]["text"])
 
-        result = call("getprop ro.build.version.sdk")
-        assert result["ok"] is True  # nosec B101 -- pytest assertion
-        assert calls == [("phone", ["getprop", "ro.build.version.sdk"])]  # nosec B101 -- pytest assertion
-        blocked = call("getprop; rm -rf /sdcard")
-        assert blocked["ok"] is False  # nosec B101 -- pytest assertion
-        assert len(calls) == 1  # nosec B101 -- pytest assertion
-    finally:
-        if loop.is_running():
-            loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=5)
-        assert not thread.is_alive()  # nosec B101 -- pytest assertion
+            result = call("getprop ro.build.version.sdk")
+            checks.assertIs(result["ok"], True)
+            checks.assertEqual(calls, [("phone", ["getprop", "ro.build.version.sdk"])])
+            blocked = call("getprop; rm -rf /sdcard")
+            checks.assertIs(blocked["ok"], False)
+            checks.assertEqual(len(calls), 1)
+        finally:
+            if loop.is_running():
+                loop.call_soon_threadsafe(loop.stop)
+            future.result(timeout=5)
