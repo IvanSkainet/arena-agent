@@ -40,14 +40,20 @@ def _marked_owner(proc: Any, port: int) -> int | None:
     return int(owner)
 
 
-def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
+def _tunnel_creation_time(proc: Any, psutil: Any) -> float | None:
     try:
-        tunnel_time = proc.create_time()
+        return proc.create_time()
     except psutil.NoSuchProcess:
-        return True  # The tunnel vanished; there is nothing to signal.
+        return None
     except psutil.Error:
         log.warning("Skipping tunnel pid %s: creation time is unavailable", proc.pid)
-        return True
+        return None
+
+
+def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
+    tunnel_time = _tunnel_creation_time(proc, psutil)
+    if tunnel_time is None:
+        return True  # The tunnel vanished or its identity is unavailable.
     try:
         # A PID that was reused after the tunnel started is not the starter.
         return psutil.Process(starter).create_time() <= tunnel_time
@@ -66,15 +72,7 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         owner = _marked_owner(proc, port)
         if owner == os.getpid():
             # Same PID, earlier program image: the bridge restarted itself with execv.
-            # Still require the tunnel's identity probe to succeed before signalling.
-            try:
-                proc.create_time()
-            except psutil.NoSuchProcess:
-                return False
-            except psutil.Error:
-                log.warning("Skipping tunnel pid %s: creation time is unavailable", proc.pid)
-                return False
-            return True
+            return _tunnel_creation_time(proc, psutil) is not None
         if owner is None and parent_pid_survives:
             # A tunnel from a bridge older than the mark. Windows keeps the PID of a dead parent;
             # elsewhere the orphan is re-parented and its starter cannot be told.

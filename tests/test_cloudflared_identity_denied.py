@@ -1,6 +1,8 @@
 """Tunnel identity probes that are denied must not look like a dead owner."""
 from __future__ import annotations
 
+import os
+
 import psutil
 import pytest
 
@@ -60,12 +62,9 @@ def test_missing_owner_does_not_override_denied_tunnel_identity():
     assert tunnel.signals == []
 
 
-def test_same_pid_exec_path_does_not_signal_without_tunnel_identity(monkeypatch):
-    from arena.admin import cloudflared_orphans as orphans
-
-    monkeypatch.setattr(orphans.os, "getpid", lambda: 4242)
+def test_same_pid_exec_path_does_not_signal_without_tunnel_identity():
     table = Table()
-    tunnel = FakeProc(900, env=marked(owner=4242))
+    tunnel = FakeProc(900, env=marked(owner=os.getpid()))
     table.procs.append(tunnel)
 
     def denied():
