@@ -100,7 +100,11 @@ def _owner_creation_time() -> float | None:
         if exc.name != "psutil":
             raise
         return None  # The supported Termux bootstrap installs psutil optionally.
-    return psutil.Process().create_time()
+    try:
+        return psutil.Process().create_time()
+    except psutil.AccessDenied:
+        # On Android /proc/stat is not readable to apps: retain PID-only ownership.
+        return None
 
 
 def _reclaim_quietly(ctx_: TaskRunnerContext, when: str) -> None:
