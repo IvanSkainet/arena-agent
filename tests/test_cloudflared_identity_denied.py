@@ -8,7 +8,7 @@ from tests.test_cloudflared_orphans_540 import FakeProc, Table, marked
 
 
 @pytest.mark.parametrize("denied", ["owner", "tunnel"])
-def test_denied_start_time_keeps_the_matching_tunnel(denied):
+def test_denied_start_time_keeps_the_matching_tunnel(denied, caplog):
     table = Table()
     tunnel = FakeProc(900, env=marked(owner=4242))
     table.procs.append(tunnel)
@@ -28,6 +28,7 @@ def test_denied_start_time_keeps_the_matching_tunnel(denied):
 
     assert result == []
     assert tunnel.signals == []
+    assert "Skipping tunnel pid 900" in caplog.text
 
 
 def test_vanished_tunnel_is_not_signalled():
@@ -40,6 +41,37 @@ def test_vanished_tunnel_is_not_signalled():
         raise psutil.NoSuchProcess(900)
 
     tunnel.create_time = vanished
+
+    assert table.sweep() == []
+    assert tunnel.signals == []
+
+
+def test_missing_owner_does_not_override_denied_tunnel_identity():
+    table = Table()
+    tunnel = FakeProc(900, env=marked(owner=4242))
+    table.procs.append(tunnel)
+
+    def denied():
+        raise psutil.AccessDenied(900)
+
+    tunnel.create_time = denied
+
+    assert table.sweep() == []
+    assert tunnel.signals == []
+
+
+def test_same_pid_exec_path_does_not_signal_without_tunnel_identity(monkeypatch):
+    from arena.admin import cloudflared_orphans as orphans
+
+    monkeypatch.setattr(orphans.os, "getpid", lambda: 4242)
+    table = Table()
+    tunnel = FakeProc(900, env=marked(owner=4242))
+    table.procs.append(tunnel)
+
+    def denied():
+        raise psutil.AccessDenied(900)
+
+    tunnel.create_time = denied
 
     assert table.sweep() == []
     assert tunnel.signals == []

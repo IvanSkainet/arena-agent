@@ -1,6 +1,7 @@
 """Stop quick tunnels that an earlier bridge process left pointing at this port (#540)."""
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -11,6 +12,7 @@ SWEEP_ENV = "ARENA_TUNNEL_ORPHAN_SWEEP"
 _NAMES = ("cloudflared", "cloudflared.exe")
 _OFF = ("0", "false", "no", "off")
 _STOP_WAIT_SECONDS = 3.0
+log = logging.getLogger(__name__)
 
 
 def owner_env(port: int, base: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -40,17 +42,20 @@ def _marked_owner(proc: Any, port: int) -> int | None:
 
 def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
     try:
-        starter_time = psutil.Process(starter).create_time()
+        tunnel_time = proc.create_time()
+    except psutil.NoSuchProcess:
+        return True  # The tunnel vanished; there is nothing to signal.
+    except psutil.Error:
+        log.warning("Skipping tunnel pid %s: creation time is unavailable", proc.pid)
+        return True
+    try:
+        # A PID that was reused after the tunnel started is not the starter.
+        return psutil.Process(starter).create_time() <= tunnel_time
     except psutil.NoSuchProcess:
         return False
     except psutil.Error:
         # Unknown owner identity is not proof that the owner is gone.
-        return True
-    try:
-        # A PID that was reused after the tunnel started is not the starter.
-        return starter_time <= proc.create_time()
-    except psutil.Error:
-        # The tunnel vanished or its identity is unavailable; do not signal it.
+        log.warning("Skipping tunnel pid %s: owner identity is unavailable", proc.pid)
         return True
 
 
@@ -61,6 +66,14 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         owner = _marked_owner(proc, port)
         if owner == os.getpid():
             # Same PID, earlier program image: the bridge restarted itself with execv.
+            # Still require the tunnel's identity probe to succeed before signalling.
+            try:
+                proc.create_time()
+            except psutil.NoSuchProcess:
+                return False
+            except psutil.Error:
+                log.warning("Skipping tunnel pid %s: creation time is unavailable", proc.pid)
+                return False
             return True
         if owner is None and parent_pid_survives:
             # A tunnel from a bridge older than the mark. Windows keeps the PID of a dead parent;
