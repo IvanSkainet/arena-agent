@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import shlex
-import subprocess
 import sys
 import types
 
@@ -31,7 +30,7 @@ def test_denied_identity_does_not_prevent_task_execution(tmp_path, monkeypatch):
     runtime = runner.make_task_runner_runtime(_ctx(tmp_path))
     runtime.ensure_dirs()
     argv = [sys.executable, "-c", "print('task finished')"]
-    command = subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
+    command = f'"{sys.executable}" -c "print(\'task finished\')"' if sys.platform == "win32" else shlex.join(argv)
     task = tmp_path / "inbox" / "denied.json"
     task.write_text(json.dumps({"cmd": command, "cwd": str(tmp_path), "timeout": 10}), encoding="utf-8")
     assert asyncio.run(runtime.run_one(task)) is True
