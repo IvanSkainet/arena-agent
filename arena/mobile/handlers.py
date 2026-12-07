@@ -103,7 +103,7 @@ class MobileHandlers:
     transport_tcp_disable: Callable[..., Any]
 
 
-async def _handle_shell(request, ctx, run, cors, read_json):
+async def _handle_shell(request, ctx, run, read_json):
     serial = request.match_info.get("serial", "")
     body = await read_json(request)
     cmd = body.get("command", "")
@@ -112,7 +112,7 @@ async def _handle_shell(request, ctx, run, cors, read_json):
         return err_json(ctx, f"timeout must be an integer from 1 to {MAX_SHELL_TIMEOUT} seconds", status=400)
     res = await run(_shell.restricted_shell, serial, cmd, timeout=timeout)
     ctx.audit({"type": "mobile.shell", "serial": serial, "cmd_head": cmd.split()[:1], "ok": res.get("ok")})
-    return cors(res)
+    return ctx.cors_json_response(res)
 
 
 def make_mobile_handlers(ctx) -> MobileHandlers:
@@ -253,7 +253,7 @@ def make_mobile_handlers(ctx) -> MobileHandlers:
 
     @authed(ctx)
     async def handle_shell(request: web.Request) -> web.Response:
-        return await _handle_shell(request, ctx, _run, _cors, _read_json)
+        return await _handle_shell(request, ctx, _run, _read_json)
 
     @authed(ctx)
     async def handle_ui_dump(request: web.Request) -> web.Response:
