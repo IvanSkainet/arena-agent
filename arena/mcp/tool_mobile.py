@@ -150,6 +150,13 @@ _ROUTES: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
 }
 
 
+def _http_payload(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Translate published MCP names to their existing HTTP equivalents."""
+    if name == "mobile.shell" and "cmd" in payload:
+        payload["command"] = payload.pop("cmd")
+    return payload
+
+
 def handle_mobile_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
     """Dispatch mobile.* tools. Returns MCP content wrapper or None if
     the name is not a mobile tool (so downstream dispatchers get a
@@ -187,9 +194,7 @@ def handle_mobile_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any
         if a in args and args[a] not in (None, ""):
             payload[a] = args[a]
 
-    if name == "mobile.shell" and "cmd" in payload:
-        # MCP's published input is cmd; the existing HTTP API expects command.
-        payload["command"] = payload.pop("cmd")
+    payload = _http_payload(name, payload)
 
     if method == "GET":
         if is_binary:

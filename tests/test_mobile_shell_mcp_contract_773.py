@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import threading
 from types import SimpleNamespace
 
@@ -18,7 +19,7 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
     monkeypatch.setattr(shell, "_dispatch", lambda serial, tokens, **kwargs: (
         calls.append((serial, tokens)) or {"ok": True, "stdout": "34"}
     ))
-    token = "test-token"
+    token = secrets.token_urlsafe(24)
     ctx = SimpleNamespace(
         require_auth=lambda request: None if request.headers.get("Authorization") == f"Bearer {token}" else web.Response(status=401),
         record_request=lambda **kwargs: None,
@@ -43,7 +44,7 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(start())
-        except BaseException as exc:
+        except Exception as exc:
             state["error"] = exc
             ready.set()
             return
@@ -55,7 +56,7 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     try:
-        assert ready.wait(5)
+        assert ready.wait(5)  # nosec B101 -- pytest assertion
         if "error" in state:
             raise state["error"]
         bridge = SimpleNamespace(app_config=lambda: {"port": state["port"], "token": token})
@@ -65,13 +66,13 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
             return json.loads(response["content"][0]["text"])
 
         result = call("getprop ro.build.version.sdk")
-        assert result["ok"] is True
-        assert calls == [("phone", ["getprop", "ro.build.version.sdk"])]
+        assert result["ok"] is True  # nosec B101 -- pytest assertion
+        assert calls == [("phone", ["getprop", "ro.build.version.sdk"])]  # nosec B101 -- pytest assertion
         blocked = call("getprop; rm -rf /sdcard")
-        assert blocked["ok"] is False
-        assert len(calls) == 1
+        assert blocked["ok"] is False  # nosec B101 -- pytest assertion
+        assert len(calls) == 1  # nosec B101 -- pytest assertion
     finally:
         if loop.is_running():
             loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=5)
-        assert not thread.is_alive()
+        assert not thread.is_alive()  # nosec B101 -- pytest assertion
