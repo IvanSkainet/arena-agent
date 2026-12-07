@@ -13,7 +13,7 @@ from pathlib import Path  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
 
 from arena.mcp.standalone_common import VERSION  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
 from arena.mcp.standalone_rpc import handle_rpc  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
-from arena.mcp.tool_registry import MCP_TOOLS as TOOLS  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
+from arena.mcp.standalone_tools import TOOLS  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 

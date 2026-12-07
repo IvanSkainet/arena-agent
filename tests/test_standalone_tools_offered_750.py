@@ -4,11 +4,12 @@ from __future__ import annotations
 import io
 import json
 import re
+import types
 from typing import Any
 
 import pytest
 
-from arena.mcp import standalone_http, standalone_rpc, standalone_tools
+from arena.mcp import standalone_http, standalone_rpc, standalone_tools, ws_frames, ws_server
 from arena.mcp.tool_registry import MCP_TOOLS
 
 
@@ -27,7 +28,6 @@ def health() -> dict[str, Any]:
     handler.headers = {}
     handler.client_address, handler.request_version = ("127.0.0.1", 0), "HTTP/1.1"
     handler.requestline, handler.command = "GET /health HTTP/1.1", "GET"
-    handler.log_message = lambda *a, **k: None  # type: ignore[method-assign]
     handler.do_GET()
     head, _, body = out.getvalue().partition(b"\r\n\r\n")
     assert head.split()[1] == b"200"
@@ -46,6 +46,28 @@ def test_every_offered_tool_is_an_entry_of_the_catalogue_in_its_order() -> None:
 
 def test_health_counts_the_tools_that_are_offered() -> None:
     assert health()["tools"] == len(offered()) == len(standalone_tools._TOOL_HANDLERS)
+
+
+class NoSocket:
+    """A listening socket that accepts nobody: `accept` ends the server the way Ctrl+C does."""
+
+    def __getattr__(self, name: str) -> Any:
+        return lambda *args: None
+
+    def accept(self) -> Any:
+        raise KeyboardInterrupt
+
+
+def test_the_websocket_server_announces_the_count_it_offers(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    listening = NoSocket()
+    monkeypatch.setattr(ws_server, "socket", types.SimpleNamespace(
+        socket=lambda *args: listening, AF_INET=0, SOCK_STREAM=0, SOL_SOCKET=0, SO_REUSEADDR=0))
+    monkeypatch.setattr(ws_server, "threading", types.SimpleNamespace(Thread=lambda **kwargs: NoSocket()))
+    monkeypatch.setattr(ws_server, "_prepare_notify_queue", lambda queue: None)
+    monkeypatch.setattr("sys.argv", ["ws", "--port", "0"])
+    ws_server.main()
+    assert f"(tools={len(offered())})" in capsys.readouterr().out
+    assert ws_frames.TOOLS is standalone_tools.TOOLS
 
 
 @pytest.mark.parametrize("name", ["fs.write_base64", "fs.edit", "desktop.windows", "exec.script", "no.such.tool"])
