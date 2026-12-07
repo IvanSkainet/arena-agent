@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from arena.mcp.sse_transport import refusal, said, sse_refusal
+from arena.mcp.sse_transport import forget_session, refusal, said, sse_refusal
 from arena.mcp.standalone_common import (
     SESSIONS,
     SLOCK,
@@ -169,7 +169,7 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/mcp"):
             sess = self.headers.get("Mcp-Session-Id", "")
             with SLOCK:
-                SESSIONS.pop(sess, None)
+                forget_session(SESSIONS, sess)
             self.send_response(204)
             self._cors()
             self.end_headers()

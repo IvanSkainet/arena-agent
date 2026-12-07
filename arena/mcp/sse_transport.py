@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from arena.observability.redact import redact_string
 
 __all__ = [
-    "BACKLOG", "ID_MAX", "KEEPALIVE_S", "SseStream", "answer_on_stream", "frame", "named", "pump",
+    "BACKLOG", "ID_MAX", "KEEPALIVE_S", "SseStream", "answer_on_stream", "forget_session", "frame", "named", "pump",
     "refusal", "said", "settle", "sse_refusal", "undelivered", "written",
 ]
 
@@ -86,7 +87,9 @@ def frame(answer: dict[str, Any]) -> bytes:
     # ASCII only: an id that is half a surrogate pair comes back in the answer
     # and cannot be encoded as UTF-8, which would end the stream for every
     # answer after it. Escaped, the data is also one line whatever it holds.
-    return b"event: message\ndata: " + json.dumps(answer, ensure_ascii=True).encode("ascii") + b"\n\n"
+    # `allow_nan=False`: `NaN` and `Infinity` are not JSON, and a client that reads
+    # JSON strictly could not read the answer at all. Refused here, `written` says so.
+    return b"event: message\ndata: " + json.dumps(answer, ensure_ascii=True, allow_nan=False).encode("ascii") + b"\n\n"
 
 
 def written(answer: dict[str, Any]) -> bytes:
@@ -107,8 +110,12 @@ def _id_ok(rid: Any) -> bool:
 
 
 def _is_number(rid: Any) -> bool:
-    """A JSON number. `True` and `False` are `int` to Python and are not numbers to JSON."""
-    return isinstance(rid, (int, float)) and not isinstance(rid, bool)
+    """A JSON number. `True` and `False` are `int` to Python and are not numbers to JSON; nor is a float that is not finite."""
+    # `json.loads` reads `1e400` as `inf` and takes `NaN` as it stands. Sent back as an id, neither is JSON.
+    # An `int` is asked first: `math.isfinite` cannot take one that is too large for a float.
+    if isinstance(rid, bool):
+        return False
+    return isinstance(rid, int) or (isinstance(rid, float) and math.isfinite(rid))
 
 
 def refusal(msg: Any, code: int, text: str) -> dict[str, Any]:
@@ -119,15 +126,36 @@ def refusal(msg: Any, code: int, text: str) -> dict[str, Any]:
 
 def named(msg: dict[str, Any]) -> str:
     """The id and the method of a request for a log line: one line, short, and no credential in it."""
-    # Both are the caller's text. `repr` keeps a line break from starting a
-    # forged log line; the redactor takes out what looks like a token.
-    rid, method = (redact_string(repr(msg.get(key)))[:_SAID_MAX] for key in ("id", "method"))
+    # Both are the caller's text.
+    rid, method = (_shown(msg.get(key))[:_SAID_MAX] for key in ("id", "method"))
     return f"id {rid} ({method})"
+
+
+def _shown(value: Any) -> str:
+    """One value of the caller's for a log line: what looks like a token taken out, then on one line."""
+    # In that order. `repr` keeps a line break from starting a forged log line, and
+    # it also doubles a backslash: a registered token that holds one is no longer
+    # the same text after it, and the redactor would let it through.
+    return repr(redact_string(value)) if isinstance(value, str) else redact_string(repr(value))
 
 
 def said(ids: list[Any]) -> str:
     """The ids of lost answers for a log line, under the same rules as `named`."""
-    return redact_string(repr(ids))[:_SAID_MAX * 8]
+    return f"[{', '.join(_shown(rid) for rid in ids)}]"[:_SAID_MAX * 8]
+
+
+def _is_call(msg: Any) -> bool:
+    """One JSON-RPC 2.0 request or notification: an object that says so and names a method."""
+    # An object without a method is an answer, and this server asks its clients nothing to answer.
+    return isinstance(msg, dict) and msg.get("jsonrpc") == "2.0" and isinstance(msg.get("method"), str)
+
+
+def forget_session(sessions: dict[str, Any], session: str) -> None:
+    """`DELETE /mcp`: forget a session of the Streamable HTTP transport, and no other."""
+    # Both transports keep their sessions in one table. A stream of this transport ends when
+    # its reader leaves: taken out of the table here, it would stay open and answer nothing.
+    if "sse" not in sessions.get(session, {}):
+        sessions.pop(session, None)
 
 
 def sse_refusal(msg: Any, stream: Any) -> tuple[int, dict[str, Any] | None]:
@@ -135,16 +163,16 @@ def sse_refusal(msg: Any, stream: Any) -> tuple[int, dict[str, Any] | None]:
     # A message that is not refused has taken its place on the stream. Whether the
     # stream is open is asked inside `reserve`, in one step with taking the place:
     # in the threaded server the stream can close between two separate questions.
-    if not isinstance(msg, dict):
-        return 400, refusal(msg, -32600, "Invalid Request: one JSON-RPC object per POST")
+    if not _is_call(msg):
+        return 400, refusal(msg, -32600, "Invalid Request: one JSON-RPC 2.0 object with a method per POST")
     if not _id_ok(msg.get("id")):
-        return 400, refusal(msg, -32600, f"Invalid Request: an id is a string of at most {ID_MAX} characters, a number or null")
+        return 400, refusal(msg, -32600, f"Invalid Request: an id is a string of at most {ID_MAX} characters, a finite number or null")
     if stream is None:
         return 404, refusal(msg, -32001, _NO_STREAM)
     if stream.reserve():
         return 0, None
     if stream.open:
-        return 503, refusal(msg, -32000, f"the stream owes {BACKLOG} answers it has not been able to write: read it, then send again")
+        return 503, refusal(msg, -32000, f"the stream holds {BACKLOG} messages that are running or not yet written: read it, then send again")
     return 404, refusal(msg, -32001, _NO_STREAM)
 
 
@@ -203,10 +231,14 @@ async def answer_on_stream(stream: SseStream, rpc: Rpc, msg: dict[str, Any], log
 
 def settle(stream: Stream, msg: dict[str, Any], answer: dict[str, Any] | None, log_error: Callable[..., Any]) -> None:
     """What becomes of the answer to a request that has run: queued for the reader, or accounted for."""
-    if answer is None or "id" not in msg:
+    if "id" not in msg:
         # A notification. JSON-RPC: it is not answered, whatever came of it.
         stream.release()
         return
+    if answer is None:
+        # The RPC layer answers nothing to what it takes for a notification, and this one
+        # came with an id: its sender has a 202 and waits. Said on the stream, not passed over.
+        answer = refusal(msg, -32600, "Invalid Request: this method is a notification, it is not answered and takes no id")
     if stream.publish(answer):
         return
     # It ran, and the reader is gone. The 202 is long sent; the log is the only place left to say so.

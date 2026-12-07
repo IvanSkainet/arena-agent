@@ -222,15 +222,10 @@ def test_a_request_that_raises_is_answered_with_the_error_on_the_stream() -> Non
     assert stream.queue.get_nowait() == {"jsonrpc": "2.0", "id": "a", "error": {"code": -32603, "message": "LookupError: no such thing"}}
 
 
-@pytest.mark.parametrize("msg", [
-    {"method": "notifications/initialized"},
-    # The RPC layer returns nothing for this method with an id as well, and "nothing" is not a frame to write.
-    {"id": 5, "method": "notifications/initialized"},
-])
-def test_a_message_the_rpc_layer_has_no_answer_for_puts_nothing_on_the_stream_and_frees_its_place(msg: dict[str, Any]) -> None:
+def test_a_notification_the_rpc_layer_has_no_answer_for_puts_nothing_on_the_stream_and_frees_its_place() -> None:
     stream = sse.SseStream()
 
-    log = on_stream(stream, mock.AsyncMock(return_value=None), msg)
+    log = on_stream(stream, mock.AsyncMock(return_value=None), {"method": "notifications/initialized"})
     assert stream.queue.empty()
     assert stream.owed == 0
     log.assert_not_called()
@@ -303,27 +298,27 @@ def test_a_message_whose_id_is_not_a_json_rpc_id_is_refused_and_the_id_is_not_se
     stream = sse.SseStream()
     status, refused = sse.sse_refusal({"jsonrpc": "2.0", "id": rid, "method": "ping"}, stream)
     assert (status, refused["error"]["code"], refused["id"]) == (400, -32600, None)
-    assert refused["error"]["message"] == "Invalid Request: an id is a string of at most 256 characters, a number or null"
+    assert refused["error"]["message"] == "Invalid Request: an id is a string of at most 256 characters, a finite number or null"
     assert stream.owed == 0
 
 
 @pytest.mark.parametrize("msg", [{"id": "x" * sse.ID_MAX}, {"id": 0}, {"id": 1.5}, {"id": None}, {}])
 def test_a_string_up_to_the_limit_a_number_null_and_no_id_at_all_are_taken(msg: dict[str, Any]) -> None:
     stream = sse.SseStream()
-    assert sse.sse_refusal({"method": "ping", **msg}, stream) == (0, None)
+    assert sse.sse_refusal({"jsonrpc": "2.0", "method": "ping", **msg}, stream) == (0, None)
     assert stream.owed == 1
     assert sse.ID_MAX == 256
 
 
-NOT_ONE_OBJECT = "Invalid Request: one JSON-RPC object per POST"
+NOT_ONE_OBJECT = "Invalid Request: one JSON-RPC 2.0 object with a method per POST"
 NO_STREAM = "no open SSE stream for this session_id: open GET /sse and post to the path it names"
 
 
 @pytest.mark.parametrize(("msg", "stream", "told"), [
     ([{"id": 1}], sse.SseStream, (400, -32600, None, NOT_ONE_OBJECT)),
     ("text", sse.SseStream, (400, -32600, None, NOT_ONE_OBJECT)),
-    ({"id": 9, "method": "ping"}, lambda: None, (404, -32001, 9, NO_STREAM)),
-    ({"id": 9, "method": "ping"}, closed_stream, (404, -32001, 9, NO_STREAM)),
+    ({"jsonrpc": "2.0", "id": 9, "method": "ping"}, lambda: None, (404, -32001, 9, NO_STREAM)),
+    ({"jsonrpc": "2.0", "id": 9, "method": "ping"}, closed_stream, (404, -32001, 9, NO_STREAM)),
 ])
 def test_a_message_that_cannot_be_answered_is_refused_and_takes_no_place(msg: Any, stream: Any, told: tuple) -> None:
     target = stream()
@@ -340,12 +335,12 @@ def test_a_request_is_named_in_a_log_line_by_its_id_and_its_method() -> None:
 def test_a_stream_that_owes_its_backlog_refuses_the_next_request_and_takes_one_again_after_a_write() -> None:
     stream = sse.SseStream()
     for _ in range(sse.BACKLOG):
-        assert sse.sse_refusal({"id": 1, "method": "ping"}, stream) == (0, None)
-    status, refused = sse.sse_refusal({"id": 2, "method": "ping"}, stream)
+        assert sse.sse_refusal({"jsonrpc": "2.0", "id": 1, "method": "ping"}, stream) == (0, None)
+    status, refused = sse.sse_refusal({"jsonrpc": "2.0", "id": 2, "method": "ping"}, stream)
     assert (status, refused["error"]["code"], refused["id"]) == (503, -32000, 2)
-    assert refused["error"]["message"] == "the stream owes 64 answers it has not been able to write: read it, then send again"
+    assert refused["error"]["message"] == "the stream holds 64 messages that are running or not yet written: read it, then send again"
     # The number the README names.
     assert stream.owed == sse.BACKLOG == 64
     stream.release()
-    assert sse.sse_refusal({"id": 3, "method": "ping"}, stream) == (0, None)
+    assert sse.sse_refusal({"jsonrpc": "2.0", "id": 3, "method": "ping"}, stream) == (0, None)
     assert stream.owed == sse.BACKLOG

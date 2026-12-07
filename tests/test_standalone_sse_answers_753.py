@@ -215,14 +215,9 @@ def test_a_request_that_raises_is_answered_with_the_error_on_the_stream() -> Non
     assert stream.queue.get_nowait() == {"jsonrpc": "2.0", "id": "a", "error": {"code": -32603, "message": "LookupError: no such thing"}}
 
 
-@pytest.mark.parametrize("msg", [
-    {"method": "notifications/initialized"},
-    # The RPC layer returns nothing for this method with an id as well, and "nothing" is not a frame to write.
-    {"id": 5, "method": "notifications/initialized"},
-])
-def test_a_message_the_rpc_layer_has_no_answer_for_puts_nothing_on_the_stream_and_frees_its_place(msg: dict[str, Any]) -> None:
+def test_a_notification_the_rpc_layer_has_no_answer_for_puts_nothing_on_the_stream_and_frees_its_place() -> None:
     stream = tsse.ThreadStream()
-    assert on_stream(stream, lambda msg: None, msg) == []
+    assert on_stream(stream, lambda msg: None, {"method": "notifications/initialized"}) == []
     assert stream.queue.empty()
     assert stream.owed == 0
 

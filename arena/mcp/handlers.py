@@ -15,6 +15,7 @@ from arena.handler_context import McpHandlerContext
 from arena.handler_helpers import authed
 from arena.mcp.runtime import now_ms, sid
 from arena.mcp.sse_handlers import make_sse_handlers
+from arena.mcp.sse_transport import forget_session
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,7 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
             return r
         try:
             sess = request.headers.get("Mcp-Session-Id", "")
-            request.app[APP_MCP_SESSIONS].pop(sess, None)
+            forget_session(request.app[APP_MCP_SESSIONS], sess)
             return web.Response(status=204, headers={"Access-Control-Allow-Origin": "*"})
         except Exception as e:
             return ctx.cors_json_response({"ok": False, "error": str(e)}, status=500)
