@@ -103,8 +103,8 @@ def test_a_request_the_rpc_layer_took_for_a_notification_is_told_so_on_the_strea
     log.assert_not_called()
 
 
-@pytest.fixture
-def token() -> Any:
+@pytest.fixture(name="token")
+def registered_token() -> Any:
     """A registered token with a backslash in it: `repr` writes it with two."""
     value = "abcdefghijkl\\mnopqrst"
     assert register_literal_secret(value)
