@@ -1,45 +1,37 @@
-"""
-What adb prints must reach the caller readable on a host whose code page is not UTF-8.
-
-Why this file exists
---------------------
-On a Russian Windows, ``POST /v1/mobile/connect`` to a phone that does not
-answer returned the reason as mojibake (#767): adb converts the system
-error text to UTF-8 before it writes to a pipe, and
-``arena.mobile.adb.run`` decoded that pipe with ``text=True`` alone, which
-means the locale code page (cp1251 there). The operator saw "cannot
-connect to ...:" followed by unreadable characters instead of the sentence
-Windows gave.
-
-The stand-in below is a real program that writes UTF-8 bytes, started by
-the real ``subprocess.run``, so the decoding under test is the one the
-bridge performs. Nothing in ``subprocess`` is patched. One test runs the
-same calls in a child interpreter whose locale encoding is not UTF-8, so
-the difference between "UTF-8" and "whatever the locale says" shows on a
-UTF-8 host too.
-
-Sabotage record (Linux, UTF-8 locale, 5 tests)
-----------------------------------------------
-* both lines ``kwargs["encoding"]`` / ``kwargs["errors"]`` removed from
-  ``arena/mobile/adb.py``: 2 failed
-  (``test_bytes_that_are_not_utf8_do_not_raise``,
-  ``test_the_text_does_not_depend_on_the_locale_of_the_bridge``);
-* only ``kwargs["encoding"]`` removed: 1 failed
-  (``test_the_text_does_not_depend_on_the_locale_of_the_bridge``);
-* only ``kwargs["errors"]`` removed: 1 failed
-  (``test_bytes_that_are_not_utf8_do_not_raise``).
-
-The text comparison was also checked apart from the test suite, with the
-same stand-in and the same ``subprocess.run`` arguments, on Windows 10 with
-code page 1251: Python 3.14.10 returns mojibake without the two lines and
-the right text with them. Python 3.15 turns UTF-8 mode on by default, so
-there the text is right either way and only the invalid bytes differ.
-"""
+"""#767: what adb prints reaches the caller readable on a host whose code page is not UTF-8."""
+# On a Russian Windows, `POST /v1/mobile/connect` to a phone that does not
+# answer returned the reason as mojibake: adb converts the system error text
+# to UTF-8 before it writes to a pipe, and `arena.mobile.adb.run` decoded that
+# pipe with `text=True` alone, which means the locale code page (cp1251
+# there). The operator saw "cannot connect to ...:" followed by unreadable
+# characters instead of the sentence Windows gave.
+#
+# The stand-in below is a real program that writes UTF-8 bytes, started by the
+# real `subprocess.run`, so the decoding under test is the one the bridge
+# performs. Nothing in `subprocess` is patched. One test runs the same calls
+# in a child interpreter whose locale encoding is not UTF-8, so the difference
+# between "UTF-8" and "whatever the locale says" shows on a UTF-8 host too.
+#
+# Sabotage record (Linux, UTF-8 locale, 5 tests):
+#   * both lines `kwargs["encoding"]` / `kwargs["errors"]` removed from
+#     `arena/mobile/adb.py`: 2 failed
+#     (`test_bytes_that_are_not_utf8_do_not_raise`,
+#     `test_the_text_does_not_depend_on_the_locale_of_the_bridge`);
+#   * only `kwargs["encoding"]` removed: 1 failed
+#     (`test_the_text_does_not_depend_on_the_locale_of_the_bridge`);
+#   * only `kwargs["errors"]` removed: 1 failed
+#     (`test_bytes_that_are_not_utf8_do_not_raise`).
+#
+# The text comparison was also checked apart from the test suite, with the
+# same stand-in and the same `subprocess.run` arguments, on Windows 10 with
+# code page 1251: Python 3.14.10 returns mojibake without the two lines and
+# the right text with them. Python 3.15 turns UTF-8 mode on by default, so
+# there the text is right either way and only the invalid bytes differ.
 from __future__ import annotations
 
 import json
 import os
-import subprocess
+import subprocess  # nosec B404 -- a child interpreter under another locale
 import sys
 from pathlib import Path
 
@@ -83,12 +75,10 @@ print(json.dumps({
 
 
 def _write_stand_in(directory: Path) -> tuple[str, dict[str, str]]:
-    """Write the stand-in and its launcher; return the launcher and the variables it reads.
-
-    The launcher holds no path. The interpreter and the script reach it
-    through the environment, so a profile directory or an interpreter path
-    with non-ASCII characters cannot break the file.
-    """
+    """Write the stand-in and its launcher; return the launcher and the variables it reads."""
+    # The launcher holds no path. The interpreter and the script reach it
+    # through the environment, so a profile directory or an interpreter path
+    # with non-ASCII characters cannot break the file.
     script = directory / "adb_stand_in.py"
     script.write_text(STAND_IN, encoding="utf-8")
     variables = {"ADB_STAND_IN_PYTHON": sys.executable, "ADB_STAND_IN_SCRIPT": str(script)}
@@ -150,9 +140,10 @@ def test_the_text_does_not_depend_on_the_locale_of_the_bridge(tmp_path):
     # ASCII, on Windows the ANSI code page of the system stays in force.
     environment = dict(os.environ, **variables, LC_ALL="C", LANG="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
 
-    child = subprocess.run(
+    # nosemgrep: dangerous-subprocess-use-audit -- fixed argv (this interpreter, code from this file, a path made here), no shell
+    child = subprocess.run(  # nosec B603 -- fixed argv, no shell
         [sys.executable, "-c", UNDER_ANOTHER_LOCALE, program],
-        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120,
+        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120, check=False,
     )
 
     assert child.returncode == 0, child.stderr[-2000:]
