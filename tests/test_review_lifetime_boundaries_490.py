@@ -144,14 +144,34 @@ def test_real_deeply_nested_non_object_task_never_escapes_the_reader(tmp_path):
     assert result is None or "invalid_submission" in result
 
 
-def test_recovery_tolerates_a_staging_leaf_already_removed(tmp_path, monkeypatch):
+def _rename_without_replacing_works(directory: Path) -> bool:
+    """Whether this kernel and file system can move a file without replacing; asked by doing it once."""
+    directory.mkdir()
+    staged = directory / "staged"
+    staged.write_bytes(b"")
+    try:
+        private_paths._rename_without_replacing(staged, directory / "published", {})
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_recovery_tolerates_a_staging_leaf_already_removed(tmp_path, monkeypatch, hard_links):
     from arena.tasks import queue
 
+    if not hard_links:
+        if not _rename_without_replacing_works(tmp_path / "probe"):
+            pytest.skip("renameat2(RENAME_NOREPLACE) is not available here; systems without it have hard links")
+        monkeypatch.setattr(private_paths, "_os_link", None)  # what the Python of Android has (#768)
     real_link = queue._link_failed_task
 
     def published_and_cleaned(staged, target, parent_fd):
         installed = real_link(staged, target, parent_fd)
-        private_paths.unlink_staged(staged, parent_fd)
+        # Where there are no hard links the publication is a rename and the
+        # staged name is gone already (#768); the leaf is absent either way.
+        with contextlib.suppress(FileNotFoundError):
+            private_paths.unlink_staged(staged, parent_fd)
         return installed
 
     monkeypatch.setattr(queue, "_link_failed_task", published_and_cleaned)

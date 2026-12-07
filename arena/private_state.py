@@ -11,7 +11,13 @@ import time
 from pathlib import Path
 from typing import Any
 
-from arena.private_paths import create_staged_file, directory_matches, pinned_directory, unlink_staged
+from arena.private_paths import (
+    create_staged_file,
+    directory_matches,
+    link_without_replacing,
+    pinned_directory,
+    unlink_staged,
+)
 
 _replace = os.replace
 # ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION: what Windows answers while
@@ -89,7 +95,7 @@ def _publish(staged: Path, target: Path, replace: bool, parent_fd: int | None) -
     if replace:
         _replace_once_released(source, destination, **kwargs)
     else:
-        os.link(source, destination, follow_symlinks=False, **kwargs)
+        link_without_replacing(source, destination, follow_symlinks=False, **kwargs)
 
 
 def _replace_once_released(source: Any, destination: Any, **kwargs: Any) -> None:
