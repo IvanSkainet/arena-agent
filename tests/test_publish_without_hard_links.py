@@ -12,15 +12,20 @@
 # renameat2(RENAME_NOREPLACE); these tests pin the guarantee on that path and
 # the import on a Python that lacks the names Android lacks.
 #
-# Sabotage record (Linux; the 11 tests of this file):
+# Sabotage record (Linux; the 14 tests of this file), each change alone:
 #   1. `_link = os.link` restored in `arena/tasks/queue.py`: 2 failed, the
 #      import test and the child that publishes.
-#   2. `os.link(...)` restored in `arena/private_state.py`: 2 failed, the
-#      child that publishes and the refusal test.
+#   2. `os.link(...)` restored in `arena/private_state.py`: 3 failed.
 #   3. `_RENAME_NOREPLACE = 0` in `arena/private_paths.py` (a plain rename):
 #      4 failed, every "second publisher" test; the first record was
 #      overwritten.
-#   4. `_keep_private` emptied: 1 failed, the mode test.
+#   4. `_keep_private` not called: 1 failed, the mode test.
+#   5. only EACCES and EPERM lead to the rename: 1 failed, the sweep with
+#      "os.link not supported".
+#   6. every OSError of the link leads to the rename: 1 failed, the test with
+#      "no space left".
+#   7. the keywords are not checked: 1 failed, the misspelt keyword.
+#   8. the refusal of the link raised instead of the last failure: 1 failed.
 #
 # Found by running the whole suite on the phone:
 # `test_recovery_tolerates_a_staging_leaf_already_removed` in
@@ -31,6 +36,7 @@
 # links fails on Linux as it did on the phone.
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -126,6 +132,10 @@ def _refuse(*args, **kwargs):
     raise PermissionError(13, "Permission denied")
 
 
+def _not_supported(*args, **kwargs):
+    raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+
+
 @pytest.fixture(name="no_hard_links")
 def fixture_no_hard_links(monkeypatch):
     """The Python of Android: there is no os.link to call."""
@@ -138,10 +148,11 @@ def fixture_refused_hard_links(monkeypatch):
     monkeypatch.setattr(private_paths, "_os_link", _refuse)
 
 
-@pytest.fixture(name="without_hard_links", params=["no os.link", "os.link refused"])
+@pytest.fixture(name="without_hard_links", params=["no os.link", "os.link refused", "os.link not supported"])
 def fixture_without_hard_links(request, monkeypatch):
-    """Both shapes of a system without hard links."""
-    monkeypatch.setattr(private_paths, "_os_link", None if request.param == "no os.link" else _refuse)
+    """Every shape of a system without hard links."""
+    shapes = {"no os.link": None, "os.link refused": _refuse, "os.link not supported": _not_supported}
+    monkeypatch.setattr(private_paths, "_os_link", shapes[request.param])
 
 
 def _leftovers(directory: Path) -> list[str]:
@@ -217,18 +228,47 @@ def test_a_refused_hard_link_is_published_by_renaming(tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="a refused hard link is raised as it is on Windows")
 @pytest.mark.usefixtures("refused_hard_links")
-def test_the_refusal_is_reported_when_renaming_is_not_available(tmp_path, monkeypatch):
-    def not_available(*args):
-        raise OSError(38, "Function not implemented")
+def test_what_the_system_lacks_is_reported_when_renaming_is_not_available_either(tmp_path, monkeypatch):
+    def not_available():
+        raise OSError(errno.ENOSYS, "needs hard links or renameat2")
 
-    monkeypatch.setattr(private_paths, "_rename_without_replacing", not_available)
+    monkeypatch.setattr(private_paths, "_renameat2", not_available)
     target = tmp_path / "state.json"
 
-    with pytest.raises(PermissionError):
+    with pytest.raises(OSError, match="needs hard links or renameat2") as failure:
         write_private_json(target, {"n": 1}, replace=False)
 
+    assert failure.value.errno == errno.ENOSYS
+    assert isinstance(failure.value.__cause__, PermissionError)
     assert not target.exists()
     assert _leftovers(tmp_path) == []
+
+
+def test_an_error_of_the_link_that_is_not_a_refusal_is_raised_as_it_is(tmp_path, monkeypatch):
+    def no_space(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def must_not_run(*args):
+        raise AssertionError("the rename was tried after an error that is not a refusal")
+
+    monkeypatch.setattr(private_paths, "_os_link", no_space)
+    monkeypatch.setattr(private_paths, "_rename_without_replacing", must_not_run)
+
+    with pytest.raises(OSError) as failure:
+        write_private_json(tmp_path / "state.json", {"n": 1}, replace=False)
+
+    assert failure.value.errno == errno.ENOSPC
+
+
+@pytest.mark.usefixtures("no_hard_links")
+def test_a_misspelt_keyword_is_refused_and_nothing_is_published(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "staged").write_bytes(b"x")
+
+    with pytest.raises(TypeError, match="dst_dirfd"):
+        private_paths.link_without_replacing("staged", "published", dst_dirfd=3)
+
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["staged"]
 
 
 @renameat2_only

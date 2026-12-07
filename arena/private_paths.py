@@ -21,6 +21,10 @@ from typing import Any
 _os_link = getattr(os, "link", None)
 _AT_FDCWD = -100
 _RENAME_NOREPLACE = 1
+# What link() answers where hard links are not to be had: Android (EACCES),
+# a file system without them (EPERM, or "operation not supported").
+_NO_HARD_LINKS = frozenset({errno.EACCES, errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP})
+_LINK_KEYWORDS = frozenset({"src_dir_fd", "dst_dir_fd", "follow_symlinks"})
 
 
 def _child_directory(parent_fd: int, name: str, flags: int) -> int:
@@ -118,23 +122,28 @@ def link_without_replacing(source: Any, destination: Any, **kwargs: Any) -> None
         return
     try:
         _os_link(source, destination, **kwargs)
-    except PermissionError as refused:
+    except OSError as refused:
+        if os.name == "nt" or refused.errno not in _NO_HARD_LINKS:
+            raise
         _rename_after_refusal(refused, source, destination, kwargs)
 
 
-def _rename_after_refusal(refused: PermissionError, source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
-    if os.name == "nt":
-        raise refused
+def _rename_after_refusal(refused: OSError, source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
     try:
         _rename_without_replacing(source, destination, kwargs)
     except FileExistsError:
         raise
     except OSError as unavailable:
-        # The refusal of the link is the fact the caller can act on.
-        raise refused from unavailable
+        # The last failure says what the system lacks; the refusal of the link stays in the chain.
+        raise unavailable from refused
 
 
 def _rename_without_replacing(source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
+    unexpected = sorted(kwargs.keys() - _LINK_KEYWORDS)
+    if unexpected:
+        # os.link refuses a keyword it does not know; a misspelt dir_fd must
+        # not publish relative to the working directory here either.
+        raise TypeError(f"link_without_replacing() got an unexpected keyword argument {unexpected[0]!r}")
     destination_fd = kwargs.get("dst_dir_fd")
     result = _renameat2()(
         _directory(kwargs.get("src_dir_fd")), os.fsencode(source),
