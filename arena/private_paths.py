@@ -108,55 +108,72 @@ def directory_matches(path: Path, parent_fd: int | None) -> bool:
 
 
 def link_without_replacing(source: Any, destination: Any, **kwargs: Any) -> None:
-    """Publish a staged file under its final name: atomically, never over a file.
-
-    Takes what ``os.link`` takes and is a hard link wherever the system has
-    one. Where it has none, the staged file is moved with
-    ``renameat2(RENAME_NOREPLACE)``: the same guarantee, a second publisher
-    gets ``FileExistsError``, and the staged name no longer exists afterwards.
-    """
+    """Publish a staged file under its final name: atomically, and never over an existing file."""
+    # Takes what os.link takes and is a hard link wherever the system has one.
+    # Where it has none, the staged file is moved with
+    # renameat2(RENAME_NOREPLACE): the same guarantee, a second publisher gets
+    # FileExistsError, and the staged name no longer exists afterwards.
     if _os_link is None:
         _rename_without_replacing(source, destination, kwargs)
         return
     try:
         _os_link(source, destination, **kwargs)
     except PermissionError as refused:
-        if os.name == "nt":
-            raise
-        try:
-            _rename_without_replacing(source, destination, kwargs)
-        except FileExistsError:
-            raise
-        except OSError as unavailable:
-            # The refusal of the link is the fact the caller can act on.
-            raise refused from unavailable
+        _rename_after_refusal(refused, source, destination, kwargs)
+
+
+def _rename_after_refusal(refused: PermissionError, source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
+    if os.name == "nt":
+        raise refused
+    try:
+        _rename_without_replacing(source, destination, kwargs)
+    except FileExistsError:
+        raise
+    except OSError as unavailable:
+        # The refusal of the link is the fact the caller can act on.
+        raise refused from unavailable
 
 
 def _rename_without_replacing(source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
-    rename = _renameat2()
-    source_fd = kwargs.get("src_dir_fd")
     destination_fd = kwargs.get("dst_dir_fd")
-    result = rename(
-        _AT_FDCWD if source_fd is None else source_fd, os.fsencode(source),
-        _AT_FDCWD if destination_fd is None else destination_fd, os.fsencode(destination),
-        _RENAME_NOREPLACE,
+    result = _renameat2()(
+        _directory(kwargs.get("src_dir_fd")), os.fsencode(source),
+        _directory(destination_fd), os.fsencode(destination), _RENAME_NOREPLACE,
     )
     if result != 0:
         import ctypes
 
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code), os.fspath(source), None, os.fspath(destination))
+    _keep_private(destination, destination_fd)
+
+
+def _directory(descriptor: int | None) -> int:
+    return _AT_FDCWD if descriptor is None else descriptor
+
+
+def _keep_private(name: Any, parent_fd: int | None) -> None:
+    # Some file systems reset the mode across a rename (AGENTS.md, file-mode
+    # discipline). The mode is set through a descriptor of the file itself,
+    # so a name swapped in afterwards is never the one that is changed.
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    try:
+        os.fchmod(descriptor, 0o600)
+    finally:
+        os.close(descriptor)
 
 
 def _renameat2() -> Any:
+    # bionic exports renameat2 from Android 11 (API 30); glibc from 2.28.
+    unavailable = "publishing without replacement needs hard links or renameat2 (on Android: version 11 or newer)"
     if os.name == "nt":
-        raise OSError(errno.ENOSYS, "this system has neither hard links nor renameat2")
+        raise OSError(errno.ENOSYS, unavailable)
     import ctypes
 
     try:
         function = ctypes.CDLL(None, use_errno=True).renameat2
     except (AttributeError, OSError) as missing:
-        raise OSError(errno.ENOSYS, "this system has neither hard links nor renameat2") from missing
+        raise OSError(errno.ENOSYS, unavailable) from missing
     function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     function.restype = ctypes.c_int
     return function

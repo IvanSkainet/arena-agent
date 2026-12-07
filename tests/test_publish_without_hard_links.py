@@ -1,36 +1,42 @@
-"""The bridge must import and keep its publication guarantee where hard links do not exist.
-
-Why this file exists
---------------------
-Android does not let an application create a hard link. The Python built
-for Android therefore has no ``os.link`` (measured: Termux, Python 3.14.10,
-``sys.platform == "android"``), and ``link()`` itself answers ``EACCES``
-there. ``arena/tasks/queue.py`` read ``os.link`` at import, so
-``import unified_bridge`` raised ``AttributeError`` and the bridge could not
-start on a phone (#768). ``arena/private_state.py`` would have raised the
-same at its first publication without replacement.
-
-Both places publish a finished file under its final name, atomically and
-never over an existing one. Without hard links that is
-``renameat2(RENAME_NOREPLACE)``; these tests pin the guarantee on that path
-and the import on a Python that lacks the names Android lacks.
-
-Sabotage record (Linux, 8 tests)
---------------------------------
-1. ``_link = os.link`` restored in ``arena/tasks/queue.py``: 2 failed, the
-   import test and the child that publishes.
-2. ``os.link(...)`` restored in ``arena/private_state.py``: 2 failed, the
-   child that publishes and the refusal test.
-3. ``_RENAME_NOREPLACE = 0`` in ``arena/private_paths.py`` (a plain
-   rename): 4 failed, every "second publisher" test; the first record was
-   overwritten.
-"""
+"""#768: the bridge imports, and publishes without overwriting, where hard links do not exist."""
+# Android does not let an application create a hard link. The Python built
+# for Android therefore has no `os.link` (measured: Termux, Python 3.14.10,
+# `sys.platform == "android"`), and `link()` itself answers EACCES there.
+# `arena/tasks/queue.py` read `os.link` at import, so `import unified_bridge`
+# raised AttributeError and the bridge could not start on a phone.
+# `arena/private_state.py` would have raised the same at its first
+# publication without replacement.
+#
+# Both places publish a finished file under its final name, atomically and
+# never over an existing one. Without hard links that is
+# renameat2(RENAME_NOREPLACE); these tests pin the guarantee on that path and
+# the import on a Python that lacks the names Android lacks.
+#
+# Sabotage record (Linux; the 11 tests of this file):
+#   1. `_link = os.link` restored in `arena/tasks/queue.py`: 2 failed, the
+#      import test and the child that publishes.
+#   2. `os.link(...)` restored in `arena/private_state.py`: 2 failed, the
+#      child that publishes and the refusal test.
+#   3. `_RENAME_NOREPLACE = 0` in `arena/private_paths.py` (a plain rename):
+#      4 failed, every "second publisher" test; the first record was
+#      overwritten.
+#   4. `_keep_private` emptied: 1 failed, the mode test.
+#
+# Found by running the whole suite on the phone:
+# `test_recovery_tolerates_a_staging_leaf_already_removed` in
+# `tests/test_review_lifetime_boundaries_490.py` removed the staged name
+# itself after the publication. After a rename that name is gone, so the test
+# failed on the phone and nowhere else. It now runs on both paths and
+# tolerates the absent name; without the tolerance the case without hard
+# links fails on Linux as it did on the phone.
 from __future__ import annotations
 
 import json
 import os
-import subprocess
+import stat
+import subprocess  # nosec B404 -- a child interpreter with names removed from its own `os`
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -42,7 +48,7 @@ from arena.tasks import queue
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Names the Python on Android does not have and Linux CPython does; read from
-# a phone (#768). The import test removes whichever of them exist here.
+# a phone (#768). The child removes whichever of them exist here.
 ABSENT_ON_ANDROID = {
     "os": ["link", "getloadavg", "getxattr", "setxattr", "listxattr", "removexattr", "posix_spawn",
            "posix_spawnp", "copy_file_range", "confstr", "ctermid", "memfd_create", "pidfd_open", "wait3"],
@@ -86,39 +92,68 @@ print(json.dumps(report))
 '''
 
 
+def _renameat2_works() -> bool:
+    """Whether this kernel and the file system of the temporary directory move a file without replacing."""
+    with tempfile.TemporaryDirectory() as directory:
+        staged = Path(directory, "staged")
+        staged.write_bytes(b"")
+        try:
+            private_paths._rename_without_replacing(staged, Path(directory, "published"), {})
+        except OSError:
+            return False
+    return True
+
+
+RENAMEAT2_WORKS = _renameat2_works()
+renameat2_only = pytest.mark.skipif(
+    not RENAMEAT2_WORKS,
+    reason="renameat2(RENAME_NOREPLACE) is not available here; systems without it have hard links",
+)
+
+
 def _child_without_them(tmp_path: Path, *extra: str) -> dict:
     environment = dict(os.environ, ARENA_AGENT_HOME=str(tmp_path / "home"), ARENA_TOKEN_FILE=str(tmp_path / "token"))
-    child = subprocess.run(
+    # nosemgrep: dangerous-subprocess-use-audit -- fixed argv (this interpreter, code and data from this file), no shell
+    child = subprocess.run(  # nosec B603 -- fixed argv, no shell
         [sys.executable, "-c", CHILD_WITHOUT_THEM, json.dumps(ABSENT_ON_ANDROID), *extra],
-        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120,
+        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120, check=False,
     )
     assert child.returncode == 0, child.stderr[-2000:]
     return json.loads(child.stdout.strip().splitlines()[-1])
 
 
-renameat2_only = pytest.mark.skipif(
-    not sys.platform.startswith(("linux", "android")),
-    reason="renameat2 is a Linux system call; other systems have hard links",
-)
+def _refuse(*args, **kwargs):
+    raise PermissionError(13, "Permission denied")
 
 
-@pytest.fixture
-def no_hard_links(monkeypatch):
+@pytest.fixture(name="no_hard_links")
+def fixture_no_hard_links(monkeypatch):
     """The Python of Android: there is no os.link to call."""
     monkeypatch.setattr(private_paths, "_os_link", None)
 
 
-@pytest.fixture
-def refused_hard_links(monkeypatch):
+@pytest.fixture(name="refused_hard_links")
+def fixture_refused_hard_links(monkeypatch):
     """An older Python on Android: os.link exists and the system refuses it."""
-    def refuse(*args, **kwargs):
-        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(private_paths, "_os_link", _refuse)
 
-    monkeypatch.setattr(private_paths, "_os_link", refuse)
+
+@pytest.fixture(name="without_hard_links", params=["no os.link", "os.link refused"])
+def fixture_without_hard_links(request, monkeypatch):
+    """Both shapes of a system without hard links."""
+    monkeypatch.setattr(private_paths, "_os_link", None if request.param == "no os.link" else _refuse)
 
 
 def _leftovers(directory: Path) -> list[str]:
     return sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".tmp"))
+
+
+def test_the_skip_cannot_hide_the_loss_of_renameat2_on_linux():
+    # The tests below are skipped where renameat2 does not work. On Linux it
+    # works since kernel 3.15 on the file systems a temporary directory is on,
+    # so a "skip" there would mean the code under test stopped working.
+    if sys.platform == "linux":
+        assert RENAMEAT2_WORKS
 
 
 def test_the_bridge_imports_on_a_python_without_the_names_android_lacks(tmp_path):
@@ -144,7 +179,8 @@ def test_a_process_without_os_link_publishes_once_and_never_overwrites(tmp_path)
 
 
 @renameat2_only
-def test_a_private_file_is_published_without_hard_links(tmp_path, no_hard_links):
+@pytest.mark.usefixtures("no_hard_links")
+def test_a_private_file_is_published_without_hard_links(tmp_path):
     target = tmp_path / "state.json"
 
     write_private_json(target, {"n": 1}, replace=False)
@@ -154,7 +190,8 @@ def test_a_private_file_is_published_without_hard_links(tmp_path, no_hard_links)
 
 
 @renameat2_only
-def test_a_second_publisher_does_not_overwrite_without_hard_links(tmp_path, no_hard_links):
+@pytest.mark.usefixtures("no_hard_links")
+def test_a_second_publisher_does_not_overwrite_without_hard_links(tmp_path):
     target = tmp_path / "state.json"
     write_private_json(target, {"n": 1}, replace=False)
 
@@ -166,7 +203,8 @@ def test_a_second_publisher_does_not_overwrite_without_hard_links(tmp_path, no_h
 
 
 @renameat2_only
-def test_a_refused_hard_link_is_published_by_renaming(tmp_path, refused_hard_links):
+@pytest.mark.usefixtures("refused_hard_links")
+def test_a_refused_hard_link_is_published_by_renaming(tmp_path):
     target = tmp_path / "state.json"
 
     write_private_json(target, {"n": 1}, replace=False)
@@ -177,7 +215,9 @@ def test_a_refused_hard_link_is_published_by_renaming(tmp_path, refused_hard_lin
     assert _leftovers(tmp_path) == []
 
 
-def test_the_refusal_is_reported_when_renaming_is_not_available(tmp_path, refused_hard_links, monkeypatch):
+@pytest.mark.skipif(os.name == "nt", reason="a refused hard link is raised as it is on Windows")
+@pytest.mark.usefixtures("refused_hard_links")
+def test_the_refusal_is_reported_when_renaming_is_not_available(tmp_path, monkeypatch):
     def not_available(*args):
         raise OSError(38, "Function not implemented")
 
@@ -192,7 +232,25 @@ def test_the_refusal_is_reported_when_renaming_is_not_available(tmp_path, refuse
 
 
 @renameat2_only
-def test_a_failed_task_record_is_published_once_without_hard_links(tmp_path, no_hard_links):
+@pytest.mark.usefixtures("no_hard_links")
+def test_the_published_file_is_private_even_if_the_rename_reset_its_mode(tmp_path, monkeypatch):
+    real = private_paths._renameat2()
+
+    def rename_on_a_file_system_that_resets_modes(source_fd, source, destination_fd, destination, flags):
+        os.chmod(source, 0o644, dir_fd=None if source_fd == private_paths._AT_FDCWD else source_fd)
+        return real(source_fd, source, destination_fd, destination, flags)
+
+    monkeypatch.setattr(private_paths, "_renameat2", lambda: rename_on_a_file_system_that_resets_modes)
+    target = tmp_path / "state.json"
+
+    write_private_json(target, {"n": 1}, replace=False)
+
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@renameat2_only
+@pytest.mark.usefixtures("no_hard_links")
+def test_a_failed_task_record_is_published_once_without_hard_links(tmp_path):
     record = tmp_path / "t1.json"
 
     assert queue._publish_failed_task(record, {"id": "first"}) is True
@@ -203,17 +261,25 @@ def test_a_failed_task_record_is_published_once_without_hard_links(tmp_path, no_
 
 
 @renameat2_only
-def test_an_interrupted_task_is_recorded_as_failed_without_hard_links(tmp_path, no_hard_links):
+@pytest.mark.usefixtures("without_hard_links")
+def test_a_sweep_reclaims_what_is_free_and_keeps_what_exists_without_hard_links(tmp_path):
     running = tmp_path / "queue" / "running"
     failed = tmp_path / "queue" / "failed"
     running.mkdir(parents=True)
-    (running / "t1.json").write_text(json.dumps({"id": "t1", "state": "running", "pid": 999_999_999}), encoding="utf-8")
+    for name in ("a", "b", "c"):
+        (running / f"{name}.json").write_text(json.dumps({"id": name, "state": "running", "pid": 999_999_999}), encoding="utf-8")
+    failed.mkdir()
+    (failed / "b.json").write_text('{"important":"original"}', encoding="utf-8")
 
     result = queue.reclaim_interrupted_tasks(
         running=running, failed=failed, now_fn=lambda: "2026-12-07T00:00:00+00:00", alive=lambda _: False,
     )
 
     assert result["ok"] is True, result
-    assert not (running / "t1.json").exists()
-    assert json.loads((failed / "t1.json").read_text(encoding="utf-8"))["id"] == "t1"
-    assert _leftovers(failed) == []
+    assert sorted(result["reclaimed"]) == ["a", "c"]
+    assert (failed / "b.json").read_text(encoding="utf-8") == '{"important":"original"}'
+    for name in ("a", "c"):
+        record = json.loads((failed / f"{name}.json").read_text(encoding="utf-8"))
+        assert (record["id"], record["state"], record["reason"]) == (name, "failed", "interrupted")
+    assert sorted(entry.name for entry in failed.iterdir()) == ["a.json", "b.json", "c.json"]
+    assert list(running.iterdir()) == []
