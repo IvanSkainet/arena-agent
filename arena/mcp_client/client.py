@@ -74,6 +74,11 @@ def _command_allowed(command: str) -> bool:
 _PROTOCOL_VERSION = "2025-03-26"
 
 
+def _valid_process_time(value: float) -> bool:
+    """A creation timestamp must be finite and positive to verify identity."""
+    return math.isfinite(value) and value > 0
+
+
 def _now() -> float:
     """Wall-clock seconds seam for deterministic request deadline tests."""
     return time.time()
@@ -377,7 +382,6 @@ class McpClientManager:
 
         reaped: list[int] = []
         skipped: list[int] = []
-        me = os.getpid()
         for pf in self._pid_files():
             try:
                 rec = json.loads(pf.read_text(encoding="utf-8"))
@@ -406,7 +410,7 @@ class McpClientManager:
                 skipped.append(child_pid)
                 continue
             # Leave servers owned by a still-running bridge (ours or another).
-            if bridge_pid == me:
+            if bridge_pid == os.getpid():
                 continue
             try:
                 if psutil.pid_exists(int(bridge_pid)):
@@ -419,7 +423,7 @@ class McpClientManager:
             try:
                 recorded_time = float(started)
                 actual_time = proc.create_time()
-                if not (math.isfinite(recorded_time) and recorded_time > 0 and math.isfinite(actual_time) and actual_time > 0):
+                if not (_valid_process_time(recorded_time) and _valid_process_time(actual_time)):
                     skipped.append(child_pid)
                     continue
                 if abs(actual_time - recorded_time) > 86400:

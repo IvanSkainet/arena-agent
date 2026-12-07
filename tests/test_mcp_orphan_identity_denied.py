@@ -54,11 +54,13 @@ def test_reap_preserves_process_and_marker_when_identity_is_denied(tmp_path, mon
 
 
 def test_reap_leaves_a_real_child_alive_if_start_identity_is_denied(tmp_path, monkeypatch):
-    import subprocess  # nosec B404 -- test owns and cleans up the child
+    import multiprocessing
+    import time
 
     import psutil
 
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])  # nosec B603 -- fixed interpreter and script
+    child = multiprocessing.Process(target=time.sleep, args=(30,))
+    child.start()
     try:
         real_process = psutil.Process(child.pid)
 
@@ -84,12 +86,13 @@ def test_reap_leaves_a_real_child_alive_if_start_identity_is_denied(tmp_path, mo
 
         result = mgr.reap_orphans()
 
-        assert child.poll() is None
+        assert child.is_alive()
         assert result["skipped"] == [child.pid]
         assert record.exists()
     finally:
         child.terminate()
-        child.wait(timeout=10)
+        child.join(timeout=10)
+        assert not child.is_alive()
 
 
 @pytest.mark.parametrize("started", [None, 0, -1, "NaN", "Infinity", "invalid"])
@@ -123,8 +126,9 @@ def test_reap_preserves_marker_for_unverifiable_recorded_start(tmp_path, monkeyp
     assert record.exists()
 
 
-@pytest.mark.parametrize(("recorded", "actual", "reap"), [(1, 1, True), (1, 0, False), (1, float("nan"), False)])
-def test_start_time_boundary_and_actual_identity(tmp_path, monkeypatch, recorded, actual, reap):
+@pytest.mark.parametrize("case", [(1, 1, True), (1, 0, False), (1, float("nan"), False)])
+def test_start_time_boundary_and_actual_identity(tmp_path, monkeypatch, case):
+    recorded, actual, reap = case
     terminated = []
 
     class Process:
