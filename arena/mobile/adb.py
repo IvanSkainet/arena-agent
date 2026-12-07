@@ -272,6 +272,15 @@ def run(
     else:
         kwargs["capture_output"] = True
         kwargs["text"] = True
+        # adb writes UTF-8 to a pipe on every host: its own messages
+        # (on Windows the system error text is converted from UTF-16)
+        # and whatever the device printed. `text=True` alone decodes
+        # with the locale code page, so on a Windows with a Cyrillic
+        # code page the reason of a failed `adb connect` came back as
+        # mojibake. A byte that is not UTF-8 becomes U+FFFD and never
+        # raises.
+        kwargs["encoding"] = "utf-8"
+        kwargs["errors"] = "replace"
 
     if input_bytes is not None:
         kwargs["input"] = input_bytes
