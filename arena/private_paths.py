@@ -7,12 +7,20 @@ Windows lacks Python dir_fd operations; deployment ACLs remain authoritative.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import secrets
 import stat
 import tempfile
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
+
+# Android forbids hard links to applications: the Python built for it has no
+# os.link at all, and link() itself answers EACCES there (#768).
+_os_link = getattr(os, "link", None)
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
 
 
 def _child_directory(parent_fd: int, name: str, flags: int) -> int:
@@ -97,3 +105,58 @@ def directory_matches(path: Path, parent_fd: int | None) -> bool:
         return False
     pinned = os.fstat(parent_fd)
     return (current.st_dev, current.st_ino) == (pinned.st_dev, pinned.st_ino)
+
+
+def link_without_replacing(source: Any, destination: Any, **kwargs: Any) -> None:
+    """Publish a staged file under its final name: atomically, never over a file.
+
+    Takes what ``os.link`` takes and is a hard link wherever the system has
+    one. Where it has none, the staged file is moved with
+    ``renameat2(RENAME_NOREPLACE)``: the same guarantee, a second publisher
+    gets ``FileExistsError``, and the staged name no longer exists afterwards.
+    """
+    if _os_link is None:
+        _rename_without_replacing(source, destination, kwargs)
+        return
+    try:
+        _os_link(source, destination, **kwargs)
+    except PermissionError as refused:
+        if os.name == "nt":
+            raise
+        try:
+            _rename_without_replacing(source, destination, kwargs)
+        except FileExistsError:
+            raise
+        except OSError as unavailable:
+            # The refusal of the link is the fact the caller can act on.
+            raise refused from unavailable
+
+
+def _rename_without_replacing(source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
+    rename = _renameat2()
+    source_fd = kwargs.get("src_dir_fd")
+    destination_fd = kwargs.get("dst_dir_fd")
+    result = rename(
+        _AT_FDCWD if source_fd is None else source_fd, os.fsencode(source),
+        _AT_FDCWD if destination_fd is None else destination_fd, os.fsencode(destination),
+        _RENAME_NOREPLACE,
+    )
+    if result != 0:
+        import ctypes
+
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), os.fspath(source), None, os.fspath(destination))
+
+
+def _renameat2() -> Any:
+    if os.name == "nt":
+        raise OSError(errno.ENOSYS, "this system has neither hard links nor renameat2")
+    import ctypes
+
+    try:
+        function = ctypes.CDLL(None, use_errno=True).renameat2
+    except (AttributeError, OSError) as missing:
+        raise OSError(errno.ENOSYS, "this system has neither hard links nor renameat2") from missing
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    return function
