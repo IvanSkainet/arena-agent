@@ -113,16 +113,16 @@ say "Dependencies installed and hash-verified."
 #     ERROR: Failed to build 'psutil' when getting requirements to build
 #     wheel
 #
-# psutil's build backend refuses Android outright. There is no wheel and
-# the sdist cannot compile, so this is permanent, not a packaging blip.
-# Every psutil import in the bridge is lazy and guarded; "optional" has
-# to mean the install survives without it, and it did not.
+# The pip build failed on the device tested above. Termux also offers
+# python-psutil as a distribution package; its availability and permissions
+# may differ from pip, and some metrics or process APIs can be denied.
+# Keep the optional pip install separate so it cannot abort core setup.
 OPTIONAL="$BRIDGE_DIR/scripts/requirements-termux-optional.txt"
 if [ -f "$OPTIONAL" ] \
    && pip install --quiet --require-hashes -r "$OPTIONAL" >/dev/null 2>&1; then
     say "psutil: installed (richer metrics)"
 else
-    say "psutil: unavailable on Android, continuing (metrics degrade, nothing breaks)"
+    say "psutil: unavailable, continuing without optional metrics"
 fi
 
 # ---------------------------------------------------------------- token
