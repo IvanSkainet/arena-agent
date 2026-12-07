@@ -187,6 +187,10 @@ def handle_mobile_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any
         if a in args and args[a] not in (None, ""):
             payload[a] = args[a]
 
+    if name == "mobile.shell" and "cmd" in payload:
+        # MCP's published input is cmd; the existing HTTP API expects command.
+        payload["command"] = payload.pop("cmd")
+
     if method == "GET":
         if is_binary:
             # For screenshot: wire=json auto-forces JSON b64 already server-side.
