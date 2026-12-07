@@ -314,8 +314,9 @@ def test_a_stream_whose_set_up_fails_otherwise_leaves_no_session_either(monkeypa
     made = streams_made(monkeypatch)
 
     async def scenario(bridge: Bridge) -> None:
+        opening = bridge.open_stream(Sink(ends_after=9), OSError("no room"))
         with pytest.raises(OSError, match="no room"):
-            await bridge.open_stream(Sink(ends_after=9), OSError("no room"))
+            await opening
         assert bridge.app[APP_MCP_SESSIONS] == {}
     with_bridge(scenario)
     assert [stream.open for stream in made] == [False]

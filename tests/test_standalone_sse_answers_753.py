@@ -156,8 +156,9 @@ def test_a_quiet_stream_gets_keepalives_and_the_answer_after_them() -> None:
 
 def test_the_interval_of_a_stream_is_the_bridges_unless_it_is_given_another() -> None:
     stream = hasty()
+    write = Sink(ends_after=0).write
     with pytest.raises(BrokenPipeError):
-        tsse.pump(stream, Sink(ends_after=0).write)
+        tsse.pump(stream, write)
     assert stream.queue.asked == [(True, 15.0)]
 
 

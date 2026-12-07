@@ -68,9 +68,10 @@ def run_pump(stream: sse.SseStream, sink: Sink) -> None:
     """The pump until its reader goes away. Every interval with no answer ready passes at once."""
     async def scenario() -> None:
         problems = watched()
+        pumping = sse.pump(stream, sink.write, wait=Clock(quiet=10_000).wait)
         with pytest.raises(ConnectionResetError):
             # Bounded: a pump that never writes again must fail the test, not hold it.
-            await asyncio.wait_for(sse.pump(stream, sink.write, wait=Clock(quiet=10_000).wait), 5)
+            await asyncio.wait_for(pumping, 5)
         await settled(problems)
     asyncio.run(scenario())
 
@@ -132,8 +133,9 @@ def test_the_interval_of_a_stream_is_fifteen_seconds_unless_it_is_given_another(
     clock = Clock(quiet=1)
 
     async def scenario() -> None:
+        pumping = sse.pump(stream, Sink(ends_after=0).write, wait=clock.wait)
         with pytest.raises(ConnectionResetError):
-            await asyncio.wait_for(sse.pump(stream, Sink(ends_after=0).write, wait=clock.wait), 5)
+            await asyncio.wait_for(pumping, 5)
     asyncio.run(scenario())
     assert clock.intervals() == [15.0]
     assert sse.KEEPALIVE_S == 15.0
