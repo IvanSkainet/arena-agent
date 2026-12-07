@@ -25,7 +25,7 @@ requests==2.34.2
 idna==3.20
 # The Termux requirements generator uses PEP 440 parsing; keep it available
 # directly rather than relying on an unrelated tool's transitive dependency.
-packaging==26.3
+packaging==26.4
 pytest==9.2.0
 pytest-cov==7.1.0
 # T74: parallel execution and mandatory worker failure-propagation contracts.
