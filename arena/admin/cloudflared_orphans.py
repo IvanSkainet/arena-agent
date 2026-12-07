@@ -40,10 +40,18 @@ def _marked_owner(proc: Any, port: int) -> int | None:
 
 def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
     try:
-        # A PID that was reused after the tunnel started is not the starter.
-        return psutil.Process(starter).create_time() <= proc.create_time()
-    except psutil.Error:
+        starter_time = psutil.Process(starter).create_time()
+    except psutil.NoSuchProcess:
         return False
+    except psutil.Error:
+        # Unknown owner identity is not proof that the owner is gone.
+        return True
+    try:
+        # A PID that was reused after the tunnel started is not the starter.
+        return starter_time <= proc.create_time()
+    except psutil.Error:
+        # The tunnel vanished or its identity is unavailable; do not signal it.
+        return True
 
 
 def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> bool:
