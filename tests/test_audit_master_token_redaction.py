@@ -53,7 +53,7 @@ def _isolate_registry(monkeypatch, redact_mod):
     live (the test would pass for the wrong reason) -- and clearing only
     the snapshot would let the next registration resurrect the old one.
     """
-    monkeypatch.setattr(redact_mod, "_LITERAL_SECRETS", {}, raising=True)
+    monkeypatch.setattr(redact_mod, "_LITERAL_KINDS", {}, raising=True)
     monkeypatch.setattr(redact_mod, "_LITERAL_SNAPSHOT", (), raising=True)
 
 

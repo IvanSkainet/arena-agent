@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from arena.mcp.sse_transport import forget_session, refusal, said, sse_refusal
 from arena.mcp.standalone_common import (
     SESSIONS,
     SLOCK,
@@ -14,14 +15,20 @@ from arena.mcp.standalone_common import (
     rpc_error,
     sid,
     sys,
-    time,
 )
 from arena.mcp.standalone_rpc import handle_rpc
+from arena.mcp.standalone_sse import ThreadStream, pump, run_apart, undelivered
 
 # Explicit: TOOLS is NOT provided by the star import above -- it lives in
 # arena.mcp.standalone_tools. Until v4.155.0 this module referenced it unbound, so the code path
 # below raised AttributeError at runtime. Found while replacing star imports.
 from arena.mcp.standalone_tools import TOOLS
+
+
+def _log(text: str) -> None:
+    """One line on stderr, where this server logs."""
+    sys.stderr.write(text + "\n")
+
 
 ALLOWED_ORIGINS = {"http://localhost", "http://127.0.0.1", os.getenv("ARENA_BRIDGE_URL", ""), "null", ""}
 
@@ -51,7 +58,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
 
     def _json(self, obj, code=200, extra=None):
-        body = json.dumps(obj, ensure_ascii=False).encode()
+        # An id that is half a surrogate pair comes back in the answer and is not UTF-8.
+        # Written as its JSON escape it is the same value, and the answer is sent.
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8", "backslashreplace")
         self.send_response(code)
         self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -73,30 +82,58 @@ class H(BaseHTTPRequestHandler):
             return self._json({"ok": True, "service": "arena-mcp-stream", "version": VERSION,
                                "sessions": nsess, "endpoint": "/mcp", "tools": len(TOOLS)})
         if self.path.startswith("/sse"):
-            # SSE legacy: открыть стрим
-            session = sid()
-            with SLOCK:
-                SESSIONS[session] = {"created": now_ms(), "queue": []}
+            return self._open_stream()
+        self.send_response(404)
+        self.end_headers()
+
+    def _stream_write(self, data: bytes) -> None:
+        """One piece of the event stream, sent now."""
+        self.wfile.write(data)
+        self.wfile.flush()
+
+    def _open_stream(self) -> None:
+        """`GET /sse`: name the path to post to, then write the answers to what is posted there (#753)."""
+        session = sid()
+        stream = ThreadStream()
+        with SLOCK:
+            SESSIONS[session] = {"created": now_ms(), "sse": stream}
+        # From here on the session is taken away again whatever fails, the headers included:
+        # a session left behind without a reader accepts requests nobody is answered for.
+        try:
             self.send_response(200)
             self._cors()
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
             self.end_headers()
-            try:
-                self.wfile.write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
-                self.wfile.flush()
-                # держим открытым до DELETE/close
-                while True:
-                    time.sleep(15)
-                    self.wfile.write(b": keepalive\n\n")
-                    self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            self._stream_write(f"event: endpoint\ndata: /messages?session_id={session}\n\n".encode())
+            pump(stream, self._stream_write)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            stream.close()
             with SLOCK:
                 SESSIONS.pop(session, None)
+            lost = undelivered(stream)
+            if lost:
+                _log(f"MCP SSE: the stream closed with {len(lost)} answers unsent, request ids {said(lost)}")
+
+    def _post_message(self, msg: Any) -> None:
+        """`POST /messages`: 202 at once; the request runs in its own thread and is answered on the stream (#753)."""
+        from urllib.parse import parse_qs, urlparse
+        session = (parse_qs(urlparse(self.path).query).get("session_id") or [""])[0]
+        with SLOCK:
+            stream = (SESSIONS.get(session) or {}).get("sse")
+        status, refused = sse_refusal(msg, stream)
+        if refused or stream is None:
+            # Before anything runs: a tool run whose answer has nowhere to go is run for nothing.
+            self._json(refused, status)
             return
-        self.send_response(404)
+        if run_apart(stream, handle_rpc, msg, _log) is None:
+            self._json(refusal(msg, -32000, "the server could not start a thread for this request: send it again"), 503)
+            return
+        self.send_response(202)
+        self._cors()
         self.end_headers()
 
     def do_POST(self):
@@ -123,16 +160,7 @@ class H(BaseHTTPRequestHandler):
             return self._json(resp)
 
         if self.path.startswith("/messages"):
-            # SSE peer endpoint
-            from urllib.parse import parse_qs, urlparse
-            q = parse_qs(urlparse(self.path).query)
-            session = (q.get("session_id") or [""])[0]
-            resp = handle_rpc(msg)
-            # для SSE мы должны просто принять; ответ дойдёт через SSE стрим (упрощённо: возвращаем сразу)
-            self.send_response(202)
-            self._cors()
-            self.end_headers()
-            return
+            return self._post_message(msg)
 
         self.send_response(404)
         self.end_headers()
@@ -141,7 +169,7 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/mcp"):
             sess = self.headers.get("Mcp-Session-Id", "")
             with SLOCK:
-                SESSIONS.pop(sess, None)
+                forget_session(SESSIONS, sess)
             self.send_response(204)
             self._cors()
             self.end_headers()

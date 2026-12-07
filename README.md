@@ -27,9 +27,9 @@ One process · One port · REST + MCP + browser extension · Windows / Linux / m
 
 | Metric | Value |
 | --- | --- |
-| Runtime code | **126,581** lines across 892 files |
-| Test code | **151,038** lines across 750 files |
-| Test-to-code ratio | **1.19×** |
+| Runtime code | **126,981** lines across 895 files |
+| Test code | **152,212** lines across 752 files |
+| Test-to-code ratio | **1.20×** |
 | CI workflows | **18** |
 | Quality gates (ratchets) | **20** |
 
@@ -732,6 +732,8 @@ source. The full catalogue is in `arena/mcp/tool_registry.py`.
 | `tool_foundry` | `tool_foundry.validate` / `tool_foundry.publish` — Validate a Workbench project manifest/tests and publish it as a callable custom tool |
 
 For the MCP Streamable HTTP transport, calls go through `POST /mcp` with JSON body `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "<tool>", "arguments": {}}}`. Alternative transports are SSE (`GET /sse` with `POST /messages`) and WebSocket (`GET /ws`).
+
+Over SSE the first event of the stream names the path to post to. A JSON-RPC request posted there is answered `202` at once, and its answer arrives on the stream as `event: message`. A notification (a message with no `id`) is answered `202` and nothing is written to the stream for it. What is refused is refused in the answer to the POST, and nothing runs: a body that the parser does not read is `400` (`-32700`), and the parser is Python's `json`, which also reads the literals `NaN` and `Infinity` that JSON does not have: they are refused as an `id` and are otherwise passed on to the method (#420); a body that is not one JSON object with `"jsonrpc": "2.0"` and a string `method`, or whose `id` is not a string of at most 256 characters, a finite number or null, is `400` (`-32600`); a `session_id` that has no open stream is `404` (`-32001`); a stream that already holds 64 messages (running ones, notifications among them, and answers not yet written) is `503` (`-32000`). A method the server takes for a notification that is sent with an `id` is answered on the stream with `-32600`. `DELETE /mcp` does not end a stream of this transport: the stream ends when its reader leaves. On the bridge a tool call that takes longer than 210 seconds is answered on the stream with the same timeout error as `POST /mcp`. This transport is the one MCP deprecated in its 2025-03-26 revision; it is kept for clients that still use it.
 
 ---
 
