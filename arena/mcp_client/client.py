@@ -25,6 +25,7 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -411,16 +412,23 @@ class McpClientManager:
                 if psutil.pid_exists(int(bridge_pid)):
                     continue  # another live bridge owns this server
             except Exception:
-                pass
+                skipped.append(child_pid)
+                continue
             # PID-reuse guard: only reap if the live proc was created around
             # the recorded spawn time (within a generous window).
             try:
-                if abs(proc.create_time() - float(started)) > 86400:
+                recorded_time = float(started)
+                actual_time = proc.create_time()
+                if not (math.isfinite(recorded_time) and recorded_time > 0 and math.isfinite(actual_time) and actual_time > 0):
+                    skipped.append(child_pid)
+                    continue
+                if abs(actual_time - recorded_time) > 86400:
                     skipped.append(child_pid)
                     self._clear_pidfile(name)
                     continue
             except Exception:
-                pass
+                skipped.append(child_pid)
+                continue
             try:
                 proc.terminate()
                 try:

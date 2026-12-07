@@ -239,6 +239,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_gate_survivors_630_live_metrics.py",
     ),
     "arena/mcp_client/client.py": (
+        "tests/test_mcp_orphan_identity_denied.py",
         "tests/test_mcp_client_output_bounds.py",
         "tests/test_mcp_client_parity_v4_169_39.py",
         "tests/test_gate_survivors_630_mcp_client.py",
