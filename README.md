@@ -693,7 +693,7 @@ source. The full catalogue is in `arena/mcp/tool_registry.py`.
 | `desktop` | `desktop.ocr` — Run OCR on a fresh desktop screenshot and return recognized  |
 | `desktop_app` | `desktop_app.click_window_relative` / `desktop_app.screenshot_window` — Resolve a real window, then click or screenshot relative to that window for less brittle GUI scenarios |
 | `document` | `document.structure` — Structure OCR/ASR/text into tasks or physics homework JSON |
-| `exec` | `exec.exec` — Namespaced alias for ``exec``. Run shell command outside bri |
+| `exec` | `exec.exec` — Run shell command outside bridge cgroup (via sd-exec). |
 | `code` | `code.run` — Execute agent-authored code under the operator's execution posture (composable fence); fail-closed, agent can't set the posture |
 | `code_project` | `code_project.run` / `code_project.lock_verify` / `code_project.promote_tool` — Run persistent projects, enforce dependency locks, or promote recipes/tests into tools |
 | `code_run` | `code_run.info` / `code_run.promote_tool` — Inspect persisted runs or use a run as provenance for a promoted tool |
