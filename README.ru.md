@@ -678,7 +678,7 @@ Contributor notes: [CONTRIBUTING.md](CONTRIBUTING.md) · Release checklist: [REL
 | `desktop` | `desktop.ocr` — OCR по свежему скриншоту рабочего стола и возврат распознанного текста |
 | `desktop_app` | `desktop_app.click_window_relative` / `desktop_app.screenshot_window` — Найти реальное окно, затем кликнуть или сделать скриншот относительно него для менее хрупких GUI-сценариев |
 | `document` | `document.structure` — Структурировать OCR/ASR/текст в задачи или JSON домашнего задания по физике |
-| `exec` | `exec.exec` — Namespaced-алиас для `exec`. Выполнить shell-команду за пределами bridge |
+| `exec` | `exec.exec` — Выполнить shell-команду за пределами cgroup моста (через sd-exec). |
 | `code` | `code.run` — Выполнить код, написанный агентом, под execution posture оператора (composable fence); fail-closed, агент не может задать posture |
 | `code_project` | `code_project.run` / `code_project.lock_verify` / `code_project.promote_tool` — Запуск persistent-проектов, проверка dependency locks или промоушн рецептов/тестов в инструменты |
 | `code_run` | `code_run.info` / `code_run.promote_tool` — Просмотр сохранённых запусков или использование запуска как provenance для promoted tool |

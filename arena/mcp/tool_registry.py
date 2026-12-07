@@ -44,12 +44,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
     # v4.75.0: bare names (ping / echo / exec) removed.
     # The v4.69.0 deprecation window has expired. Use
     # exec.ping / exec.echo / exec.exec instead.
-    {"name": "exec.ping", "description": "Namespaced alias for ``ping``. Return pong (liveness).",
+    {"name": "exec.ping", "description": "Return pong (liveness).",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
-    {"name": "exec.echo", "description": "Namespaced alias for ``echo``. Echo arguments back.",
+    {"name": "exec.echo", "description": "Echo arguments back.",
      "inputSchema": {"type": "object", "properties": {
          "text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}},
-    {"name": "exec.exec", "description": "Namespaced alias for ``exec``. Run shell command outside bridge cgroup (via sd-exec).",
+    {"name": "exec.exec", "description": "Run shell command outside bridge cgroup (via sd-exec).",
      "inputSchema": {"type": "object", "properties": {
          "cmd": {"type": "string"},
          "timeout": {"type": "integer", "default": 60},
@@ -198,7 +198,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     # v4.75.0: bare 'snapshot' name removed (v4.69.0
     # deprecation window has expired). Use exec.snapshot
     # instead.
-    {"name": "exec.snapshot", "description": "Namespaced alias for ``snapshot``. Run system snapshot skill and return JSON path.",
+    {"name": "exec.snapshot", "description": "Run system snapshot skill and return JSON path.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "subagent.spawn", "description": "Spawn isolated subagent for delegated work; returns summary",
      "inputSchema": {"type": "object", "properties": {

@@ -22,7 +22,7 @@ from arena.mcp.standalone_common import (
     time,
 )
 from arena.mcp.tool_exec import bind_encoding, on_windows, run_exec_command, validated_encoding
-from arena.mcp.tool_registry import MCP_TOOLS as TOOLS  # noqa: F401  # kept: re-export/dynamic (AGENTS.md)
+from arena.mcp.tool_registry import MCP_TOOLS
 from arena.util import under_root as _under_root
 
 # The three imports above that are NOT the star import are deliberate: the path
@@ -281,6 +281,10 @@ _TOOL_HANDLERS = {
     "memory.recall": _tool_memory_recall,
     "memory.digest": _tool_memory_digest,
 }
+# What `tools/list` and `/health` of this server tell a client (#750): the
+# entries of the bridge's catalogue this server has a handler for, in the order
+# of the catalogue. A tool listed without a handler is answered "Unknown tool".
+TOOLS = [tool for tool in MCP_TOOLS if tool["name"] in _TOOL_HANDLERS]
 
 
 def call_tool(name: object, args: dict) -> dict:
