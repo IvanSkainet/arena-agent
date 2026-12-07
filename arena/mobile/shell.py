@@ -42,6 +42,7 @@ import shlex
 from typing import Any
 
 from arena.mobile.adb import AdbNotFoundError, find_adb, run
+from arena.mobile_shell_timeout import DEFAULT_SHELL_TIMEOUT
 
 # Commands that only read state; nothing here can install, delete, or
 # reconfigure the device. If you need more, add explicit endpoints
@@ -94,7 +95,7 @@ def _profile() -> str:
         return "cautious"
 
 
-def restricted_shell(serial: str, command: str, *, timeout: int = 15) -> dict[str, Any]:
+def restricted_shell(serial: str, command: str, *, timeout: int = DEFAULT_SHELL_TIMEOUT) -> dict[str, Any]:
     """Run a whitelisted diagnostic command on the device.
 
     Validation order (must stay stable — CI depends on it):

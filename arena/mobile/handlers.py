@@ -34,6 +34,7 @@ from arena.mobile import (
     shell as _shell,
     ui as _ui,
 )
+from arena.mobile_shell_timeout import DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT
 
 # apk_install and wireless are used indirectly via handlers_devops.
 
@@ -243,7 +244,10 @@ def make_mobile_handlers(ctx) -> MobileHandlers:
         serial = request.match_info.get("serial", "")
         body = await _read_json(request)
         cmd = body.get("command", "")
-        res = await _run(_shell.restricted_shell, serial, cmd)
+        timeout = body.get("timeout", DEFAULT_SHELL_TIMEOUT)
+        if type(timeout) is not int or not 1 <= timeout <= MAX_SHELL_TIMEOUT:
+            return err_json(ctx, f"timeout must be an integer from 1 to {MAX_SHELL_TIMEOUT} seconds", status=400)
+        res = await _run(_shell.restricted_shell, serial, cmd, timeout=timeout)
         ctx.audit({"type": "mobile.shell", "serial": serial, "cmd_head": cmd.split()[:1], "ok": res.get("ok")})
         return _cors(res)
 
