@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 
 from tests._stub_bridge import _StubBridge
@@ -129,9 +130,10 @@ def test_cli_subprocess_disables_inherited_url_cache(tmp_path, monkeypatch):
 
     proc = _run_cli(["bridge", "cache", "show", "--json"], "http://127.0.0.1:1")
 
-    assert proc.returncode == 0
-    assert json.loads(proc.stdout)["disabled"] is True
-    assert cache.read_text(encoding="utf-8") == "sentinel"
+    checks = unittest.TestCase()
+    checks.assertEqual(proc.returncode, 0)
+    checks.assertIs(json.loads(proc.stdout)["disabled"], True)
+    checks.assertEqual(cache.read_text(encoding="utf-8"), "sentinel")
 
 
 def test_urls_bootstrap_unreachable_exits_1():
