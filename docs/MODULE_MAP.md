@@ -98,8 +98,8 @@ providers stay at their default position, nothing is dropped).
 1. Do not add business logic to `unified_bridge.py`.
 2. Keep handlers thin; move IO/subprocess/state logic into runtime/helper modules.
 3. Keep product files under the modularity limit enforced by
-   `tests/test_project_modularity.py` (currently 700 lines). Runtime modules
-   under `arena/` have an additional 600-line cap in
+   `tests/test_project_modularity.py` (currently 1600 lines). Runtime modules
+   under `arena/` have an additional 1000-line cap in
    `tests/test_architecture_boundaries.py`. Prefer decomposing a growing module
    along natural boundaries over compressing logic to fit — readable code beats
    squeezed code.

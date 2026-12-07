@@ -4,67 +4,19 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 ARENA = ROOT / "arena"
-LINE_ALLOWLIST = {
-    Path("arena/gui/templates.py"),
-    Path("arena/mobile/handlers.py"),
-    # v4.34.0: registry.py is a single-source-of-truth data
-    # manifest (46 inventory Section entries + one small helper
-    # formatter per section). Growing it past 600 lines happens
-    # naturally as inventory coverage expands; the file has no
-    # runtime logic beyond the format_lines helpers, so the
-    # "modular runtime" threshold doesn't apply. A future split
-    # could move format_lines to a sibling module if needed.
-    Path("arena/inventory/registry.py"),
-    # v4.38.1: admin/handlers.py is by nature a dispatcher --
-    # it grows with the number of endpoints (currently ~30 admin
-    # verbs across tunnels / tokens / breakers / autostart /
-    # proposals / update / zerotier / ...). The heavy per-verb
-    # logic already lives in sibling modules:
-    #   * handlers_proposal.py (v4.19.0, proposal endpoints)
-    #   * handlers_update.py   (v3.85.0, auto-update endpoints)
-    #   * handlers_autostart.py (v4.38.0, autostart endpoints)
-    #   * zerotier_central_handlers.py (v3.96.0)
-    # What remains here is 30-ish thin dispatch closures that
-    # bind the request object to the sync-worker equivalent.
-    # Splitting further would fragment the "one file per admin
-    # concern" mental model without reducing runtime complexity.
-    # Reviewer note: if a NEW multi-line concern appears here,
-    # it should follow the sibling-module pattern rather than
-    # inflating this allowlist.
-    Path("arena/admin/handlers.py"),
-    # v4.47.0: tunnels.py is the fan-in facade for every
-    # transport (tailscale / cloudflared / zerotier / ngrok /
-    # bore). Adding a fifth provider (bore) pushed the file
-    # past 600 runtime lines. The structural pattern is:
-    # * ~4 lines per per-provider snapshot function (already
-    #   at 5 providers).
-    # * ~5 lines per provider in each of tunnels_status /
-    #   tunnels_active / tunnels_probe.
-    # * one entry per provider in DEFAULT_PRIORITY.
-    # Every provider follows the same shape (no ad-hoc
-    # branching), so splitting the file would only move the
-    # provider-list from one central place to five sibling
-    # modules that would each duplicate the ceremony. The
-    # module is deliberately "one place to see every
-    # transport" -- reviewer preference has been to keep it
-    # that way. Reviewer note: if a SIXTH transport ever
-    # lands, split _<provider>_snapshot out into a per-
-    # transport sibling and keep only the dispatch shell here.
-    Path("arena/admin/tunnels.py"),
-    # #727: helper_server.py is one file by contract. It is started as
-    # `python helper_server.py` in the user's desktop session, outside the
-    # package, so it cannot import `arena` and has no sibling module to
-    # move code into: what it shares with the bridge it carries as its own
-    # copy, with a test that holds the two equal (the token comparison,
-    # and since #727 the look at where the pointer went, which took it
-    # from 566 lines to past 600). Reviewer note: this entry is for that
-    # constraint only. If the helper is ever shipped as more than one
-    # file, split it and remove the entry.
-    Path("arena/input_helper/helper_server.py"),
-}
-MAX_RUNTIME_LINES = 600
+MAX_RUNTIME_LINES = 1000
+# Modules under `arena/` that may be longer than MAX_RUNTIME_LINES. Empty since
+# #757, where the limit went from 600 to 1000 lines by the owner's decision and
+# every former entry came under it. An entry is a `Path` relative to the
+# repository with a comment that says why the file cannot be split.
+# `arena/input_helper/helper_server.py` stays one file whatever its length: it
+# is started as `python helper_server.py` outside the package and cannot import
+# a sibling module. If it passes the limit, it gets an entry, not a split.
+LINE_ALLOWLIST: set[Path] = set()
 MAX_UNIFIED_BRIDGE_LINES = 150
 
 
@@ -92,16 +44,67 @@ def test_arena_modules_do_not_import_unified_bridge():
     assert offenders == []
 
 
-def test_runtime_modules_stay_below_mini_monolith_threshold():
+def modules_over(limit: int, allowlist: set[Path]) -> list[tuple[str, int]]:
+    """Modules under `arena/` with more than `limit` lines that `allowlist` does not name."""
     offenders = []
     for path in _py_files():
         rel = path.relative_to(ROOT)
-        if rel in LINE_ALLOWLIST:
+        if rel in allowlist:
             continue
         lines = _line_count(path)
-        if lines > MAX_RUNTIME_LINES:
+        if lines > limit:
             offenders.append((str(rel), lines))
-    assert offenders == []
+    return offenders
+
+
+def test_runtime_modules_stay_below_mini_monolith_threshold():
+    assert modules_over(MAX_RUNTIME_LINES, LINE_ALLOWLIST) == []
+
+
+def stale_allowlist_entries(allowlist: set[Path], limit: int) -> list[str]:
+    """Entries that give no exception: not a module `modules_over` reads, or a module within the limit."""
+    read = {path.relative_to(ROOT) for path in _py_files()}
+    return [rel.as_posix() for rel in sorted(allowlist) if rel not in read or _line_count(ROOT / rel) <= limit]
+
+
+def test_the_allowlist_holds_only_modules_that_are_over_the_limit():
+    assert stale_allowlist_entries(LINE_ALLOWLIST, MAX_RUNTIME_LINES) == []
+
+
+def _longest_module() -> tuple[Path, int]:
+    longest = max((p.relative_to(ROOT) for p in _py_files()), key=lambda rel: _line_count(ROOT / rel))
+    return longest, _line_count(ROOT / longest)
+
+
+def test_a_module_is_an_offender_from_one_line_over_the_limit():
+    longest, lines = _longest_module()
+    assert (str(longest), lines) in modules_over(lines - 1, set())
+    assert modules_over(lines, set()) == []
+
+
+def test_the_allowlist_takes_out_the_module_it_names_and_no_other():
+    longest, lines = _longest_module()
+    limit = lines // 2
+    over = modules_over(limit, set())
+    assert len(over) > 2
+    assert modules_over(limit, {longest}) == [found for found in over if found != (str(longest), lines)]
+
+
+@pytest.mark.parametrize("entry", [Path("arena/__init__.py"), Path("arena/no_such_module.py")])
+def test_an_allowlist_entry_within_the_limit_or_without_a_file_is_reported(entry: Path):
+    assert stale_allowlist_entries({entry}, MAX_RUNTIME_LINES) == [entry.as_posix()]
+
+
+@pytest.mark.parametrize("entry", [Path("AGENTS.md"), Path("tests/test_architecture_boundaries.py")])
+def test_an_allowlist_entry_that_is_not_a_module_under_arena_is_reported_whatever_its_length(entry: Path):
+    assert _line_count(ROOT / entry) > 10
+    assert stale_allowlist_entries({entry}, 10) == [entry.as_posix()]
+
+
+def test_an_allowlist_entry_is_stale_from_the_line_count_of_the_limit_down():
+    longest, lines = _longest_module()
+    assert stale_allowlist_entries({longest}, lines - 1) == []
+    assert stale_allowlist_entries({longest}, lines) == [longest.as_posix()]
 
 
 def test_core_modular_directories_exist():
