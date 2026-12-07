@@ -38,6 +38,7 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
         app = web.Application()
         app.router.add_post("/v1/mobile/{serial}/shell", handlers.make_mobile_handlers(ctx).shell)
         runner = web.AppRunner(app)
+        state["runner"] = runner
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
@@ -47,20 +48,22 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(start())
-        finally:
             ready.set()
-        try:
             loop.run_forever()
         finally:
-            loop.run_until_complete(state["runner"].cleanup())
-            loop.close()
+            try:
+                if "runner" in state:
+                    loop.run_until_complete(state["runner"].cleanup())
+            finally:
+                loop.close()
+                ready.set()
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(serve)
         try:
             checks.assertTrue(ready.wait(5), "test server did not start")
-            if future.done():
-                future.result()
+            if "port" not in state:
+                future.result(timeout=5)
             bridge = SimpleNamespace(app_config=lambda: {"port": state["port"], "token": token})
 
             def call(command):
@@ -74,6 +77,8 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
             checks.assertIs(blocked["ok"], False)
             checks.assertEqual(len(calls), 1)
         finally:
-            if loop.is_running():
+            try:
                 loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:  # Startup failure already closed the loop.
+                pass
             future.result(timeout=5)
