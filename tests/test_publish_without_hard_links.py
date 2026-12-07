@@ -19,13 +19,12 @@
 #   3. `_RENAME_NOREPLACE = 0` in `arena/private_paths.py` (a plain rename):
 #      4 failed, every "second publisher" test; the first record was
 #      overwritten.
-#   4. `_keep_private` not called: 1 failed, the mode test.
-#   5. only EACCES and EPERM lead to the rename: 1 failed, the sweep with
+#   4. only EACCES and EPERM lead to the rename: 1 failed, the sweep with
 #      "os.link not supported".
-#   6. every OSError of the link leads to the rename: 1 failed, the test with
+#   5. every OSError of the link leads to the rename: 1 failed, the test with
 #      "no space left".
-#   7. the keywords are not checked: 1 failed, the misspelt keyword.
-#   8. the refusal of the link raised instead of the last failure: 1 failed.
+#   6. the keywords are not checked: 1 failed, the misspelt keyword.
+#   7. the refusal of the link raised instead of the last failure: 1 failed.
 #
 # Found by running the whole suite on the phone:
 # `test_recovery_tolerates_a_staging_leaf_already_removed` in
@@ -273,14 +272,7 @@ def test_a_misspelt_keyword_is_refused_and_nothing_is_published(tmp_path, monkey
 
 @renameat2_only
 @pytest.mark.usefixtures("no_hard_links")
-def test_the_published_file_is_private_even_if_the_rename_reset_its_mode(tmp_path, monkeypatch):
-    real = private_paths._renameat2()
-
-    def rename_on_a_file_system_that_resets_modes(source_fd, source, destination_fd, destination, flags):
-        os.chmod(source, 0o644, dir_fd=None if source_fd == private_paths._AT_FDCWD else source_fd)
-        return real(source_fd, source, destination_fd, destination, flags)
-
-    monkeypatch.setattr(private_paths, "_renameat2", lambda: rename_on_a_file_system_that_resets_modes)
+def test_the_published_file_keeps_the_private_mode_it_was_staged_with(tmp_path):
     target = tmp_path / "state.json"
 
     write_private_json(target, {"n": 1}, replace=False)

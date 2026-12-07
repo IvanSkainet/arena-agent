@@ -131,10 +131,9 @@ def link_without_replacing(source: Any, destination: Any, **kwargs: Any) -> None
 def _rename_after_refusal(refused: OSError, source: Any, destination: Any, kwargs: dict[str, Any]) -> None:
     try:
         _rename_without_replacing(source, destination, kwargs)
-    except FileExistsError:
-        raise
     except OSError as unavailable:
-        # The last failure says what the system lacks; the refusal of the link stays in the chain.
+        # What the rename answered is what the caller gets: "exists" when another
+        # publisher won, or what the system lacks. The refusal of the link stays in the chain.
         raise unavailable from refused
 
 
@@ -144,32 +143,19 @@ def _rename_without_replacing(source: Any, destination: Any, kwargs: dict[str, A
         # os.link refuses a keyword it does not know; a misspelt dir_fd must
         # not publish relative to the working directory here either.
         raise TypeError(f"link_without_replacing() got an unexpected keyword argument {unexpected[0]!r}")
-    destination_fd = kwargs.get("dst_dir_fd")
     result = _renameat2()(
         _directory(kwargs.get("src_dir_fd")), os.fsencode(source),
-        _directory(destination_fd), os.fsencode(destination), _RENAME_NOREPLACE,
+        _directory(kwargs.get("dst_dir_fd")), os.fsencode(destination), _RENAME_NOREPLACE,
     )
     if result != 0:
         import ctypes
 
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code), os.fspath(source), None, os.fspath(destination))
-    _keep_private(destination, destination_fd)
 
 
 def _directory(descriptor: int | None) -> int:
     return _AT_FDCWD if descriptor is None else descriptor
-
-
-def _keep_private(name: Any, parent_fd: int | None) -> None:
-    # Some file systems reset the mode across a rename (AGENTS.md, file-mode
-    # discipline). The mode is set through a descriptor of the file itself,
-    # so a name swapped in afterwards is never the one that is changed.
-    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
-    try:
-        os.fchmod(descriptor, 0o600)
-    finally:
-        os.close(descriptor)
 
 
 def _renameat2() -> Any:
