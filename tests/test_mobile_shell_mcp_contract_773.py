@@ -20,7 +20,7 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
     calls = []
     monkeypatch.setattr(shell, "_profile", lambda: "cautious")
     monkeypatch.setattr(shell, "_dispatch", lambda serial, tokens, **kwargs: (
-        calls.append((serial, tokens)) or {"ok": True, "stdout": "34"}
+        calls.append((serial, tokens, kwargs["timeout"])) or {"ok": True, "stdout": "34"}
     ))
     token = secrets.token_urlsafe(24)
     ctx = SimpleNamespace(
@@ -66,16 +66,19 @@ def test_mcp_shell_reaches_handler_and_preserves_shell_restrictions(monkeypatch)
                 future.result(timeout=5)
             bridge = SimpleNamespace(app_config=lambda: {"port": state["port"], "token": token})
 
-            def call(command):
-                response = handle_mobile_tool("mobile.shell", {"serial": "phone", "cmd": command}, ctx=bridge)
+            def call(command, timeout=None):
+                response = handle_mobile_tool("mobile.shell", {"serial": "phone", "cmd": command, "timeout": timeout}, ctx=bridge)
                 return json.loads(response["content"][0]["text"])
 
             result = call("getprop ro.build.version.sdk")
             checks.assertIs(result["ok"], True)
-            checks.assertEqual(calls, [("phone", ["getprop", "ro.build.version.sdk"])])
+            checks.assertEqual(calls, [("phone", ["getprop", "ro.build.version.sdk"], 15)])
+            custom = call("getprop", 30)
+            checks.assertIs(custom["ok"], True)
+            checks.assertEqual(calls[-1], ("phone", ["getprop"], 30))
             blocked = call("getprop; rm -rf /sdcard")
             checks.assertIs(blocked["ok"], False)
-            checks.assertEqual(len(calls), 1)
+            checks.assertEqual(len(calls), 2)
         finally:
             try:
                 loop.call_soon_threadsafe(loop.stop)
