@@ -12,7 +12,7 @@
   "actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93": "node24",
   "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9": "node24",
   "anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c": "node24",
-  "anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439": "node24",
+  "anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6": "node24",
   "android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699": "node24",
   "codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f": "composite",
   "github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938": "node24",

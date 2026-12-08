@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 
 from tests._stub_bridge import _StubBridge
@@ -45,6 +46,7 @@ def _run_cli(args: list[str], bridge_url: str):
     env["ARENA_BRIDGE_URL"] = bridge_url
     env["ARENA_BRIDGE_TOKEN"] = "stub-token"
     env["ARENA_AGENT_HOME"] = str(_REPO / "does-not-exist")
+    env["ARENA_BRIDGE_URL_CACHE"] = "0"
     return subprocess.run(
         [sys.executable, str(_CLI)] + args,
         capture_output=True, text=True, timeout=20, env=env,
@@ -118,6 +120,20 @@ def test_urls_json_returns_raw_agent_config():
     payload = json.loads(proc.stdout)
     assert payload["ok"] is True
     assert payload["urls"][0]["url"] == "https://ts.example"
+
+
+def test_cli_subprocess_disables_inherited_url_cache(tmp_path, monkeypatch):
+    cache = tmp_path / "inherited-cache.json"
+    cache.write_text("sentinel", encoding="utf-8")
+    monkeypatch.setenv("ARENA_BRIDGE_URL_CACHE", "1")
+    monkeypatch.setenv("ARENA_URL_CACHE_PATH", str(cache))
+
+    proc = _run_cli(["bridge", "cache", "show", "--json"], "http://127.0.0.1:1")
+
+    checks = unittest.TestCase()
+    checks.assertEqual(proc.returncode, 0)
+    checks.assertIs(json.loads(proc.stdout)["disabled"], True)
+    checks.assertEqual(cache.read_text(encoding="utf-8"), "sentinel")
 
 
 def test_urls_bootstrap_unreachable_exits_1():

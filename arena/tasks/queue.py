@@ -14,12 +14,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from arena.private_paths import create_staged_file, directory_matches, pinned_directory, unlink_staged
+from arena.private_paths import (
+    create_staged_file,
+    directory_matches,
+    link_without_replacing,
+    pinned_directory,
+    unlink_staged,
+)
 from arena.private_state import private_directory, write_private_json
 from arena.tasks.ownership import _windows_pid_is_alive
 
 # Narrow seam for deterministic concurrency and failure tests.
-_link = os.link
+_link = link_without_replacing
 
 
 def _task_summary(path: Path, state_name: str) -> dict[str, Any]:
