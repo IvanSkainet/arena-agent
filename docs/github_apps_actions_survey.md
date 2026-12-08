@@ -14,23 +14,15 @@
 ## Действующая merge policy
 
 Исторические оценки и рекомендации ниже не изменяют живые branch rules.
-Текущий `master` требует SonarCloud, Codacy, CodeScene и CodeFactor. Их
-отсутствие, отказ или quota-limited ответ нельзя выдавать за одобрение либо
-обходить. CodeRabbit, cubic и Sourcery остаются дополнительными review
-поверхностями; Qodo и DeepSource на PR больше не отчитываются (сверено
-8.12.2026 по одиннадцати PR, таблица в `docs/PR_REVIEW_TRIAGE.md`).
-Изменение required contexts требует отдельного согласования
+Текущий `master` требует CodeRabbit, SonarCloud, Codacy, CodeScene и
+CodeFactor. Их отсутствие, отказ или quota-limited ответ нельзя выдавать за
+одобрение либо обходить. Qodo и Sourcery остаются дополнительными review
+поверхностями. Изменение required contexts требует отдельного согласования
 оператора; историческая probation CodeFactor такого разрешения не даёт.
 
 cubic переведён в optional по явному решению оператора после исчерпания
 месячной квоты. Это не разрешение пропускать другие обязательные проверки
 или закрывать прошлые findings. [Аудит изменения ruleset](https://github.com/IvanSkainet/arena-agent/pull/495#issuecomment-7066662384).
-
-CodeRabbit переведён в optional решением оператора 6.12.2026: его ревью
-приходило позже остальных проверок, а ревью он начинает одно в час. Его
-находки по-прежнему разбираются, а для изменений транспорта, `exec` и
-авторизации ревью сливаемой головы дожидаются.
-[Запись об изменении ruleset](https://github.com/IvanSkainet/arena-agent/issues/508#issuecomment-7451601192).
 
 ## Что УЖЕ стоит (не дублировать)
 
@@ -43,7 +35,7 @@ CodeRabbit переведён в optional решением оператора 6.
 | Качество | ruff (+ratchet), pyrefly (+ratchet), vulture (+ratchet), import-linter contracts, coverage gate 70% (pyproject, branch coverage) |
 | Упаковка | packaging-e2e (build→twine→check-wheel-contents→install→import) |
 | E2E | e2e-installed (живой сервер из wheel: auth/MCP/fs/jail/teardown) |
-| AI review | CodeRabbit, cubic и Sourcery: semantic review; SonarQube Cloud/Codacy/CodeScene/CodeFactor: static review (required). Qodo и DeepSource не отчитываются (8.12.2026) |
+| AI review | Measured quota pool: CodeRabbit + Qodo semantic review; SonarQube Cloud/Codacy/CodeFactor static review; Sourcery when quota exists; DeepSource pending vendor recovery |
 | Тесты | pytest-randomly + timeout, 4764 шт., contract/catalogue/legacy guards |
 
 ## Рынок по категориям
@@ -119,16 +111,14 @@ e2e-installed — естественное продолжение «продви
 | 5 | Codecov | P3 | PR comment | **РАБОТАЕТ** 2026-08-02: codecov-action v7.0.0 SHA-pinned, token-auth, 15 legs upload, statuses informational-only. Первое покрытие: **52.75%** (20185/38261). Badge в обоих README |
 | 6 | Renovate | P3 | PR queue | после автоматизации regen-lock |
 | 7 | SonarQube Cloud / Codacy | required by live master rules | PR/static baseline | **Обязательные проверки; rule-level triage без bulk dismissals и обхода gate** |
-| 8 | Review Apps | live rules + semantic review | PR review | **CodeScene и CodeFactor required; cubic и CodeRabbit optional по явным решениям оператора (квота; 6.12.2026); Sourcery дополнительный; Qodo и DeepSource не отчитываются** |
+| 8 | Review Apps | live rules + semantic review | PR review | **CodeRabbit, CodeScene и CodeFactor required; cubic optional after explicit operator quota decision; Qodo/Sourcery дополнительные; DeepSource pending vendor** |
 
 Статус: P1 выполнен (harden-runner@bf7454d egress-policy: audit как первый
 шаг 29 jobs). Остальное ждёт явного решения пользователя.
 
 ## Перекалибровка AI-review по живым PR (2026-08-14, Asia/Yekaterinburg)
 
-<!-- ai-review-policy: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor;exact-head-required -->
-
-<!-- Строка выше отражает действующую политику и обновлена 8.12.2026: CodeRabbit не обязателен с 6.12.2026, Qodo и DeepSource не отчитываются (см. docs/PR_REVIEW_TRIAGE.md). Текст раздела ниже описывает состояние на 14.08.2026. -->
+<!-- ai-review-policy: keep=coderabbit,qodo,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;pending=deepsource;required-master=coderabbit,sonarqube-cloud,codacy,codescene,codefactor;exact-head-required -->
 
 Старый вывод «Sourcery ≈100% false-positive» смешивал два разных режима:
 массовые диагностики по историческому дереву и текущий review конкретного PR.
