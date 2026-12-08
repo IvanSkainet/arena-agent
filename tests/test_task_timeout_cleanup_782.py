@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import shlex
+import subprocess  # nosec B404 -- only to quote a command line for Windows
 import sys
 import types
 
 import pytest
 
 from arena import subagent_lifecycle
-from arena.tasks import runner
+from arena.tasks import runner, worker_tree
 from tests.test_worker_tree_782 import WORKER, Proc, Table, fake_psutil, leaves_first_worker_last
 
 
@@ -161,23 +165,46 @@ class _SubagentWorker:
 
 def test_the_subagent_worker_is_killed_by_its_handle_after_the_tree_cleanup(monkeypatch):
     asked = []
-    monkeypatch.setattr(runner, "kill_worker_tree", asked.append)
+    monkeypatch.setattr(runner, "kill_worker_tree", lambda pid, identity: asked.append((pid, identity)))
     worker = _SubagentWorker()
-    subagent_lifecycle._stop_unresponsive_worker(worker)
-    assert (asked, worker.kills) == ([WORKER], 1)
+    subagent_lifecycle._stop_unresponsive_worker(worker, ("tick", "7"))
+    assert (asked, worker.kills) == ([(WORKER, ("tick", "7"))], 1)
 
 
 def test_the_subagent_worker_is_killed_by_its_handle_even_when_the_tree_cleanup_fails(monkeypatch):
     monkeypatch.setattr(runner, "kill_worker_tree", _failing_cleanup)
     worker = _SubagentWorker()
     with pytest.raises(RuntimeError, match=f"cleanup of {WORKER} failed"):
-        subagent_lifecycle._stop_unresponsive_worker(worker)
+        subagent_lifecycle._stop_unresponsive_worker(worker, ("tick", "7"))
     assert worker.kills == 1
 
 
 def test_a_subagent_worker_that_was_reaped_is_not_looked_for_by_its_number(monkeypatch):
     asked = []
-    monkeypatch.setattr(runner, "kill_worker_tree", asked.append)
+    monkeypatch.setattr(runner, "kill_worker_tree", lambda pid, identity: asked.append(pid))
     worker = _SubagentWorker(reaped=0)
-    subagent_lifecycle._stop_unresponsive_worker(worker)
+    subagent_lifecycle._stop_unresponsive_worker(worker, ("tick", "7"))
     assert (asked, worker.kills) == ([], 1)
+
+
+def _command_line(argv):
+    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+
+
+def test_a_subagent_worker_is_identified_right_after_its_start_and_the_cleanup_gets_that_identity(tmp_path, monkeypatch):
+    answers = iter([("tick", "read right after the start"), ("tick", "read later")])
+    handed = []
+
+    def cleanup(pid, identity):
+        handed.append(identity)
+        worker_tree.kill_worker_tree(pid, worker_tree.worker_identity(pid))  # The real worker, and what it started.
+
+    monkeypatch.setattr(subagent_lifecycle, "worker_identity", lambda _pid: next(answers))
+    monkeypatch.setattr(subagent_lifecycle, "_patience", lambda _meta: 0.3)
+    monkeypatch.setattr(runner, "kill_worker_tree", cleanup)
+    # The command ends by itself in 5 s, so nothing of it outlives the run for long even where it cannot be listed.
+    command = _command_line([sys.executable, "-c", "import time; time.sleep(5)"])
+    meta = {"id": "w", "name": "w", "cmd": command, "cwd": str(tmp_path), "timeout": 60, "max_out": 5}
+    (tmp_path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    summary = subagent_lifecycle.run(tmp_path)
+    assert (handed, summary["status"], summary["exit"]) == ([("tick", "read right after the start")], "timeout", 124)

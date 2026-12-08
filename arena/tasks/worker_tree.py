@@ -29,7 +29,7 @@ def psutil_or_none() -> Any:
     return psutil
 
 
-def _psutil_tree(psutil: Any, pid: int, identity: tuple[str, Any] | None) -> list | None:
+def _psutil_tree(psutil: Any, pid: int, identity: tuple[str, Any]) -> list | None:
     """The worker and its descendants as psutil lists them; None where it may not list them."""
     try:
         worker = psutil.Process(pid)
@@ -82,22 +82,26 @@ def _start_tick(pid: int) -> str | None:
 
 
 # A worker that ended and was reaped no longer owns its number. The caller reads the identity right
-# after it starts the worker and hands it back with the number when the tree has to be killed.
+# after it starts the worker and hands it back with the number when the tree has to be killed. Only a
+# child of this process has one, so a stranger that got the number in between is not mistaken for it.
 def worker_identity(pid: int) -> tuple[str, Any] | None:
-    """What tells this process from a later one with the same number; None where nothing can."""
+    """What tells a worker this process started from a later process with its number; None where nothing can."""
     psutil = psutil_or_none()
     if psutil is not None:
         try:
-            return "created", psutil.Process(pid).create_time()
+            process = psutil.Process(pid)
+            created = process.create_time()
+            return ("created", created) if process.ppid() == os.getpid() else None
         except psutil.Error:
-            pass  # Android denies it; the start tick below says the same.
-    tick = _start_tick(pid)
-    return None if tick is None else ("tick", tick)
+            pass  # Android denies the creation time; the start tick below says the same.
+    stat = _stat(pid)
+    if stat is None or stat[0] != os.getpid():
+        return None
+    return "tick", stat[1]
 
 
-def _still_the_worker(pid: int, identity: tuple[str, Any] | None) -> bool:
-    """Whether the number is still the worker's; an identity that was never read cannot say that it is not."""
-    if identity is None or worker_identity(pid) == identity:
+def _still_the_worker(pid: int, identity: tuple[str, Any]) -> bool:
+    if worker_identity(pid) == identity:
         return True
     log.warning("Task cleanup: worker pid %s has ended and the number is no longer its own; nothing was killed by number", pid)
     return False
@@ -127,7 +131,7 @@ def _still_children(parent: int, listed: list[tuple[int, str]]) -> list[tuple[in
     return [(pid, tick) for pid, tick in listed if _stat(pid) == (parent, tick)]
 
 
-def _proc_tree(root: int, identity: tuple[str, Any] | None) -> list[tuple[int, str]] | None:
+def _proc_tree(root: int, identity: tuple[str, Any]) -> list[tuple[int, str]] | None:
     """(pid, start tick) of the worker and its descendants, parents first; None where /proc cannot say."""
     by_parent = _children_by_parent() if _stat(os.getpid()) is not None else None
     if by_parent is None:
@@ -165,9 +169,13 @@ def _kill_proc_tree(tree: list[tuple[int, str]]) -> None:
 # ``children()``; the Termux bootstrap may not have psutil at all) the parent links in /proc are read
 # instead. Where neither can list the tree, this says so and signals nothing: the caller holds the
 # worker's handle and kills the worker through it. A process that may not be signalled is logged and
-# does not raise, so a timeout stays a timeout.
-def kill_worker_tree(pid: int, identity: tuple[str, Any] | None = None) -> None:
+# does not raise, so a timeout stays a timeout. ``identity`` is what ``worker_identity`` answered when
+# the worker was started; without it the number alone does not say whose process it is.
+def kill_worker_tree(pid: int, identity: tuple[str, Any] | None) -> None:
     """Kill a worker that did not honor its lease EOF, and the processes it started."""
+    if identity is None:
+        log.warning("Task cleanup: worker pid %s could not be identified when it started; nothing was killed by number", pid)
+        return
     psutil = psutil_or_none()
     listed = _psutil_tree(psutil, pid, identity) if psutil is not None else None
     if listed is not None:

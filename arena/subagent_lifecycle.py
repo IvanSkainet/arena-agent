@@ -11,6 +11,7 @@ import traceback
 from pathlib import Path
 
 from arena.private_state import write_private_json
+from arena.tasks.worker_tree import worker_identity
 
 MONITOR_LOG = "monitor-error.log"
 _ACTIVE = frozenset({"running", "spawned"})
@@ -44,15 +45,20 @@ def _worker_timed_out(task: Path) -> bool:
         return False  # A crashed worker is a failure, not proof of timeout.
 
 
-def _stop_unresponsive_worker(process) -> None:
+def _stop_unresponsive_worker(process, identity) -> None:
     """Kill a worker that outlived its timeout and its grace, and the processes it started."""
     from arena.tasks.runner import kill_worker_tree
 
     try:
-        if process.poll() is None:  # Not reaped: nobody but this caller reaps it, so the number is still its own.
-            kill_worker_tree(process.pid)
+        if process.poll() is None:  # Once reaped, its number may belong to another process.
+            kill_worker_tree(process.pid, identity)
     finally:
         process.kill()  # By the handle, whatever the tree cleanup could list or do (#782).
+
+
+def _patience(meta: dict) -> float:
+    """Seconds the worker gets to end by itself: its own timeout, and a grace to record the result."""
+    return float(meta["timeout"]) + 20
 
 
 def run(directory: Path, workers: list | None = None) -> dict:
@@ -67,13 +73,14 @@ def run(directory: Path, workers: list | None = None) -> dict:
         process = subprocess.Popen([sys.executable, "-I", str(worker), str(task)],  # nosec B603 -- fixed interpreter and package-owned worker; task is private operator input, never an executable path
                                    stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
                                    env=os.environ.copy(), close_fds=True)
+        identity = worker_identity(process.pid)
         if workers is not None:
             workers.append(process)  # Lets the caller see whether the worker is gone.
         try:
-            rc = process.wait(timeout=float(meta["timeout"]) + 20)
+            rc = process.wait(timeout=_patience(meta))
             timed_out = _worker_timed_out(task)
         except subprocess.TimeoutExpired:
-            _stop_unresponsive_worker(process)
+            _stop_unresponsive_worker(process, identity)
             process.wait(timeout=10)
             rc = 124
             timed_out = True

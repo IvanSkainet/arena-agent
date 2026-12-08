@@ -15,7 +15,10 @@ import pytest
 
 from arena.tasks import worker_tree
 
-BRIDGE, WORKER, SHELL, LEAF_A, LEAF_B, SIBLING, STRANGER = 50, 100, 101, 102, 103, 200, 300
+# The bridge of these tests is the test process itself: a worker has an identity only as its child.
+# The other numbers are above the largest pid Linux hands out (4194304), so none of them is a real process.
+BRIDGE = os.getpid()
+WORKER, SHELL, LEAF_A, LEAF_B, SIBLING, STRANGER, NOBODY = (5_000_000 + n for n in (100, 101, 102, 103, 200, 300, 999))
 PARENTS = {BRIDGE: 1, WORKER: BRIDGE, SHELL: WORKER, LEAF_A: SHELL, LEAF_B: SHELL, SIBLING: BRIDGE, STRANGER: 1}
 TREE = [WORKER, SHELL, LEAF_A, LEAF_B]
 LOGGER = "arena.tasks.worker_tree"
@@ -44,11 +47,8 @@ class Table:
     def __init__(self, **facts):
         """Take the parent links and what psutil refuses: children_denied, created_denied, unkillable, wait_errors."""
         self.parents = dict(facts.get("parents", PARENTS))
+        self.refused = {"children_denied": False, "created_denied": False, "unkillable": (), "wait_errors": {}, **facts}
         self.created: dict[int, float] = {}
-        self.created_denied = facts.get("created_denied", False)
-        self.children_denied = facts.get("children_denied", False)
-        self.unkillable = facts.get("unkillable", ())
-        self.wait_errors = facts.get("wait_errors", {})
         self.killed: list[int] = []
         self.waited: dict[int, float] = {}
 
@@ -68,24 +68,27 @@ class _Process:
 
     def children(self, recursive=False):
         assert recursive is True
-        if self.table.children_denied:
+        if self.table.refused["children_denied"]:
             raise _AccessDenied(self.pid)
         return [_Process(self.table, pid) for pid in self.table.below(self.pid)]
 
+    def ppid(self):
+        return self.table.parents[self.pid]
+
     def create_time(self):
-        if self.table.created_denied:
+        if self.table.refused["created_denied"]:
             raise _AccessDenied(self.pid)
         return self.table.created.get(self.pid, 7.0)
 
     def kill(self):
-        if self.pid in self.table.unkillable:
+        if self.pid in self.table.refused["unkillable"]:
             raise _AccessDenied(self.pid)
         self.table.killed.append(self.pid)
 
     def wait(self, timeout):
         self.table.waited[self.pid] = timeout
-        if self.pid in self.table.wait_errors:
-            raise self.table.wait_errors[self.pid](self.pid)
+        if self.pid in self.table.refused["wait_errors"]:
+            raise self.table.refused["wait_errors"][self.pid](self.pid)
 
 
 class Proc:
@@ -106,7 +109,6 @@ class Proc:
     def fill(self, parents=None):
         for pid, parent in (PARENTS if parents is None else parents).items():
             self.add(pid, parent)
-        self.add(os.getpid(), BRIDGE)
         return self
 
     def _send_kill(self, pid):
@@ -141,6 +143,11 @@ def _no_psutil(monkeypatch):
     monkeypatch.setitem(sys.modules, "psutil", None)
 
 
+def _clean_up(identity=None):
+    """Run the cleanup as a caller does: with the identity that was read while the worker was its child."""
+    worker_tree.kill_worker_tree(WORKER, identity or worker_tree.worker_identity(WORKER))
+
+
 def leaves_first_worker_last(killed):
     assert sorted(killed) == TREE
     assert killed[-1] == WORKER
@@ -150,7 +157,7 @@ def leaves_first_worker_last(killed):
 def test_psutil_lists_the_tree_and_proc_is_not_asked(psutil_table, proc):
     table = psutil_table()
     proc.fill()
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     leaves_first_worker_last(table.killed)
     assert sorted(table.waited) == [SHELL, LEAF_A, LEAF_B]
     assert proc.killed == []
@@ -159,7 +166,7 @@ def test_psutil_lists_the_tree_and_proc_is_not_asked(psutil_table, proc):
 def test_a_process_psutil_may_not_kill_does_not_stop_the_rest(psutil_table, caplog):
     table = psutil_table(unkillable=(LEAF_A,))
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        worker_tree.kill_worker_tree(WORKER)
+        _clean_up()
     assert sorted(table.killed) == [WORKER, SHELL, LEAF_B]
     assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {LEAF_A} was not killed (_AccessDenied)"]
 
@@ -168,14 +175,14 @@ def test_the_killed_descendants_share_one_bounded_wait(psutil_table, monkeypatch
     table = psutil_table()
     readings = iter([100.0, 102.0, 104.0, 106.0])
     monkeypatch.setattr(worker_tree, "_now", lambda: next(readings))
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     assert list(table.waited.items()) == [(SHELL, 3.0), (LEAF_A, 1.0), (LEAF_B, 0.0)]
 
 
 def test_a_descendant_that_may_not_be_waited_for_does_not_cut_the_others_short(psutil_table, caplog):
     table = psutil_table(wait_errors={SHELL: _AccessDenied, LEAF_A: _TimeoutExpired})
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        worker_tree.kill_worker_tree(WORKER)
+        _clean_up()
     leaves_first_worker_last(table.killed)
     assert sorted(table.waited) == [SHELL, LEAF_A, LEAF_B]
     assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {SHELL} could not be waited for (_AccessDenied)"]
@@ -184,7 +191,7 @@ def test_a_descendant_that_may_not_be_waited_for_does_not_cut_the_others_short(p
 def test_a_worker_psutil_does_not_know_is_not_looked_for_in_proc(psutil_table, proc):
     table = psutil_table(parents={BRIDGE: 1})
     proc.fill()
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     assert table.killed == []
     assert table.waited == {}
     assert proc.killed == []
@@ -193,7 +200,7 @@ def test_a_worker_psutil_does_not_know_is_not_looked_for_in_proc(psutil_table, p
 def test_denied_enumeration_falls_back_to_the_parent_links_in_proc(psutil_table, proc):
     table = psutil_table(children_denied=True)
     proc.fill()
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     leaves_first_worker_last(proc.killed)
     assert table.killed == []
 
@@ -201,7 +208,7 @@ def test_denied_enumeration_falls_back_to_the_parent_links_in_proc(psutil_table,
 @pytest.mark.usefixtures("no_psutil")
 def test_without_psutil_the_parent_links_in_proc_are_used(proc):
     proc.fill()
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     leaves_first_worker_last(proc.killed)
     assert not {BRIDGE, SIBLING, STRANGER, 1, os.getpid()} & set(proc.killed)
 
@@ -211,7 +218,7 @@ def test_a_number_that_now_belongs_to_another_process_is_not_signalled(proc):
     proc.fill()
     proc.on_kill[LEAF_B] = lambda: proc.add(LEAF_A, 1, tick="9")
     proc.on_kill[LEAF_A] = lambda: proc.add(LEAF_B, 1, tick="9")
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     assert len(proc.killed) == 3
     assert len({LEAF_A, LEAF_B} & set(proc.killed)) == 1
     assert proc.killed[-2:] == [SHELL, WORKER]
@@ -222,7 +229,7 @@ def test_a_process_that_ended_after_the_listing_is_not_signalled(proc):
     proc.fill()
     proc.on_kill[LEAF_B] = lambda: shutil.rmtree(proc.root / str(SHELL))
     proc.on_kill[LEAF_A] = proc.on_kill[LEAF_B]
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     assert sorted(proc.killed) == [WORKER, LEAF_A, LEAF_B]
 
 
@@ -248,10 +255,11 @@ def _replaced_when_read_again(proc, monkeypatch, replaced):
 def test_what_is_filed_under_a_number_reused_during_the_listing_is_left_alone(proc, monkeypatch):
     # Listed as the worker's child; by the time the tree is built the number belongs to a process that
     # started later, and what the listing filed under the number is that process's child.
-    leaf_of = {110: 111, 120: 121}
-    proc.fill({BRIDGE: 1, WORKER: BRIDGE, 110: WORKER, 111: 110, 120: WORKER, 121: 120})
-    reused = _replaced_when_read_again(proc, monkeypatch, {110: "9", 120: "9"})
-    worker_tree.kill_worker_tree(WORKER)
+    one, leaf_of_one, two, leaf_of_two = (WORKER + n for n in (10, 11, 20, 21))
+    leaf_of = {one: leaf_of_one, two: leaf_of_two}
+    proc.fill({BRIDGE: 1, WORKER: BRIDGE, one: WORKER, leaf_of_one: one, two: WORKER, leaf_of_two: two})
+    reused = _replaced_when_read_again(proc, monkeypatch, {one: "9", two: "9"})
+    _clean_up()
     kept = next(pid for pid in leaf_of if pid not in reused)
     assert len(reused) == 1
     assert proc.killed == [leaf_of[kept], kept, WORKER]
@@ -259,23 +267,26 @@ def test_what_is_filed_under_a_number_reused_during_the_listing_is_left_alone(pr
 
 @pytest.mark.usefixtures("no_psutil")
 def test_a_process_read_below_a_number_that_then_passed_to_a_child_of_the_worker_is_left_alone(proc, monkeypatch):
-    # The listing read 111 below a stranger numbered 110. The stranger ended, 111 was handed to another
-    # parent, and a child of the worker got the number 110 before the listing came to it. The listing
-    # then shows worker, 110, 111, and 111 is the same process as when it was read.
-    proc.fill({BRIDGE: 1, WORKER: BRIDGE, 110: WORKER, 111: 110})
-    handed_over = _replaced_when_read_again(proc, monkeypatch, {111: "7"})
-    worker_tree.kill_worker_tree(WORKER)
-    assert handed_over == [111]
-    assert proc.killed == [110, WORKER]
+    # The listing read `orphan` below a stranger that had the number `child`. The stranger ended, the orphan
+    # was handed to another parent, and a child of the worker got that number before the listing came to it.
+    # The listing then shows worker, child, orphan, and the orphan is the same process as when it was read.
+    child, orphan = WORKER + 10, WORKER + 11
+    proc.fill({BRIDGE: 1, WORKER: BRIDGE, child: WORKER, orphan: child})
+    handed_over = _replaced_when_read_again(proc, monkeypatch, {orphan: "7"})
+    _clean_up()
+    assert handed_over == [orphan]
+    assert proc.killed == [child, WORKER]
 
 
 def test_the_identity_is_the_creation_time_where_psutil_tells_it_and_the_start_tick_where_it_does_not(psutil_table, proc):
     proc.fill()
     table = psutil_table()
     assert worker_tree.worker_identity(WORKER) == ("created", 7.0)
-    table.created_denied = True
+    assert worker_tree.worker_identity(SHELL) is None  # Not a child of this process.
+    table.refused["created_denied"] = True
     assert worker_tree.worker_identity(WORKER) == ("tick", "7")
-    assert worker_tree.worker_identity(999) is None
+    assert worker_tree.worker_identity(SHELL) is None
+    assert worker_tree.worker_identity(NOBODY) is None
 
 
 @pytest.mark.usefixtures("no_psutil")
@@ -317,7 +328,7 @@ def test_a_refused_signal_is_logged_and_a_lost_race_is_not(proc, caplog):
     proc.on_kill[LEAF_A] = _raiser(PermissionError(1, "Operation not permitted"))
     proc.on_kill[LEAF_B] = _raiser(ProcessLookupError(3, "No such process"))
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        worker_tree.kill_worker_tree(WORKER)
+        _clean_up()
     leaves_first_worker_last(proc.killed)
     assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {LEAF_A} was not killed (PermissionError)"]
 
@@ -325,30 +336,42 @@ def test_a_refused_signal_is_logged_and_a_lost_race_is_not(proc, caplog):
 @pytest.mark.usefixtures("no_psutil")
 def test_where_nothing_can_list_the_tree_it_says_so_and_signals_nothing(proc, caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        assert worker_tree.kill_worker_tree(WORKER) is None
+        _clean_up(("tick", "7"))
     assert proc.killed == []
     said = [record.getMessage() for record in caplog.records]
     assert said == [f"Task cleanup: what worker pid {WORKER} started cannot be listed here and was not killed"]
+
+
+def test_a_worker_that_was_not_identified_when_it_started_is_not_looked_for_by_its_number(psutil_table, proc, caplog):
+    table = psutil_table()
+    proc.fill()
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        worker_tree.kill_worker_tree(WORKER, None)
+    assert (table.killed, proc.killed) == ([], [])
+    said = [record.getMessage() for record in caplog.records]
+    assert said == [f"Task cleanup: worker pid {WORKER} could not be identified when it started; nothing was killed by number"]
 
 
 @pytest.mark.usefixtures("no_psutil")
 def test_a_worker_that_is_gone_from_proc_is_nobody_to_signal(proc, caplog):
     proc.fill({BRIDGE: 1, SHELL: WORKER})
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        worker_tree.kill_worker_tree(WORKER)
+        _clean_up(("tick", "7"))
     assert proc.killed == []
     assert caplog.records == []
 
 
 @pytest.mark.usefixtures("no_psutil")
-def test_parent_links_that_form_a_ring_end_and_unreadable_entries_are_skipped(proc):
-    proc.fill({WORKER: SHELL, SHELL: WORKER, LEAF_A: SHELL})
+def test_parent_links_that_form_a_ring_end_and_unreadable_entries_are_skipped(proc, monkeypatch):
+    # No real /proc shows a ring; the walk must still end on one. The worker of a ring is nobody's child here.
+    monkeypatch.setattr(worker_tree, "worker_identity", lambda pid: ("tick", "7"))
+    proc.fill({BRIDGE: 1, WORKER: SHELL, SHELL: WORKER, LEAF_A: SHELL})
     (proc.root / "self").mkdir()
     (proc.root / str(LEAF_B)).mkdir()
     (proc.root / str(LEAF_B) / "stat").write_text("not a stat line", encoding="ascii")
     (proc.root / str(STRANGER)).mkdir()
     (proc.root / str(STRANGER) / "stat").write_text(f"{STRANGER} (x) S {WORKER}", encoding="ascii")
-    worker_tree.kill_worker_tree(WORKER)
+    _clean_up()
     assert sorted(proc.killed) == [WORKER, SHELL, LEAF_A]
     assert proc.killed[-1] == WORKER
 
@@ -371,7 +394,7 @@ def test_a_proc_that_cannot_be_listed_is_reported_and_nothing_is_signalled(proc,
     proc.fill()
     monkeypatch.setattr(worker_tree, "_PROC", _Unlistable(proc.root))
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        worker_tree.kill_worker_tree(WORKER)
+        _clean_up()
     assert proc.killed == []
     said = [record.getMessage() for record in caplog.records]
     assert said == [f"Task cleanup: what worker pid {WORKER} started cannot be listed here and was not killed"]
@@ -387,7 +410,9 @@ def test_an_installation_of_psutil_that_is_broken_is_not_taken_for_an_absent_one
     monkeypatch.delitem(sys.modules, "psutil", raising=False)
     monkeypatch.setattr(sys, "meta_path", [Broken(), *sys.meta_path])
     with pytest.raises(ModuleNotFoundError, match="_psutil_linux"):
-        worker_tree.kill_worker_tree(WORKER)
+        worker_tree.worker_identity(WORKER)
+    with pytest.raises(ModuleNotFoundError, match="_psutil_linux"):
+        _clean_up(("tick", "7"))
 
 
 @pytest.mark.skipif(not HAS_PROC, reason="this platform has no /proc/<pid>/stat")
@@ -406,9 +431,16 @@ WORKER_THAT_IGNORES_ITS_LEASE = """
 import signal, subprocess, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 keep = int(sys.argv[1])
-subprocess.Popen("sleep 120 & sleep 121 & echo started; wait", shell=True, start_new_session=True, pass_fds=(keep,))
+subprocess.Popen("sleep 120 & sleep 121 & echo started $$; wait", shell=True, start_new_session=True, pass_fds=(keep,))
 time.sleep(600)
 """
+
+
+def _end_what_is_left(read_end, group):
+    """Whatever the cleanup under test did, nothing of the tree outlives the test."""
+    # No end-of-file yet: a process of the tree still holds the write end, so the group of the shell exists.
+    if group and not select.select([read_end], [], [], 0)[0]:
+        os.killpg(group, signal.SIGKILL)
 
 
 @pytest.mark.skipif(not HAS_PROC or shutil.which("sh") is None, reason="needs /proc and a POSIX shell")
@@ -416,12 +448,15 @@ time.sleep(600)
 def test_a_real_tree_in_its_own_session_is_gone_after_the_cleanup_without_psutil():
     read_end, keep = os.pipe()
     argv = [sys.executable, "-c", WORKER_THAT_IGNORES_ITS_LEASE, str(keep)]
+    group = 0
     try:
         with subprocess.Popen(argv, stdout=subprocess.PIPE, pass_fds=(keep,)) as worker:  # nosec B603 # nosemgrep: dangerous-subprocess-use-audit
             os.close(keep)
             try:
                 assert worker.stdout is not None
-                assert worker.stdout.readline() == b"started\n"
+                said, shell = worker.stdout.readline().split()
+                group = int(shell)  # The shell leads its own session, so its number is the group of the tree.
+                assert said == b"started"
                 identity = worker_tree.worker_identity(worker.pid)
                 assert identity is not None and identity == worker_tree.worker_identity(worker.pid)
                 worker_tree.kill_worker_tree(worker.pid, identity)
@@ -431,5 +466,7 @@ def test_a_real_tree_in_its_own_session_is_gone_after_the_cleanup_without_psutil
                 assert os.read(read_end, 1) == b""
             finally:
                 worker.kill()
+                worker.wait()
+                _end_what_is_left(read_end, group)
     finally:
         os.close(read_end)
