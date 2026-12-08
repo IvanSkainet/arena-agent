@@ -134,9 +134,10 @@ def test_an_id_the_sdk_cannot_answer_is_refused_on_both_endpoints(bad_id: str) -
 
 
 def test_legacy_sse_client_lists_and_calls_through_the_sdk() -> None:
-    from mcp.client.sse import sse_client
+    # Codacy's analyzer does not install project dependencies, so it cannot resolve the mcp package.
+    from mcp.client.sse import sse_client  # pylint: disable=no-name-in-module
 
-    from mcp import ClientSession as McpSession
+    from mcp import ClientSession as McpSession  # pylint: disable=no-name-in-module
 
     async def main() -> None:
         runner = web.AppRunner(_app(), handler_cancellation=False)

@@ -8,12 +8,20 @@ import json
 from typing import Any
 
 from aiohttp import web
-from mcp.server import Server, ServerRequestContext
-from mcp.server.caching import CacheHint
-from mcp.server.sse import SseServerTransport
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from mcp.shared.exceptions import MCPError
-from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, Tool
+
+# Codacy's analyzer does not install project dependencies, so it cannot resolve the mcp package.
+from mcp.server import Server, ServerRequestContext  # pylint: disable=no-name-in-module
+from mcp.server.caching import CacheHint  # pylint: disable=no-name-in-module
+from mcp.server.sse import SseServerTransport  # pylint: disable=no-name-in-module
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager  # pylint: disable=no-name-in-module
+from mcp.shared.exceptions import MCPError  # pylint: disable=no-name-in-module
+from mcp.types import (  # pylint: disable=no-name-in-module
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    Tool,
+)
 
 from arena.constants import VERSION
 from arena.handler_context import McpHandlerContext
