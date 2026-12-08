@@ -156,8 +156,8 @@ security-relevant changes its review of the merged head is still waited for.
 ### What reported on the eleven pull requests merged 6–8 December 2026
 
 Read on 8 December 2026 from the check runs, commit statuses, reviews and
-comments of the merged head of #746, #752, #755, #761, #762, #763, #769, #770,
-#781, #779 and #778 (in the order they were merged).
+comments of the merged head of each, in the order they were merged:
+pull requests #746, #752, #755, #761, #762, #763, #769, #770, #781, #779, #778.
 
 | Integration | On how many of the eleven | Result on the merged head |
 |---|---|---|
