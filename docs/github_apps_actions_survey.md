@@ -118,7 +118,9 @@ e2e-installed — естественное продолжение «продви
 
 ## Перекалибровка AI-review по живым PR (2026-08-14, Asia/Yekaterinburg)
 
-<!-- ai-review-policy: keep=coderabbit,qodo,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;pending=deepsource;required-master=coderabbit,sonarqube-cloud,codacy,codescene,codefactor;exact-head-required -->
+<!-- ai-review-policy: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor;exact-head-required -->
+
+<!-- Строка выше отражает действующую политику и обновлена 8.12.2026: CodeRabbit не обязателен с 6.12.2026, Qodo и DeepSource не отчитываются (см. docs/PR_REVIEW_TRIAGE.md). Текст раздела ниже описывает состояние на 14.08.2026. -->
 
 Старый вывод «Sourcery ≈100% false-positive» смешивал два разных режима:
 массовые диагностики по историческому дереву и текущий review конкретного PR.
