@@ -3,9 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import shlex
-import subprocess  # nosec B404 -- only to quote a command line for Windows
 import sys
 import types
 
@@ -187,10 +184,6 @@ def test_a_subagent_worker_that_was_reaped_is_not_looked_for_by_its_number(monke
     assert (asked, worker.kills) == ([], 1)
 
 
-def _command_line(argv):
-    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
-
-
 def test_a_subagent_worker_is_identified_right_after_its_start_and_the_cleanup_gets_that_identity(tmp_path, monkeypatch):
     answers = iter([("tick", "read right after the start"), ("tick", "read later")])
     handed = []
@@ -203,7 +196,8 @@ def test_a_subagent_worker_is_identified_right_after_its_start_and_the_cleanup_g
     monkeypatch.setattr(subagent_lifecycle, "_patience", lambda _meta: 0.3)
     monkeypatch.setattr(runner, "kill_worker_tree", cleanup)
     # The command ends by itself in 5 s, so nothing of it outlives the run for long even where it cannot be listed.
-    command = _command_line([sys.executable, "-c", "import time; time.sleep(5)"])
+    # Double quotes read the same in a POSIX shell and in cmd.exe; the path of the interpreter may hold a space.
+    command = f'"{sys.executable}" -c "import time; time.sleep(5)"'
     meta = {"id": "w", "name": "w", "cmd": command, "cwd": str(tmp_path), "timeout": 60, "max_out": 5}
     (tmp_path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     summary = subagent_lifecycle.run(tmp_path)
