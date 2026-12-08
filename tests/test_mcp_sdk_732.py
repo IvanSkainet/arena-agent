@@ -133,16 +133,27 @@ def test_an_id_the_sdk_cannot_answer_is_refused_on_both_endpoints(bad_id: str) -
     _run(scenario)
 
 
-def test_a_body_nested_too_deeply_to_parse_is_a_parse_error_on_both_endpoints() -> None:
+def test_a_body_nested_too_deeply_is_refused_with_a_json_rpc_error_on_both_endpoints() -> None:
     deep = "[" * 100_000 + "]" * 100_000
 
+    # Some interpreters parse this depth; the envelope check then refuses it as a non-request (-32600).
     async def scenario(client: ClientSession) -> None:
         for path in ("/mcp", "/messages"):
             async with client.post(path, data=deep, headers=AUTH) as r:
                 assert r.status == 400
-                assert _body(await r.text())["error"]["code"] == -32700
+                assert _body(await r.text())["error"]["code"] in (-32700, -32600)
 
     _run(scenario)
+
+
+def test_recursion_while_parsing_is_a_parse_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from arena.mcp import sdk_server
+
+    def too_deep(_text: Any) -> Any:
+        raise RecursionError
+
+    monkeypatch.setattr(sdk_server.json, "loads", too_deep)
+    assert sdk_server._refused(b"[]", require_method=True)["error"]["code"] == -32700
 
 
 @pytest.mark.parametrize("body", ["{}", "[]", '{"jsonrpc": "2.0", "id": 1, "result": {}}'])
