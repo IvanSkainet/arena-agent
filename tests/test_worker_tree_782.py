@@ -1,6 +1,7 @@
 """Last-resort task cleanup where psutil may not list a process tree, or is not installed (#782)."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import select
@@ -439,8 +440,11 @@ time.sleep(600)
 def _end_what_is_left(read_end, group):
     """Whatever the cleanup under test did, nothing of the tree outlives the test."""
     # No end-of-file yet: a process of the tree still holds the write end, so the group of the shell exists.
-    if group and not select.select([read_end], [], [], 0)[0]:
+    if not group or select.select([read_end], [], [], 0)[0]:
+        return
+    with contextlib.suppress(ProcessLookupError):  # The last of the group ended since the pipe was looked at.
         os.killpg(group, signal.SIGKILL)
+    select.select([read_end], [], [], 10)  # The signal is not instant: the tree is gone at end-of-file.
 
 
 @pytest.mark.skipif(not HAS_PROC or shutil.which("sh") is None, reason="needs /proc and a POSIX shell")
