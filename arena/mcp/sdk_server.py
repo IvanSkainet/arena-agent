@@ -1,4 +1,5 @@
-"""The MCP server on the official SDK, mounted behind the bridge's own auth (#732, variant C).
+"""
+The MCP server on the official SDK, mounted behind the bridge's own auth.
 
 Tools come from the same dispatcher as before (`ctx.handle_rpc`), so the kill switch, policy and
 audit stay where they were. The SDK owns the protocol: versions, sessions and the wire format.
@@ -37,6 +38,7 @@ def _accepting_both(app: Any) -> Any:
 
 class SdkMcp:
     def __init__(self, ctx: McpHandlerContext) -> None:
+        """Expose the bridge dispatcher through the SDK server."""
         self._ctx = ctx
         self._server = Server(
             "arena-unified-bridge",

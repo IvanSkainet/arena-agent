@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from typing import Any
 from unittest import mock
 
@@ -11,7 +12,7 @@ from aiohttp import ClientSession, web
 from arena.handler_context import McpHandlerContext
 from arena.mcp.handlers import make_mcp_handlers
 
-TOKEN = "t-732"
+TOKEN = secrets.token_urlsafe(16)
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
 AUTH = {"Authorization": "Bearer " + TOKEN, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
@@ -55,7 +56,7 @@ def _run(scenario: Any) -> None:
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
-        base = "http://127.0.0.1:%d" % site._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
         try:
             async with ClientSession(base_url=base) as client:
                 await scenario(client)
@@ -124,7 +125,7 @@ def test_legacy_sse_client_lists_and_calls_through_the_sdk() -> None:
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
-        base = "http://127.0.0.1:%d" % site._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
         try:
             async with sse_client(base + "/sse", headers={"Authorization": "Bearer " + TOKEN}, timeout=10, sse_read_timeout=30) as (read, write):
                 async with McpSession(read, write, read_timeout_seconds=30) as session:
