@@ -66,8 +66,8 @@ fi
 cd "$BRIDGE_DIR"
 
 # ------------------------------------------------------------- packages
-say "Installing packages (python, git)…"
-pkg install -y python git >/dev/null 2>&1 \
+say "Installing packages (python, git, cryptography, rust)…"
+pkg install -y python git python-cryptography rust >/dev/null 2>&1 \
     || die "pkg install failed. Run 'pkg update' first, then retry."
 
 python_version="$(python3 -V 2>&1)"
@@ -87,14 +87,16 @@ REQUIREMENTS="$BRIDGE_DIR/scripts/requirements-termux.txt"
 [ -f "$REQUIREMENTS" ] \
     || die "missing $REQUIREMENTS -- unpack the full release, not just the bridge"
 
+# --no-deps: the lock is the full closure (the generator validates it), and
+# cryptography comes from Termux's package repository, which pip must not replace.
 say "Installing pinned dependencies (hash-verified)…"
-if ! pip install --quiet --require-hashes -r "$REQUIREMENTS"; then
+if ! pip install --quiet --no-deps --require-hashes -r "$REQUIREMENTS"; then
     say "Wheels unavailable -- installing build tools and retrying."
     # These come from Termux's own signed package repository, which is
     # the trust root for the whole userland; pinning them here would
     # duplicate pkg's job and rot on every Termux release.
     pkg install -y clang libffi openssl >/dev/null 2>&1 || true
-    pip install --quiet --require-hashes -r "$REQUIREMENTS" \
+    pip install --quiet --no-deps --require-hashes -r "$REQUIREMENTS" \
         || die "dependency install failed. If pip reported a HASH MISMATCH,
 do NOT work around it -- that is the check doing its job. Refresh the
 pins on a trusted machine with:

@@ -53,8 +53,8 @@ esac
 say "Termux detected."
 
 # ------------------------------------------------------------- packages
-say "Installing python…"
-pkg install -y python >/dev/null 2>&1 \
+say "Installing python, cryptography, rust…"
+pkg install -y python python-cryptography rust >/dev/null 2>&1 \
     || die "pkg install failed. Run 'pkg update' first, then retry."
 
 # --------------------------------------------------------------- fetch
@@ -149,10 +149,10 @@ REQUIREMENTS="$BRIDGE_DIR/scripts/requirements-termux.txt"
 [ -f "$REQUIREMENTS" ] || die "release is missing $REQUIREMENTS"
 
 say "Installing pinned dependencies (hash-verified)…"
-if ! pip install --quiet --require-hashes -r "$REQUIREMENTS"; then
+if ! pip install --quiet --no-deps --require-hashes -r "$REQUIREMENTS"; then
     say "Wheels unavailable -- installing build tools and retrying."
     pkg install -y clang libffi openssl >/dev/null 2>&1 || true
-    pip install --quiet --require-hashes -r "$REQUIREMENTS" \
+    pip install --quiet --no-deps --require-hashes -r "$REQUIREMENTS" \
         || die "dependency install failed. If pip reported a HASH MISMATCH,
 do NOT work around it -- that is the check doing its job."
 fi

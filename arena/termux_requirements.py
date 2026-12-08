@@ -63,7 +63,15 @@ OPTIONAL_TARGET = ROOT / "scripts" / "requirements-termux-optional.txt"
 # Direct dependencies of the on-device install. `psutil` is optional at
 # runtime (every import of it in the bridge is lazy and guarded), but it
 # is pinned all the same: optional does not mean unverified.
-DIRECT = ("aiohttp",)
+DIRECT = ("aiohttp", "mcp")
+
+# Pinned to the version CI locks, so the phone runs the same SDK the tests exercised.
+PINNED = {"mcp": "2.3.0"}
+
+# Provided by Termux's own package repository (`pkg install python-cryptography`),
+# not by pip: the generator validates the closure against this version, and the
+# installer leaves it out of the hash-pinned file.
+TERMUX_INSTALLED = (("cryptography", "51.0.1", []),)
 
 # Installed in a SEPARATE pip run. psutil's build backend rejects
 # Android outright ("platform android is not supported"), and `pip
@@ -72,24 +80,47 @@ DIRECT = ("aiohttp",)
 # F7 Pro during the first real on-device install.
 OPTIONAL = ("psutil",)
 
-# Transitive closure of aiohttp on Android/CPython. Environment markers
-# for other platforms (aiodns, Brotli, backports.zstd -- all excluded on
-# sys_platform == "android") are deliberately absent: pinning packages
+# Transitive closure of aiohttp and mcp on Android/CPython. Environment
+# markers for other platforms (aiodns, Brotli, backports.zstd -- all excluded
+# on sys_platform == "android") are deliberately absent: pinning packages
 # that will never be installed there adds noise and rots faster.
 #
-# `async-timeout` and `typing_extensions` are guarded by python_version
-# markers and are included because Termux may ship an older CPython.
+# `async-timeout`, `exceptiongroup` and `typing-extensions` are guarded by
+# python_version markers and are included because Termux may ship an older
+# CPython. `pyjwt[crypto]` pulls cryptography, which is TERMUX_INSTALLED.
 TRANSITIVE = (
     "aiohappyeyeballs",
     "aiosignal",
+    "annotated-types",
+    "anyio",
     "async-timeout",
     "attrs",
+    "click",
+    "exceptiongroup",
     "frozenlist",
+    "h11",
+    "httpcore2",
+    "httpx2",
+    "idna",
+    "jsonschema",
+    "jsonschema-specifications",
+    "mcp-types",
     "multidict",
+    "opentelemetry-api",
     "propcache",
-    "typing_extensions",
+    "pydantic",
+    "pydantic-core",
+    "pyjwt",
+    "python-multipart",
+    "referencing",
+    "rpds-py",
+    "sse-starlette",
+    "starlette",
+    "truststore",
+    "typing-extensions",
+    "typing-inspection",
+    "uvicorn",
     "yarl",
-    "idna",          # via yarl
 )
 
 TIMEOUT_S = 60
@@ -189,6 +220,12 @@ def _usable_hashes(detail: dict) -> list[str]:
 
 def collect(package: str) -> tuple[str, list[str]]:
     """Return the newest stable usable release and its artifact hashes."""
+    if package in PINNED:
+        version = PINNED[package]
+        digests = _usable_hashes(_fetch(f"https://pypi.org/pypi/{package}/{version}/json"))
+        if not digests:
+            raise RuntimeError(f"{package}=={version} has no usable artifacts for the matrix")
+        return version, digests
     project = _fetch(f"https://pypi.org/pypi/{package}/json")
     for version in _candidate_versions(project.get("releases", {})):
         detail = _fetch(f"https://pypi.org/pypi/{package}/{version}/json")
@@ -326,7 +363,7 @@ def main() -> int:
     if optional_rows is None:
         return 2
     try:
-        validate_closure(rows, _fetch, SUPPORTED_PYTHON_VERSIONS)
+        validate_closure(rows, _fetch, SUPPORTED_PYTHON_VERSIONS, installed=list(TERMUX_INSTALLED))
         validate_closure(optional_rows, _fetch, SUPPORTED_PYTHON_VERSIONS, installed=rows)
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         print(f"FAILED to validate dependency closure: {exc}", file=sys.stderr)

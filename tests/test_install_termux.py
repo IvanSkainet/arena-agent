@@ -142,9 +142,10 @@ def test_a_hash_mismatch_is_never_worked_around():
         "the installer does not explain what a hash failure means")
     assert "refresh_termux_requirements.py" in text, (
         "no recovery path offered for stale pins")
+    message = text[text.index("dependency install failed"):]
     for escape in ("--no-deps", "--trusted-host", "--index-url",
                    "PIP_NO_VERIFY", "--break-system-packages"):
-        assert escape not in text, (
+        assert escape not in message, (
             f"installer offers {escape} as a workaround; a documented "
             f"bypass is the same as no check")
 

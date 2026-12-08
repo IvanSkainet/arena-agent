@@ -205,3 +205,34 @@ def test_extra_wheel_hash_still_requires_valid_metadata_platform_and_abi(change)
                       "bdist_wheel", ">=3.10", "b")
     wheel.update(change)
     CHECK.assertEqual(usable_hashes({"urls": [source, wheel]}, VERSIONS), ["a" * 64])
+
+
+def _extra_fetch(url):
+    if "/client/" in url:
+        return {"info": {"requires_dist": ["tool[crypto]>=1"]}}
+    if "/tool/" in url:
+        return {"info": {"requires_dist": ['lib>=3; extra == "crypto"', 'other; extra == "dev"']}}
+    raise AssertionError(url)
+
+
+def test_extra_dependencies_are_checked_against_the_selected_lock() -> None:
+    rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
+    validate_closure(rows, _extra_fetch, VERSIONS, installed=[("lib", "3.1", [])])
+
+
+def test_missing_dependency_of_a_requested_extra_fails_closed() -> None:
+    rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
+    with pytest.raises(RuntimeError, match="does not satisfy"):
+        validate_closure(rows, _extra_fetch, VERSIONS)
+
+
+def test_pinned_package_resolves_to_the_pinned_release_only(monkeypatch) -> None:
+    requested = []
+
+    def fetch(url):
+        requested.append(url)
+        return {"urls": [_artifact("mcp-2.3.0.tar.gz", "sdist", ">=3.10", "c")]}
+
+    monkeypatch.setattr(refresh, "_fetch", fetch)
+    assert refresh.collect("mcp") == ("2.3.0", ["c" * 64])
+    assert requested == ["https://pypi.org/pypi/mcp/2.3.0/json"]
