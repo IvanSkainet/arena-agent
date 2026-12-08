@@ -68,18 +68,18 @@ def _extra_dependencies(detail: dict, package: str, extras: set[str],
 
 
 def _check_extras_provided(requirement: Requirement, detail: dict) -> None:
-    provided = {_name(extra) for extra in _requirement_list(
-        (detail.get("info") or {}).get("provides_extra"), requirement.name)}
-    unknown = sorted(extra for extra in requirement.extras if _name(extra) not in provided)
-    if unknown:
-        raise RuntimeError(f"selected release of {requirement.name} does not provide extra: {', '.join(unknown)}")
+    provided = {_name(extra) for extra in _requirement_list(detail["info"].get("provides_extra"), requirement.name)}
+    missing = [extra for extra in requirement.extras if _name(extra) not in provided]
+    if missing:
+        raise RuntimeError(f"selected release of {requirement.name} does not provide extra: {', '.join(sorted(missing))}")
 
 
 def _validate_extra(requirement: Requirement, known: dict[str, str], versions: tuple[str, ...],
                     fetch: Callable[[str], dict]) -> None:
     detail = fetch(f"https://pypi.org/pypi/{requirement.name}/{known[_name(requirement.name)]}/json")
+    dependencies = _extra_dependencies(detail, requirement.name, requirement.extras, versions)
     _check_extras_provided(requirement, detail)
-    for dependency in _extra_dependencies(detail, requirement.name, requirement.extras, versions):
+    for dependency in dependencies:
         if dependency.url or dependency.extras:
             raise RuntimeError(f"unsupported dependency URL/extras in selected release: {dependency}")
         _satisfied(dependency, known)
