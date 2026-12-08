@@ -24,14 +24,14 @@ CodeRabbit review of the head that will be merged is asked for with
 
 | Integration | Role | Merge status |
 |---|---|---|
-| CodeRabbit | Semantic review: one automatic review when the pull request opens, later pushes on request (`.coderabbit.yaml`). Benchmark strength was exact DNS-rebinding analysis. | Not required since 6 December 2026 (see below). "Review rate limited" and "Review skipped" are not a review of that head. Never merge autofixes without re-deriving and testing the invariant. |
+| CodeRabbit | Semantic review: one automatic review when the pull request opens or leaves draft, later pushes on request (`.coderabbit.yaml`). Benchmark strength was exact DNS-rebinding analysis. | Not required since 6 December 2026 (see below). "Review rate limited" and "Review skipped" are not a review of that head. Never merge autofixes without re-deriving and testing the invariant. |
 | cubic | Semantic review of correctness, isolation and evidence contracts: one automatic review when the pull request leaves draft, more on request (`cubic.yaml`). | Removed from required contexts by explicit operator approval after monthly quota exhaustion; previous findings remain actionable and absent review is not approval. |
 | CodeScene | Structural code-health and maintainability analysis of the PR delta. | Required by current master rules; meet the gate or obtain a separately approved rule change, never silently suppress it. |
-| Qodo | Was an independent semantic/cross-file review. | Gone: the trial ended in September 2026 (#258). No check, review or comment on the ten pull requests merged 6–8 December 2026. |
+| Qodo | Was an independent semantic/cross-file review. | Gone: the trial ended and the App left (#258, closed 9 September 2026). No check, status, review or comment on the eleven pull requests merged 6–8 December 2026. |
 | SonarQube Cloud | Whole-tree and PR-delta static analysis with low content permission. | Required by current master rules. Validate findings and satisfy the required Quality Gate without bypass. |
 | Codacy | Multi-analyzer static analysis and independent quota. | Required by current master rules; manually validate findings and collapse duplicate annotations by root location before counting. |
-| Sourcery | Automatic review of every push, at most five re-reviews of a pull request; project instructions in `SOURCERY.md`, the other settings in its dashboard. | Informational; a skipped check ("Auto re-review limit reached", a diff over the size limit) is no signal for that head. |
-| DeepSource | Historical signal exists. | Absent: no check, status, review or comment on the ten pull requests merged 6–8 December 2026. |
+| Sourcery | Automatic review of every push, at most five re-reviews of a pull request, within 10,000 reviewed lines a month; project instructions in `SOURCERY.md`, the other settings in its dashboard. | Informational; a skipped check ("Auto re-review limit reached", a diff over the size limit, the monthly lines used up) is no signal for that head. On 8 December 2026 the month's lines were used up ("Reviews resume on 15 December 2026", PR #789). |
+| DeepSource | Historical signal exists. | Absent: no check, status, review or comment on the eleven pull requests merged 6–8 December 2026. |
 | CodeFactor | Fast independent static quota; benchmark recall was low with one control false positive and high App permission cost. | Required by current master rules. The historical 10-real-PR probation is not authorization to remove or bypass this requirement. |
 
 Functional overlap is allowed because independent quotas improve availability.
@@ -144,27 +144,31 @@ context. Only that context was removed from master ruleset `20321570`
 (35 → 34 required contexts); the other rules, the conditions, strict mode and
 the enforcement were compared before and after and are unchanged. The reason
 was time: on PR #755 the CodeRabbit review arrived 40 minutes after the first
-job started, `CI required` after 15, and the plan gives one review an hour.
+job started, `CI required` after 15, and CodeRabbit starts one review an hour
+here (measured again on 7–8 December: seven reviews, never less than 61
+minutes apart, across pull requests).
 [Record of the change](https://github.com/IvanSkainet/arena-agent/issues/508#issuecomment-7451601192).
 
 What did not change: CodeRabbit still reviews, a thread it opens still has to
 be answered before the merge (`required_review_thread_resolution`), and for
 security-relevant changes its review of the merged head is still waited for.
 
-### What reported on the ten pull requests merged 6–8 December 2026
+### What reported on the eleven pull requests merged 6–8 December 2026
 
-Read from the check runs, commit statuses, reviews and comments of the merged
-head of #746, #752, #755, #761, #762, #763, #769, #770, #778 and #779.
+Read on 8 December 2026 from the check runs, commit statuses, reviews and
+comments of the merged head of #746, #752, #755, #761, #762, #763, #769, #770,
+#781, #779 and #778 (in the order they were merged).
 
-| Integration | On how many of the ten | Result on the merged head |
+| Integration | On how many of the eleven | Result on the merged head |
 |---|---|---|
-| Sourcery | 10 | review on every one; check skipped on 1 (re-review limit) |
-| CodeRabbit | 10 | "Finished" on 5, "Review rate limited" on 5 |
-| cubic | 10 | review on every one; its check sits on the head it reviewed, which was the merged head on 2 |
-| Graphify | 2 | review and check on #778 and #779, the two merged last |
-| Codacy, SonarCloud, CodeScene, CodeFactor | 10 | success |
-| Codecov, CodSpeed, CodeQL, zizmor, GitGuardian, Socket, DeepScan, qlty, Mergify | 10 | success (Mergify neutral: it only reports) |
-| Snyk | 10 | `security/snyk` success; `code/snyk` error on 1 ("Code test limit reached") |
-| Corgea | 10 | skipped on all ten (on #778: "You've exceeded your plan limit"): no signal |
-| Aikido | 1 | skipped |
+| CodeRabbit | 11 | "Finished" on 5, "Review rate limited" on 6 |
+| Sourcery | 11 | check success on 10, skipped on 1 ("Auto re-review limit reached", #778) |
+| cubic | 11 | a review on every one; the head it reviewed was the merged head on 2 |
+| Graphify | 3 | check success on #781, #779 and #778, the three merged last |
+| Codacy, SonarCloud, CodeScene, CodeFactor | 11 | success |
+| Codecov, CodSpeed, CodeQL, zizmor, GitGuardian, Socket, DeepScan, `qlty check`, `qlty fmt` | 11 | success |
+| Mergify | 11 | neutral: it reports the queue and protections and does not review |
+| Snyk | 11 | `security/snyk` success; `code/snyk` error on 1 ("Code test limit reached", #778) |
+| Corgea | 11 | skipped on all eleven ("You've exceeded your plan limit"): no signal |
+| Aikido | 1 | skipped ("Check skipped", #752) |
 | Qodo, DeepSource | 0 | nothing |

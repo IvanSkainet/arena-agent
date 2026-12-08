@@ -5,7 +5,11 @@
 # https://docs.coderabbit.ai/management/rate-limits, both read 8 December 2026):
 #
 #   allowance     1 to 10 reviews an hour for each developer, by the star
-#                 count of the repository; this one gets 1
+#                 count of the repository. What this one got, read from the
+#                 CodeRabbit check of every head of #778, #779, #781 and
+#                 #789 on 7-8 December 2026: seven reviews, their starts
+#                 never less than 61 minutes apart, and "Review rate limited"
+#                 on the 16 other heads that have a CodeRabbit check
 #   counted       one review for every push to an open pull request, for
 #                 opening it, for a rebase or a force-push, and for each
 #                 "@coderabbitai review"
@@ -14,8 +18,8 @@
 #
 # With the vendor defaults every push asked for a review. Measured on the 25
 # pull requests merged 3-8 December 2026 (#788): 9 were merged on a head whose
-# CodeRabbit check said "Review rate limited". The hour's review had gone to
-# an earlier push, and the head that reached master was the one not reviewed.
+# CodeRabbit check said "Review rate limited". The review had gone to an
+# earlier push, and the head that reached master was the one not reviewed.
 #
 # This file spends the allowance like this:
 #   - one automatic review, when the pull request is opened or leaves draft;
@@ -81,9 +85,12 @@ reviews:
     # once, there.
     - '!chat_extension_firefox/**'
 
+  # The first three entries carry one text (a YAML anchor): the product code
+  # is arena/, the entry point unified_bridge.py and scripts/, the same paths
+  # the rules in cubic.yaml name.
   path_instructions:
     - path: 'arena/**'
-      instructions: |
+      instructions: &product |
         arena-agent is a local HTTP and MCP bridge (aiohttp, Python 3.10 to
         3.14) that lets a remote AI agent run commands, read and write files
         and drive the desktop of the machine it runs on. It ships for Windows,
@@ -110,6 +117,10 @@ reviews:
         - code that is right on one platform and wrong on another: a code
           page, line endings, path rules, an API that one platform lacks
           answered with 5xx instead of "not supported here".
+    - path: 'unified_bridge.py'
+      instructions: *product
+    - path: 'scripts/**'
+      instructions: *product
     - path: 'tests/**'
       instructions: |
         Report a test that cannot fail: an assertion on a value the test

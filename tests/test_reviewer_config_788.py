@@ -44,6 +44,8 @@ KNOWN_KEYS = {
         "enabled",
     },
 }
+# The paths the rules in cubic.yaml name as product code.
+PRODUCT_PATHS = ("arena/**", "unified_bridge.py", "scripts/**")
 TONE_LIMIT = 250
 INSTRUCTIONS_LIMIT = 20000
 REPO_PATH = re.compile(r"(?<![\w/.-])((?:arena|scripts|tests|docs|\.github)/[\w./-]*\w)")
@@ -104,6 +106,12 @@ def test_a_path_instruction_applies_to_a_file(entry: dict) -> None:
     """An instruction whose pattern matches nothing is never read."""
     assert set(entry) == {"path", "instructions"}
     assert _matches_a_file(entry["path"])
+
+
+def test_the_product_criteria_cover_every_product_path() -> None:
+    """The entry point and the scripts are reviewed by the same criteria as arena/."""
+    by_path = {entry["path"]: entry["instructions"] for entry in _instructions()}
+    assert [by_path.get(path) for path in PRODUCT_PATHS] == [by_path["arena/**"]] * len(PRODUCT_PATHS)
 
 
 def _named_paths() -> list[str]:
