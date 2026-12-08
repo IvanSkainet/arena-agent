@@ -224,7 +224,7 @@ def test_a_subagent_worker_is_identified_right_after_its_start_and_the_cleanup_g
 
 def test_a_failing_identity_read_does_not_leave_the_subagent_worker_running(tmp_path, monkeypatch):
     monkeypatch.setattr(subagent_lifecycle, "worker_identity", _failing_identity)
-    workers = []
+    directory, workers = _subagent_directory(tmp_path), []
     with pytest.raises(RuntimeError, match="identity of [0-9]+ failed"):
-        subagent_lifecycle.run(_subagent_directory(tmp_path), workers)
+        subagent_lifecycle.run(directory, workers)
     assert [worker.poll() is None for worker in workers] == [False]  # Registered, killed and reaped.

@@ -46,9 +46,9 @@ class Table:
     """The process table as psutil shows it, and a record of what the cleanup did through psutil."""
 
     def __init__(self, **facts):
-        """Take the parent links and what psutil refuses: children_denied, created_denied, unkillable, wait_errors."""
+        """Take the parent links and what psutil refuses: children_denied, created_denied, kill_errors, wait_errors."""
         self.parents = dict(facts.get("parents", PARENTS))
-        self.refused = {"children_denied": False, "created_denied": False, "unkillable": (), "wait_errors": {}, **facts}
+        self.refused = {"children_denied": False, "created_denied": False, "kill_errors": {}, "wait_errors": {}, **facts}
         self.created: dict[int, float] = {}
         self.killed: list[int] = []
         self.waited: dict[int, float] = {}
@@ -82,8 +82,8 @@ class _Process:
         return self.table.created.get(self.pid, 7.0)
 
     def kill(self):
-        if self.pid in self.table.refused["unkillable"]:
-            raise _AccessDenied(self.pid)
+        if self.pid in self.table.refused["kill_errors"]:
+            raise self.table.refused["kill_errors"][self.pid](self.pid)
         self.table.killed.append(self.pid)
 
     def wait(self, timeout):
@@ -164,12 +164,16 @@ def test_psutil_lists_the_tree_and_proc_is_not_asked(psutil_table, proc):
     assert proc.killed == []
 
 
-def test_a_process_psutil_may_not_kill_does_not_stop_the_rest(psutil_table, caplog):
-    table = psutil_table(unkillable=(LEAF_A,))
+@pytest.mark.parametrize(("error", "said"), [
+    (_AccessDenied, [f"Task cleanup: pid {LEAF_A} was not killed (_AccessDenied)"]),
+    (_NoSuchProcess, []),  # It ended since psutil listed it: there is nothing to report.
+])
+def test_a_process_psutil_did_not_kill_does_not_stop_the_rest(psutil_table, caplog, error, said):
+    table = psutil_table(kill_errors={LEAF_A: error})
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         _clean_up()
     assert sorted(table.killed) == [WORKER, SHELL, LEAF_B]
-    assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {LEAF_A} was not killed (_AccessDenied)"]
+    assert [record.getMessage() for record in caplog.records] == said
 
 
 def test_the_killed_descendants_share_one_bounded_wait(psutil_table, monkeypatch):
@@ -420,7 +424,8 @@ def test_an_installation_of_psutil_that_is_broken_is_not_taken_for_an_absent_one
 def test_the_fields_read_from_a_real_stat_line_are_the_parent_and_the_start_tick():
     own = worker_tree._stat(os.getpid())
     parent = worker_tree._stat(os.getppid())
-    assert own is not None and parent is not None
+    assert own is not None
+    assert parent is not None
     assert own[0] == os.getppid()
     assert int(own[1]) >= int(parent[1]) > 0
     assert worker_tree._stat(os.getpid()) == own
@@ -462,7 +467,8 @@ def test_a_real_tree_in_its_own_session_is_gone_after_the_cleanup_without_psutil
                 group = int(shell)  # The shell leads its own session, so its number is the group of the tree.
                 assert said == b"started"
                 identity = worker_tree.worker_identity(worker.pid)
-                assert identity is not None and identity == worker_tree.worker_identity(worker.pid)
+                assert identity is not None
+                assert identity == worker_tree.worker_identity(worker.pid)
                 worker_tree.kill_worker_tree(worker.pid, identity)
                 assert worker.wait(timeout=30) == -signal.SIGKILL
                 # Every process of the tree holds the write end: end-of-file means that none is left.
