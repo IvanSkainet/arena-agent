@@ -95,6 +95,43 @@ def test_reap_leaves_a_real_child_alive_if_start_identity_is_denied(tmp_path, mo
         assert not child.is_alive()
 
 
+def test_reap_reports_child_as_skipped_when_terminate_fails(tmp_path, monkeypatch):
+    attempted = []
+
+    class Process:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def create_time(self):
+            return 1
+
+        def terminate(self):
+            attempted.append(self.pid)
+            raise PermissionError("cannot signal child")
+
+        def wait(self, timeout):
+            raise AssertionError("wait must not follow a failed terminate")
+
+        def kill(self):
+            raise AssertionError("kill must not follow a failed terminate")
+
+    fake = SimpleNamespace(
+        Process=Process,
+        NoSuchProcess=type("NoSuchProcess", (Exception,), {}),
+        pid_exists=lambda pid: False,
+    )
+    monkeypatch.setitem(sys.modules, "psutil", fake)
+    mgr = McpClientManager(config_path=tmp_path / "mcp.json")
+    record = mgr._run_dir() / "example.json"
+    record.write_text(json.dumps({"name": "example", "pid": 456789, "bridge_pid": 456788, "started": 1}))
+
+    result = mgr.reap_orphans()
+
+    assert attempted == [456789]
+    assert result["reaped"] == []
+    assert result["skipped"] == [456789]
+
+
 @pytest.mark.parametrize("started", [None, 0, -1, "NaN", "Infinity", "invalid"])
 def test_reap_preserves_marker_for_unverifiable_recorded_start(tmp_path, monkeypatch, started):
     terminated = []

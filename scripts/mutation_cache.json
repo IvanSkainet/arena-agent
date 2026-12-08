@@ -389,7 +389,7 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "5547c697cc7eea961b62ece1c294aeb337d826e3fd9c5bbb47856325f1a9588d",
+   "fingerprint": "9d88c140f5a872d76fdb970aa927f54335c7b3e1e2fa9a93892f3f5e64768a8d",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
@@ -399,7 +399,7 @@
     "tests/test_mcp_orphan_identity_denied.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 315
+   "total": 325
   },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
