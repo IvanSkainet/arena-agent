@@ -218,14 +218,17 @@ def _usable_hashes(detail: dict) -> list[str]:
     return usable_hashes(detail, SUPPORTED_PYTHON_VERSIONS)
 
 
+def _pinned_release(package: str, version: str) -> tuple[str, list[str]]:
+    digests = _usable_hashes(_fetch(f"https://pypi.org/pypi/{package}/{version}/json"))
+    if not digests:
+        raise RuntimeError(f"{package}=={version} has no usable artifacts for the matrix")
+    return version, digests
+
+
 def collect(package: str) -> tuple[str, list[str]]:
     """Return the newest stable usable release and its artifact hashes."""
     if package in PINNED:
-        version = PINNED[package]
-        digests = _usable_hashes(_fetch(f"https://pypi.org/pypi/{package}/{version}/json"))
-        if not digests:
-            raise RuntimeError(f"{package}=={version} has no usable artifacts for the matrix")
-        return version, digests
+        return _pinned_release(package, PINNED[package])
     project = _fetch(f"https://pypi.org/pypi/{package}/json")
     for version in _candidate_versions(project.get("releases", {})):
         detail = _fetch(f"https://pypi.org/pypi/{package}/{version}/json")

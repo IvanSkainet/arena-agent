@@ -54,20 +54,26 @@ def _satisfied(requirement: Requirement, known: dict[str, str]) -> None:
         raise RuntimeError(f"selected lock does not satisfy {requirement}")
 
 
-def _validate_extra(requirement: Requirement, known: dict[str, str], versions: tuple[str, ...],
-                    fetch: Callable[[str], dict]) -> None:
-    """Check the dependencies an extra adds, as the selected release declares them."""
-    detail = fetch(f"https://pypi.org/pypi/{requirement.name}/{known[_name(requirement.name)]}/json")
-    for text in _requirements(detail, requirement.name):
+def _extra_dependencies(detail: dict, package: str, extras: set[str],
+                        versions: tuple[str, ...]) -> list[Requirement]:
+    """Dependencies that the requested extras of a selected release add."""
+    selected = []
+    for text in _requirements(detail, package):
         dependency = Requirement(text)
         if dependency.marker is None or "extra" not in str(dependency.marker):
             continue
-        for extra in requirement.extras:
-            if not _active(dependency, versions, extra):
-                continue
-            if dependency.url or dependency.extras:
-                raise RuntimeError(f"unsupported dependency URL/extras in selected release: {dependency}")
-            _satisfied(dependency, known)
+        if any(_active(dependency, versions, extra) for extra in extras):
+            selected.append(dependency)
+    return selected
+
+
+def _validate_extra(requirement: Requirement, known: dict[str, str], versions: tuple[str, ...],
+                    fetch: Callable[[str], dict]) -> None:
+    detail = fetch(f"https://pypi.org/pypi/{requirement.name}/{known[_name(requirement.name)]}/json")
+    for dependency in _extra_dependencies(detail, requirement.name, requirement.extras, versions):
+        if dependency.url or dependency.extras:
+            raise RuntimeError(f"unsupported dependency URL/extras in selected release: {dependency}")
+        _satisfied(dependency, known)
 
 
 def _validate_requirement(text: str, known: dict[str, str], versions: tuple[str, ...],
