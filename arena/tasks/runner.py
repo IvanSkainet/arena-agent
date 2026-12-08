@@ -16,6 +16,11 @@ from aiohttp import web
 
 from arena.private_state import private_directory, write_private_json
 from arena.tasks.queue import reclaim_interrupted_tasks
+from arena.tasks.worker_tree import kill_worker_tree, psutil_or_none
+
+# What a worker gets beyond the task's own timeout to report it, and then to end once its lease is closed.
+_REPORT_GRACE_SECONDS = 5
+_LEASE_GRACE_SECONDS = 12
 
 
 @dataclass(frozen=True)
@@ -54,39 +59,27 @@ def move_atomic(src: Path, dst: Path) -> None:
 
 
 
-def kill_worker_tree(pid: int) -> None:
-    """Last-resort cleanup for a worker that did not honor its lease EOF."""
-    import psutil
-
+def _kill_by_handle(process) -> None:
+    """Kill the worker through the handle the bridge holds; it may have ended already."""
     try:
-        worker = psutil.Process(pid)
-        descendants = worker.children(recursive=True)
-    except psutil.NoSuchProcess:
-        return
-    for process in reversed(descendants):
-        try:
-            process.kill()
-        except psutil.NoSuchProcess:
-            pass
-    try:
-        worker.kill()
-    except psutil.NoSuchProcess:
+        process.kill()
+    except ProcessLookupError:
         pass
-    psutil.wait_procs(descendants, timeout=5)
 
 
 async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
     """Read output without communicate(), which would close the owner lease."""
     readers = asyncio.gather(process.stdout.read(), process.stderr.read(), process.wait())
     try:
-        stdout, stderr, _ = await asyncio.wait_for(readers, timeout=timeout + 5)
+        stdout, stderr, _ = await asyncio.wait_for(readers, timeout=timeout + _REPORT_GRACE_SECONDS)
         return stdout, stderr
     except (asyncio.TimeoutError, asyncio.CancelledError):
         process.stdin.close()
         try:
-            await asyncio.wait_for(process.wait(), timeout=12)
+            await asyncio.wait_for(process.wait(), timeout=_LEASE_GRACE_SECONDS)
         except asyncio.TimeoutError:
             kill_worker_tree(process.pid)
+            _kill_by_handle(process)  # The tree cleanup may have had no way to list anything (#782).
             await process.wait()
         raise
     finally:
@@ -94,12 +87,9 @@ async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
 
 
 def _owner_creation_time() -> float | None:
-    try:
-        import psutil
-    except ModuleNotFoundError as exc:
-        if exc.name != "psutil":
-            raise
-        return None  # The supported Termux bootstrap installs psutil optionally.
+    psutil = psutil_or_none()
+    if psutil is None:
+        return None
     try:
         return psutil.Process().create_time()
     except psutil.AccessDenied:

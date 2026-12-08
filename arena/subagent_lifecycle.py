@@ -65,6 +65,7 @@ def run(directory: Path, workers: list | None = None) -> dict:
             from arena.tasks.runner import kill_worker_tree
 
             kill_worker_tree(process.pid)
+            process.kill()  # By the handle: the tree cleanup may have had no way to list anything (#782).
             process.wait(timeout=10)
             rc = 124
             timed_out = True
