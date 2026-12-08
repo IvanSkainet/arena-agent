@@ -106,6 +106,10 @@ def test_a_cancelled_task_is_cleaned_up_like_a_timed_out_one_and_stays_cancelled
     assert proc.killed == []
 
 
+def _failing_identity(pid):
+    raise RuntimeError(f"identity of {pid} failed")
+
+
 def _failing_cleanup(pid, _identity=None):
     raise RuntimeError(f"cleanup of {pid} failed")
 
@@ -134,6 +138,16 @@ def test_the_cleanup_gets_the_identity_that_was_read_when_the_worker_started(pro
 
     assert asyncio.run(scenario()) == ("TimeoutError", 1)
     assert asked == [(WORKER, ("tick", "7"))]
+
+
+def test_a_failing_identity_read_still_closes_the_lease_of_the_worker(monkeypatch):
+    worker = _WorkerThatIgnoresItsLease()
+    closed = []
+    worker.stdin = types.SimpleNamespace(close=lambda: closed.append("lease"))
+    monkeypatch.setattr(runner, "worker_identity", _failing_identity)
+    with pytest.raises(RuntimeError, match=f"identity of {WORKER} failed"):
+        asyncio.run(runner._task_process_output(worker, 0))
+    assert closed == ["lease"]
 
 
 def test_a_worker_that_was_reaped_is_not_looked_for_by_its_number(monkeypatch):
@@ -184,6 +198,15 @@ def test_a_subagent_worker_that_was_reaped_is_not_looked_for_by_its_number(monke
     assert (asked, worker.kills) == ([], 1)
 
 
+def _subagent_directory(directory):
+    """A subagent directory whose command ends by itself in 5 s, so nothing of it outlives a test for long."""
+    # Double quotes read the same in a POSIX shell and in cmd.exe; the path of the interpreter may hold a space.
+    command = f'"{sys.executable}" -c "import time; time.sleep(5)"'
+    meta = {"id": "w", "name": "w", "cmd": command, "cwd": str(directory), "timeout": 60, "max_out": 5}
+    (directory / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return directory
+
+
 def test_a_subagent_worker_is_identified_right_after_its_start_and_the_cleanup_gets_that_identity(tmp_path, monkeypatch):
     answers = iter([("tick", "read right after the start"), ("tick", "read later")])
     handed = []
@@ -195,10 +218,13 @@ def test_a_subagent_worker_is_identified_right_after_its_start_and_the_cleanup_g
     monkeypatch.setattr(subagent_lifecycle, "worker_identity", lambda _pid: next(answers))
     monkeypatch.setattr(subagent_lifecycle, "_patience", lambda _meta: 0.3)
     monkeypatch.setattr(runner, "kill_worker_tree", cleanup)
-    # The command ends by itself in 5 s, so nothing of it outlives the run for long even where it cannot be listed.
-    # Double quotes read the same in a POSIX shell and in cmd.exe; the path of the interpreter may hold a space.
-    command = f'"{sys.executable}" -c "import time; time.sleep(5)"'
-    meta = {"id": "w", "name": "w", "cmd": command, "cwd": str(tmp_path), "timeout": 60, "max_out": 5}
-    (tmp_path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    summary = subagent_lifecycle.run(tmp_path)
+    summary = subagent_lifecycle.run(_subagent_directory(tmp_path))
     assert (handed, summary["status"], summary["exit"]) == ([("tick", "read right after the start")], "timeout", 124)
+
+
+def test_a_failing_identity_read_does_not_leave_the_subagent_worker_running(tmp_path, monkeypatch):
+    monkeypatch.setattr(subagent_lifecycle, "worker_identity", _failing_identity)
+    workers = []
+    with pytest.raises(RuntimeError, match="identity of [0-9]+ failed"):
+        subagent_lifecycle.run(_subagent_directory(tmp_path), workers)
+    assert [worker.poll() is None for worker in workers] == [False]  # Registered, killed and reaped.

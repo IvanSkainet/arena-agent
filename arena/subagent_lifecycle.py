@@ -61,6 +61,17 @@ def _patience(meta: dict) -> float:
     return float(meta["timeout"]) + 20
 
 
+def _wait_for_worker(process, meta: dict, task: Path) -> tuple[int, bool]:
+    """Exit code of the worker and whether it timed out; one that outlives its patience is killed with what it started."""
+    identity = worker_identity(process.pid)  # Only this caller reaps the worker, so the number is still its own.
+    try:
+        return process.wait(timeout=_patience(meta)), _worker_timed_out(task)
+    except subprocess.TimeoutExpired:
+        _stop_unresponsive_worker(process, identity)
+        process.wait(timeout=10)
+        return 124, True
+
+
 def run(directory: Path, workers: list | None = None) -> dict:
     meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
     out_path, err_path = directory / "stdout.log", directory / "stderr.log"
@@ -73,17 +84,10 @@ def run(directory: Path, workers: list | None = None) -> dict:
         process = subprocess.Popen([sys.executable, "-I", str(worker), str(task)],  # nosec B603 -- fixed interpreter and package-owned worker; task is private operator input, never an executable path
                                    stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
                                    env=os.environ.copy(), close_fds=True)
-        identity = worker_identity(process.pid)
         if workers is not None:
             workers.append(process)  # Lets the caller see whether the worker is gone.
         try:
-            rc = process.wait(timeout=_patience(meta))
-            timed_out = _worker_timed_out(task)
-        except subprocess.TimeoutExpired:
-            _stop_unresponsive_worker(process, identity)
-            process.wait(timeout=10)
-            rc = 124
-            timed_out = True
+            rc, timed_out = _wait_for_worker(process, meta, task)
         finally:
             if process.stdin is not None:
                 process.stdin.close()

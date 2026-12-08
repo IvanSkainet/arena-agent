@@ -78,9 +78,11 @@ def _stop_worker(process, identity) -> None:
 
 async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
     """Read output without communicate(), which would close the owner lease."""
-    identity = worker_identity(process.pid) if process.returncode is None else None
-    readers = asyncio.gather(process.stdout.read(), process.stderr.read(), process.wait())
+    identity = None
     try:
+        # Read before the first wait; inside the ``try``, so that a failing read still closes the lease.
+        identity = worker_identity(process.pid) if process.returncode is None else None
+        readers = asyncio.gather(process.stdout.read(), process.stderr.read(), process.wait())
         stdout, stderr, _ = await asyncio.wait_for(readers, timeout=timeout + _REPORT_GRACE_SECONDS)
         return stdout, stderr
     except (asyncio.TimeoutError, asyncio.CancelledError):
