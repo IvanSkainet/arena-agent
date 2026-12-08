@@ -42,7 +42,10 @@ class Table:
     """The process table as psutil shows it, and a record of what the cleanup did through psutil."""
 
     def __init__(self, **facts):
+        """Take the parent links and what psutil refuses: children_denied, created_denied, unkillable, wait_errors."""
         self.parents = dict(facts.get("parents", PARENTS))
+        self.created: dict[int, float] = {}
+        self.created_denied = facts.get("created_denied", False)
         self.children_denied = facts.get("children_denied", False)
         self.unkillable = facts.get("unkillable", ())
         self.wait_errors = facts.get("wait_errors", {})
@@ -69,6 +72,11 @@ class _Process:
             raise _AccessDenied(self.pid)
         return [_Process(self.table, pid) for pid in self.table.below(self.pid)]
 
+    def create_time(self):
+        if self.table.created_denied:
+            raise _AccessDenied(self.pid)
+        return self.table.created.get(self.pid, 7.0)
+
     def kill(self):
         if self.pid in self.table.unkillable:
             raise _AccessDenied(self.pid)
@@ -84,6 +92,7 @@ class Proc:
     """A stand-in for /proc in a temporary directory, and a record of the signals sent by number."""
 
     def __init__(self, root, monkeypatch):
+        """Point the cleanup at the directory, and record its signals instead of sending them."""
         self.root, self.killed, self.on_kill = root, [], {}
         monkeypatch.setattr(worker_tree, "_PROC", root)
         monkeypatch.setattr(worker_tree, "_send_kill", self._send_kill)
@@ -260,6 +269,41 @@ def test_a_process_read_below_a_number_that_then_passed_to_a_child_of_the_worker
     assert proc.killed == [110, WORKER]
 
 
+def test_the_identity_is_the_creation_time_where_psutil_tells_it_and_the_start_tick_where_it_does_not(psutil_table, proc):
+    proc.fill()
+    table = psutil_table()
+    assert worker_tree.worker_identity(WORKER) == ("created", 7.0)
+    table.created_denied = True
+    assert worker_tree.worker_identity(WORKER) == ("tick", "7")
+    assert worker_tree.worker_identity(999) is None
+
+
+@pytest.mark.usefixtures("no_psutil")
+def test_a_worker_number_that_passed_to_another_process_is_not_the_worker(proc, caplog):
+    proc.fill()
+    identity = worker_tree.worker_identity(WORKER)
+    worker_tree.kill_worker_tree(WORKER, identity)
+    leaves_first_worker_last(proc.killed)
+    del proc.killed[:]
+    proc.add(WORKER, 1, tick="9")  # The worker was reaped; the number, and what is filed under it, is a stranger's.
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        worker_tree.kill_worker_tree(WORKER, identity)
+    assert proc.killed == []
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Task cleanup: worker pid {WORKER} has ended and the number is no longer its own; nothing was killed by number"]
+
+
+def test_psutil_is_not_asked_to_kill_under_a_worker_number_that_passed_to_another_process(psutil_table, proc):
+    table = psutil_table()
+    identity = worker_tree.worker_identity(WORKER)
+    table.created[WORKER] = 9.0
+    worker_tree.kill_worker_tree(WORKER, identity)
+    assert (table.killed, table.waited, proc.killed) == ([], {}, [])
+    table.created[WORKER] = 7.0
+    worker_tree.kill_worker_tree(WORKER, identity)
+    leaves_first_worker_last(table.killed)
+
+
 def _raiser(error):
     def call():
         raise error
@@ -378,7 +422,9 @@ def test_a_real_tree_in_its_own_session_is_gone_after_the_cleanup_without_psutil
             try:
                 assert worker.stdout is not None
                 assert worker.stdout.readline() == b"started\n"
-                worker_tree.kill_worker_tree(worker.pid)
+                identity = worker_tree.worker_identity(worker.pid)
+                assert identity is not None and identity == worker_tree.worker_identity(worker.pid)
+                worker_tree.kill_worker_tree(worker.pid, identity)
                 assert worker.wait(timeout=30) == -signal.SIGKILL
                 # Every process of the tree holds the write end: end-of-file means that none is left.
                 assert select.select([read_end], [], [], 30)[0] == [read_end]

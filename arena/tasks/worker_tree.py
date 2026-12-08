@@ -29,10 +29,12 @@ def psutil_or_none() -> Any:
     return psutil
 
 
-def _psutil_tree(psutil: Any, pid: int) -> list | None:
+def _psutil_tree(psutil: Any, pid: int, identity: tuple[str, Any] | None) -> list | None:
     """The worker and its descendants as psutil lists them; None where it may not list them."""
     try:
         worker = psutil.Process(pid)
+        if not _still_the_worker(pid, identity):
+            return []
         return [worker, *worker.children(recursive=True)]
     except psutil.NoSuchProcess:
         return []
@@ -79,6 +81,28 @@ def _start_tick(pid: int) -> str | None:
     return None if stat is None else stat[1]
 
 
+# A worker that ended and was reaped no longer owns its number. The caller reads the identity right
+# after it starts the worker and hands it back with the number when the tree has to be killed.
+def worker_identity(pid: int) -> tuple[str, Any] | None:
+    """What tells this process from a later one with the same number; None where nothing can."""
+    psutil = psutil_or_none()
+    if psutil is not None:
+        try:
+            return "created", psutil.Process(pid).create_time()
+        except psutil.Error:
+            pass  # Android denies it; the start tick below says the same.
+    tick = _start_tick(pid)
+    return None if tick is None else ("tick", tick)
+
+
+def _still_the_worker(pid: int, identity: tuple[str, Any] | None) -> bool:
+    """Whether the number is still the worker's; an identity that was never read cannot say that it is not."""
+    if identity is None or worker_identity(pid) == identity:
+        return True
+    log.warning("Task cleanup: worker pid %s has ended and the number is no longer its own; nothing was killed by number", pid)
+    return False
+
+
 def _children_by_parent() -> dict[int, list[tuple[int, str]]] | None:
     """(pid, start tick) of every process /proc shows, under the pid of its parent; None when /proc cannot be listed."""
     try:
@@ -95,23 +119,27 @@ def _children_by_parent() -> dict[int, list[tuple[int, str]]] | None:
     return by_parent
 
 
-def _proc_tree(root: int) -> list[tuple[int, str]] | None:
+# The listing is not one instant. A number can pass to another process while it is read, and then what
+# was filed under the number is not that process's own. So a listed child counts only if, read again,
+# it is the same process and still names this parent: a process whose parent ended has been handed to
+# another parent, and one that started since has another tick.
+def _still_children(parent: int, listed: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    return [(pid, tick) for pid, tick in listed if _stat(pid) == (parent, tick)]
+
+
+def _proc_tree(root: int, identity: tuple[str, Any] | None) -> list[tuple[int, str]] | None:
     """(pid, start tick) of the worker and its descendants, parents first; None where /proc cannot say."""
     by_parent = _children_by_parent() if _stat(os.getpid()) is not None else None
     if by_parent is None:
         return None
     own = _stat(root)
-    if own is None:
+    if own is None or not _still_the_worker(root, identity):
         return []
     found = {root: own[1]}
     frontier = [root]
     while frontier:
         parent = frontier.pop()
-        # The listing is not one instant. A number can pass to another process while it is read, and
-        # then what was filed under the number is not that process's own. So a listed child counts
-        # only if, read again, it is the same process and still names this parent: a process whose
-        # parent ended has been handed to another parent, and one that started since has another tick.
-        children = [(pid, tick) for pid, tick in by_parent.pop(parent, []) if _stat(pid) == (parent, tick)]
+        children = _still_children(parent, by_parent.pop(parent, []))
         found.update(children)
         frontier.extend(pid for pid, _tick in children)
     return list(found.items())
@@ -138,14 +166,14 @@ def _kill_proc_tree(tree: list[tuple[int, str]]) -> None:
 # instead. Where neither can list the tree, this says so and signals nothing: the caller holds the
 # worker's handle and kills the worker through it. A process that may not be signalled is logged and
 # does not raise, so a timeout stays a timeout.
-def kill_worker_tree(pid: int) -> None:
+def kill_worker_tree(pid: int, identity: tuple[str, Any] | None = None) -> None:
     """Kill a worker that did not honor its lease EOF, and the processes it started."""
     psutil = psutil_or_none()
-    listed = _psutil_tree(psutil, pid) if psutil is not None else None
+    listed = _psutil_tree(psutil, pid, identity) if psutil is not None else None
     if listed is not None:
         _kill_psutil_tree(psutil, listed)
         return
-    tree = _proc_tree(pid)
+    tree = _proc_tree(pid, identity)
     if tree is None:
         log.warning("Task cleanup: what worker pid %s started cannot be listed here and was not killed", pid)
         return

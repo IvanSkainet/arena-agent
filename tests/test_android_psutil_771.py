@@ -19,10 +19,13 @@ class AccessDenied(Exception):
 
 def _denied_psutil(monkeypatch):
     class Process:
+        def __init__(self, pid=None):
+            self.pid = pid
+
         def create_time(self):
             raise AccessDenied("process start time unavailable")
 
-    monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(Process=Process, AccessDenied=AccessDenied))
+    monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(Process=Process, AccessDenied=AccessDenied, Error=AccessDenied))
 
 
 def test_denied_identity_does_not_prevent_task_execution(tmp_path, monkeypatch):

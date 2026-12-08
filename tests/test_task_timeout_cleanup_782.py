@@ -22,9 +22,10 @@ class _WorkerThatIgnoresItsLease:
 
     pid = WORKER
 
-    def __init__(self):
+    def __init__(self, returncode=None):
         self.ended = asyncio.Event()
         self.kills = 0
+        self.returncode = returncode
         self.stdin = types.SimpleNamespace(close=lambda: None)
         self.stdout = self.stderr = types.SimpleNamespace(read=self._until_ended)
 
@@ -73,7 +74,7 @@ def test_a_timeout_stays_a_timeout_and_the_worker_is_killed_where_nothing_can_be
 
 @pytest.mark.usefixtures("no_grace")
 def test_a_timeout_stays_a_timeout_where_psutil_denies_the_enumeration(proc, monkeypatch):
-    monkeypatch.setitem(sys.modules, "psutil", fake_psutil(Table(children_denied=True)))
+    monkeypatch.setitem(sys.modules, "psutil", fake_psutil(Table(children_denied=True, created_denied=True)))
     proc.fill()
     assert asyncio.run(_timed_out_task()) == ("TimeoutError", 1)
     leaves_first_worker_last(proc.killed)
@@ -104,14 +105,42 @@ def test_a_cancelled_task_is_cleaned_up_like_a_timed_out_one_and_stays_cancelled
     assert proc.killed == []
 
 
-def _failing_cleanup(pid):
+def _failing_cleanup(pid, _identity=None):
     raise RuntimeError(f"cleanup of {pid} failed")
 
 
-@pytest.mark.usefixtures("no_grace")
+@pytest.mark.usefixtures("no_grace", "proc")
 def test_the_worker_is_killed_by_its_handle_even_when_the_tree_cleanup_fails(monkeypatch):
+    monkeypatch.setitem(sys.modules, "psutil", None)
     monkeypatch.setattr(runner, "kill_worker_tree", _failing_cleanup)
     assert asyncio.run(_timed_out_task()) == ("RuntimeError", 1)
+
+
+@pytest.mark.usefixtures("no_grace")
+def test_the_cleanup_gets_the_identity_that_was_read_when_the_worker_started(proc, monkeypatch):
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    proc.fill()
+    asked = []
+    monkeypatch.setattr(runner, "kill_worker_tree", lambda pid, identity: asked.append((pid, identity)))
+    monkeypatch.setattr(runner, "_REPORT_GRACE_SECONDS", 0.2)
+
+    async def scenario():
+        worker = _WorkerThatIgnoresItsLease()
+        task = asyncio.ensure_future(runner._task_process_output(worker, 0))
+        await asyncio.sleep(0)
+        proc.add(WORKER, 1, tick="9")  # Read after the start, this would be the identity of a stranger.
+        return await _outcome(task, worker)
+
+    assert asyncio.run(scenario()) == ("TimeoutError", 1)
+    assert asked == [(WORKER, ("tick", "7"))]
+
+
+def test_a_worker_that_was_reaped_is_not_looked_for_by_its_number(monkeypatch):
+    asked = []
+    monkeypatch.setattr(runner, "kill_worker_tree", lambda pid, identity: asked.append(pid))
+    worker = _WorkerThatIgnoresItsLease(returncode=0)
+    runner._stop_worker(worker, ("tick", "7"))
+    assert (asked, worker.kills) == ([], 1)
 
 
 class _SubagentWorker:
@@ -119,8 +148,12 @@ class _SubagentWorker:
 
     pid = WORKER
 
-    def __init__(self):
+    def __init__(self, reaped=None):
         self.kills = 0
+        self.reaped = reaped
+
+    def poll(self):
+        return self.reaped
 
     def kill(self):
         self.kills += 1
@@ -140,3 +173,11 @@ def test_the_subagent_worker_is_killed_by_its_handle_even_when_the_tree_cleanup_
     with pytest.raises(RuntimeError, match=f"cleanup of {WORKER} failed"):
         subagent_lifecycle._stop_unresponsive_worker(worker)
     assert worker.kills == 1
+
+
+def test_a_subagent_worker_that_was_reaped_is_not_looked_for_by_its_number(monkeypatch):
+    asked = []
+    monkeypatch.setattr(runner, "kill_worker_tree", asked.append)
+    worker = _SubagentWorker(reaped=0)
+    subagent_lifecycle._stop_unresponsive_worker(worker)
+    assert (asked, worker.kills) == ([], 1)

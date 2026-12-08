@@ -49,7 +49,8 @@ def _stop_unresponsive_worker(process) -> None:
     from arena.tasks.runner import kill_worker_tree
 
     try:
-        kill_worker_tree(process.pid)
+        if process.poll() is None:  # Not reaped: nobody but this caller reaps it, so the number is still its own.
+            kill_worker_tree(process.pid)
     finally:
         process.kill()  # By the handle, whatever the tree cleanup could list or do (#782).
 

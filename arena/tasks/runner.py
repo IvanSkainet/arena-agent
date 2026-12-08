@@ -16,7 +16,7 @@ from aiohttp import web
 
 from arena.private_state import private_directory, write_private_json
 from arena.tasks.queue import reclaim_interrupted_tasks
-from arena.tasks.worker_tree import kill_worker_tree, psutil_or_none
+from arena.tasks.worker_tree import kill_worker_tree, psutil_or_none, worker_identity
 
 # What a worker gets beyond the task's own timeout to report it, and then to end once its lease is closed.
 _REPORT_GRACE_SECONDS = 5
@@ -67,8 +67,18 @@ def _kill_by_handle(process) -> None:
         pass
 
 
+def _stop_worker(process, identity) -> None:
+    """Kill a worker that outlived its lease, and what it started."""
+    try:
+        if process.returncode is None:  # Once reaped, its number may belong to another process.
+            kill_worker_tree(process.pid, identity)
+    finally:
+        _kill_by_handle(process)  # Whatever the tree cleanup could list or do (#782).
+
+
 async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
     """Read output without communicate(), which would close the owner lease."""
+    identity = worker_identity(process.pid) if process.returncode is None else None
     readers = asyncio.gather(process.stdout.read(), process.stderr.read(), process.wait())
     try:
         stdout, stderr, _ = await asyncio.wait_for(readers, timeout=timeout + _REPORT_GRACE_SECONDS)
@@ -78,10 +88,7 @@ async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
         try:
             await asyncio.wait_for(process.wait(), timeout=_LEASE_GRACE_SECONDS)
         except asyncio.TimeoutError:
-            try:
-                kill_worker_tree(process.pid)
-            finally:
-                _kill_by_handle(process)  # Whatever the tree cleanup could list or do (#782).
+            _stop_worker(process, identity)
             await process.wait()
         raise
     finally:
