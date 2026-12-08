@@ -1,7 +1,6 @@
 """Last-resort task cleanup where psutil may not list a process tree, or is not installed (#782)."""
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import select
@@ -14,8 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from arena import subagent_lifecycle
-from arena.tasks import runner, worker_tree
+from arena.tasks import worker_tree
 
 BRIDGE, WORKER, SHELL, LEAF_A, LEAF_B, SIBLING, STRANGER = 50, 100, 101, 102, 103, 200, 300
 PARENTS = {BRIDGE: 1, WORKER: BRIDGE, SHELL: WORKER, LEAF_A: SHELL, LEAF_B: SHELL, SIBLING: BRIDGE, STRANGER: 1}
@@ -36,27 +34,25 @@ class _AccessDenied(_Error):
     """Stands for psutil.AccessDenied."""
 
 
-class _Table:
+class _TimeoutExpired(_Error):
+    """Stands for psutil.TimeoutExpired."""
+
+
+class Table:
     """The process table as psutil shows it, and a record of what the cleanup did through psutil."""
 
     def __init__(self, **facts):
         self.parents = dict(facts.get("parents", PARENTS))
         self.children_denied = facts.get("children_denied", False)
         self.unkillable = facts.get("unkillable", ())
-        self.wait_denied = facts.get("wait_denied", False)
+        self.wait_errors = facts.get("wait_errors", {})
         self.killed: list[int] = []
-        self.waited: list[int] | None = None
+        self.waited: dict[int, float] = {}
 
     def process(self, pid):
         if pid not in self.parents:
             raise _NoSuchProcess(pid)
         return _Process(self, pid)
-
-    def wait_procs(self, processes, timeout):
-        assert timeout == 5
-        self.waited = [process.pid for process in processes]
-        if self.wait_denied:
-            raise _AccessDenied(self.waited)
 
     def below(self, pid):
         direct = [child for child, parent in self.parents.items() if parent == pid]
@@ -78,8 +74,13 @@ class _Process:
             raise _AccessDenied(self.pid)
         self.table.killed.append(self.pid)
 
+    def wait(self, timeout):
+        self.table.waited[self.pid] = timeout
+        if self.pid in self.table.wait_errors:
+            raise self.table.wait_errors[self.pid](self.pid)
 
-class _Proc:
+
+class Proc:
     """A stand-in for /proc in a temporary directory, and a record of the signals sent by number."""
 
     def __init__(self, root, monkeypatch):
@@ -104,14 +105,18 @@ class _Proc:
         self.on_kill.get(pid, lambda: None)()
 
 
+def fake_psutil(table):
+    """A module object that stands for psutil over the given table."""
+    return types.SimpleNamespace(
+        Error=_Error, NoSuchProcess=_NoSuchProcess, AccessDenied=_AccessDenied,
+        TimeoutExpired=_TimeoutExpired, Process=table.process)
+
+
 @pytest.fixture(name="psutil_table")
 def _psutil_table(monkeypatch):
     def put(**facts):
-        table = _Table(**facts)
-        module = types.SimpleNamespace(
-            Error=_Error, NoSuchProcess=_NoSuchProcess, AccessDenied=_AccessDenied,
-            Process=table.process, wait_procs=table.wait_procs)
-        monkeypatch.setitem(sys.modules, "psutil", module)
+        table = Table(**facts)
+        monkeypatch.setitem(sys.modules, "psutil", fake_psutil(table))
         return table
 
     return put
@@ -119,7 +124,7 @@ def _psutil_table(monkeypatch):
 
 @pytest.fixture(name="proc")
 def _proc(tmp_path, monkeypatch):
-    return _Proc(tmp_path, monkeypatch)
+    return Proc(tmp_path, monkeypatch)
 
 
 @pytest.fixture(name="no_psutil")
@@ -127,7 +132,7 @@ def _no_psutil(monkeypatch):
     monkeypatch.setitem(sys.modules, "psutil", None)
 
 
-def _leaves_first_worker_last(killed):
+def leaves_first_worker_last(killed):
     assert sorted(killed) == TREE
     assert killed[-1] == WORKER
     assert killed.index(SHELL) > max(killed.index(LEAF_A), killed.index(LEAF_B))
@@ -137,8 +142,7 @@ def test_psutil_lists_the_tree_and_proc_is_not_asked(psutil_table, proc):
     table = psutil_table()
     proc.fill()
     worker_tree.kill_worker_tree(WORKER)
-    _leaves_first_worker_last(table.killed)
-    assert table.waited is not None
+    leaves_first_worker_last(table.killed)
     assert sorted(table.waited) == [SHELL, LEAF_A, LEAF_B]
     assert proc.killed == []
 
@@ -151,12 +155,21 @@ def test_a_process_psutil_may_not_kill_does_not_stop_the_rest(psutil_table, capl
     assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {LEAF_A} was not killed (_AccessDenied)"]
 
 
-def test_a_wait_that_psutil_refuses_is_logged_after_the_kills(psutil_table, caplog):
-    table = psutil_table(wait_denied=True)
+def test_the_killed_descendants_share_one_bounded_wait(psutil_table, monkeypatch):
+    table = psutil_table()
+    readings = iter([100.0, 102.0, 104.0, 106.0])
+    monkeypatch.setattr(worker_tree, "_now", lambda: next(readings))
+    worker_tree.kill_worker_tree(WORKER)
+    assert list(table.waited.items()) == [(SHELL, 3.0), (LEAF_A, 1.0), (LEAF_B, 0.0)]
+
+
+def test_a_descendant_that_may_not_be_waited_for_does_not_cut_the_others_short(psutil_table, caplog):
+    table = psutil_table(wait_errors={SHELL: _AccessDenied, LEAF_A: _TimeoutExpired})
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         worker_tree.kill_worker_tree(WORKER)
-    _leaves_first_worker_last(table.killed)
-    assert [record.getMessage() for record in caplog.records] == ["Task cleanup: waiting for the killed processes failed (_AccessDenied)"]
+    leaves_first_worker_last(table.killed)
+    assert sorted(table.waited) == [SHELL, LEAF_A, LEAF_B]
+    assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {SHELL} could not be waited for (_AccessDenied)"]
 
 
 def test_a_worker_psutil_does_not_know_is_not_looked_for_in_proc(psutil_table, proc):
@@ -164,7 +177,7 @@ def test_a_worker_psutil_does_not_know_is_not_looked_for_in_proc(psutil_table, p
     proc.fill()
     worker_tree.kill_worker_tree(WORKER)
     assert table.killed == []
-    assert table.waited == []
+    assert table.waited == {}
     assert proc.killed == []
 
 
@@ -172,7 +185,7 @@ def test_denied_enumeration_falls_back_to_the_parent_links_in_proc(psutil_table,
     table = psutil_table(children_denied=True)
     proc.fill()
     worker_tree.kill_worker_tree(WORKER)
-    _leaves_first_worker_last(proc.killed)
+    leaves_first_worker_last(proc.killed)
     assert table.killed == []
 
 
@@ -180,7 +193,7 @@ def test_denied_enumeration_falls_back_to_the_parent_links_in_proc(psutil_table,
 def test_without_psutil_the_parent_links_in_proc_are_used(proc):
     proc.fill()
     worker_tree.kill_worker_tree(WORKER)
-    _leaves_first_worker_last(proc.killed)
+    leaves_first_worker_last(proc.killed)
     assert not {BRIDGE, SIBLING, STRANGER, 1, os.getpid()} & set(proc.killed)
 
 
@@ -214,7 +227,8 @@ def test_what_is_filed_under_a_number_reused_during_the_listing_is_left_alone(pr
 
     def stat(pid):
         reads.append(pid)
-        if pid in leaf_of and reads.count(pid) == 2 and not reused:
+        checked_again = reads.count(pid) == 2 and pid in leaf_of
+        if checked_again and not reused:
             # Listed as the worker's child; by the time its children are collected the number belongs
             # to a process that started later, and what is filed under it is that process's child.
             reused.append(pid)
@@ -242,7 +256,7 @@ def test_a_refused_signal_is_logged_and_a_lost_race_is_not(proc, caplog):
     proc.on_kill[LEAF_B] = _raiser(ProcessLookupError(3, "No such process"))
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         worker_tree.kill_worker_tree(WORKER)
-    _leaves_first_worker_last(proc.killed)
+    leaves_first_worker_last(proc.killed)
     assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {LEAF_A} was not killed (PermissionError)"]
 
 
@@ -355,130 +369,3 @@ def test_a_real_tree_in_its_own_session_is_gone_after_the_cleanup_without_psutil
                 worker.kill()
     finally:
         os.close(read_end)
-
-
-class _WorkerThatIgnoresItsLease:
-    """An asyncio process handle whose process ends only when it is killed through the handle."""
-
-    pid = WORKER
-
-    def __init__(self):
-        self.ended = asyncio.Event()
-        self.kills = 0
-        self.stdin = types.SimpleNamespace(close=lambda: None)
-        self.stdout = self.stderr = types.SimpleNamespace(read=self._until_ended)
-
-    async def _until_ended(self):
-        await self.ended.wait()
-        return b""
-
-    async def wait(self):
-        await self.ended.wait()
-        return -9
-
-    def kill(self):
-        if self.ended.is_set():
-            raise ProcessLookupError
-        self.kills += 1
-        self.ended.set()
-
-
-@pytest.fixture(name="no_grace")
-def _no_grace(monkeypatch):
-    monkeypatch.setattr(runner, "_REPORT_GRACE_SECONDS", 0.01)
-    monkeypatch.setattr(runner, "_LEASE_GRACE_SECONDS", 0.01)
-
-
-async def _timed_out_task():
-    worker = _WorkerThatIgnoresItsLease()
-    try:
-        await runner._task_process_output(worker, 0)
-    except asyncio.TimeoutError:
-        return "timeout", worker.kills
-    return "returned", worker.kills
-
-
-@pytest.mark.usefixtures("no_grace", "no_psutil")
-def test_a_timeout_stays_a_timeout_and_the_worker_is_killed_where_nothing_can_be_listed(proc):
-    assert asyncio.run(_timed_out_task()) == ("timeout", 1)
-    assert proc.killed == []
-
-
-@pytest.mark.usefixtures("no_grace")
-def test_a_timeout_stays_a_timeout_where_psutil_denies_the_enumeration(psutil_table, proc):
-    psutil_table(children_denied=True)
-    proc.fill()
-    assert asyncio.run(_timed_out_task()) == ("timeout", 1)
-    _leaves_first_worker_last(proc.killed)
-
-
-def test_killing_by_the_handle_a_worker_that_already_ended_is_not_an_error():
-    async def scenario():
-        worker = _WorkerThatIgnoresItsLease()
-        worker.ended.set()
-        runner._kill_by_handle(worker)
-        return worker.kills
-
-    assert asyncio.run(scenario()) == 0
-
-
-@pytest.mark.usefixtures("no_grace", "no_psutil")
-def test_a_cancelled_task_is_cleaned_up_like_a_timed_out_one_and_stays_cancelled(proc):
-    async def scenario():
-        worker = _WorkerThatIgnoresItsLease()
-        task = asyncio.ensure_future(runner._task_process_output(worker, 3600))
-        await asyncio.sleep(0)
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            return "cancelled", worker.kills
-        return "returned", worker.kills
-
-    assert asyncio.run(scenario()) == ("cancelled", 1)
-    assert proc.killed == []
-
-
-def _failing_cleanup(pid):
-    raise RuntimeError(f"cleanup of {pid} failed")
-
-
-@pytest.mark.usefixtures("no_grace")
-def test_the_worker_is_killed_by_its_handle_even_when_the_tree_cleanup_fails(monkeypatch):
-    monkeypatch.setattr(runner, "kill_worker_tree", _failing_cleanup)
-
-    async def scenario():
-        worker = _WorkerThatIgnoresItsLease()
-        with pytest.raises(RuntimeError, match=f"cleanup of {WORKER} failed"):
-            await runner._task_process_output(worker, 0)
-        return worker.kills
-
-    assert asyncio.run(scenario()) == 1
-
-
-class _SubagentWorker:
-    """What subagent_lifecycle holds for its worker: a pid and a kill."""
-
-    pid = WORKER
-
-    def __init__(self):
-        self.kills = 0
-
-    def kill(self):
-        self.kills += 1
-
-
-def test_the_subagent_worker_is_killed_by_its_handle_after_the_tree_cleanup(monkeypatch):
-    asked = []
-    monkeypatch.setattr(runner, "kill_worker_tree", asked.append)
-    worker = _SubagentWorker()
-    subagent_lifecycle._stop_unresponsive_worker(worker)
-    assert (asked, worker.kills) == ([WORKER], 1)
-
-
-def test_the_subagent_worker_is_killed_by_its_handle_even_when_the_tree_cleanup_fails(monkeypatch):
-    monkeypatch.setattr(runner, "kill_worker_tree", _failing_cleanup)
-    worker = _SubagentWorker()
-    with pytest.raises(RuntimeError, match=f"cleanup of {WORKER} failed"):
-        subagent_lifecycle._stop_unresponsive_worker(worker)
-    assert worker.kills == 1

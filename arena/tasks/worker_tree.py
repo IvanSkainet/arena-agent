@@ -4,12 +4,16 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import time
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
 _PROC = Path("/proc")
 _KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+# How long the killed descendants get, together, to leave the process table, and the clock that measures it.
+_GONE_WAIT_SECONDS = 5.0
+_now = time.monotonic
 # Fields of /proc/<pid>/stat counted after the closing bracket of the name: parent, start time in ticks.
 _PARENT, _START = 1, 19
 
@@ -45,10 +49,19 @@ def _kill_psutil_tree(psutil: Any, tree: list) -> None:
             pass
         except psutil.Error as exc:
             log.warning("Task cleanup: pid %s was not killed (%s)", process.pid, type(exc).__name__)
-    try:
-        psutil.wait_procs(tree[1:], timeout=5)
-    except psutil.Error as exc:
-        log.warning("Task cleanup: waiting for the killed processes failed (%s)", type(exc).__name__)
+    _wait_until_gone(psutil, tree[1:])
+
+
+def _wait_until_gone(psutil: Any, processes: list) -> None:
+    """Give the killed descendants a bounded time to end; one that may not be waited for does not cut the others short."""
+    deadline = _now() + _GONE_WAIT_SECONDS
+    for process in processes:
+        try:
+            process.wait(timeout=max(0.0, deadline - _now()))
+        except psutil.TimeoutExpired:
+            pass
+        except psutil.Error as exc:
+            log.warning("Task cleanup: pid %s could not be waited for (%s)", process.pid, type(exc).__name__)
 
 
 def _stat(pid: int) -> tuple[int, str] | None:
