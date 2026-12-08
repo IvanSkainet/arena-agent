@@ -6,7 +6,7 @@
   "actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294": "node24",
   "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c": "node24",
   "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73": "node24",
-  "actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c": "node24",
+  "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880": "node24",
   "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1": "node24",
   "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97": "node24",
   "actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93": "node24",
