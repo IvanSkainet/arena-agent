@@ -51,9 +51,11 @@ def _refused_id(body: bytes) -> dict[str, Any] | None:
         message = json.loads(body)
     except ValueError:
         return None
-    if isinstance(message, dict) and "id" in message and not _id_is_usable(message["id"]):
-        return _error_body(-32600, "Invalid Request: id must be a string of at most 256 characters or an integer")
-    return None
+    if not isinstance(message, dict) or "id" not in message:
+        return None
+    if _id_is_usable(message["id"]):
+        return None
+    return _error_body(-32600, "Invalid Request: id must be a string of at most 256 characters or an integer")
 
 
 def _error_body(code: int, message: str) -> dict[str, Any]:
