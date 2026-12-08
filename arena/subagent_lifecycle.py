@@ -44,6 +44,16 @@ def _worker_timed_out(task: Path) -> bool:
         return False  # A crashed worker is a failure, not proof of timeout.
 
 
+def _stop_unresponsive_worker(process) -> None:
+    """Kill a worker that outlived its timeout and its grace, and the processes it started."""
+    from arena.tasks.runner import kill_worker_tree
+
+    try:
+        kill_worker_tree(process.pid)
+    finally:
+        process.kill()  # By the handle, whatever the tree cleanup could list or do (#782).
+
+
 def run(directory: Path, workers: list | None = None) -> dict:
     meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
     out_path, err_path = directory / "stdout.log", directory / "stderr.log"
@@ -62,10 +72,7 @@ def run(directory: Path, workers: list | None = None) -> dict:
             rc = process.wait(timeout=float(meta["timeout"]) + 20)
             timed_out = _worker_timed_out(task)
         except subprocess.TimeoutExpired:
-            from arena.tasks.runner import kill_worker_tree
-
-            kill_worker_tree(process.pid)
-            process.kill()  # By the handle: the tree cleanup may have had no way to list anything (#782).
+            _stop_unresponsive_worker(process)
             process.wait(timeout=10)
             rc = 124
             timed_out = True

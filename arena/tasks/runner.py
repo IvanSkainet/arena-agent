@@ -78,8 +78,10 @@ async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
         try:
             await asyncio.wait_for(process.wait(), timeout=_LEASE_GRACE_SECONDS)
         except asyncio.TimeoutError:
-            kill_worker_tree(process.pid)
-            _kill_by_handle(process)  # The tree cleanup may have had no way to list anything (#782).
+            try:
+                kill_worker_tree(process.pid)
+            finally:
+                _kill_by_handle(process)  # Whatever the tree cleanup could list or do (#782).
             await process.wait()
         raise
     finally:

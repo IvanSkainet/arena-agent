@@ -15,7 +15,7 @@ _PARENT, _START = 1, 19
 
 
 def psutil_or_none() -> Any:
-    """psutil where it is installed: the supported Termux bootstrap installs it optionally."""
+    """Return psutil, or None where it is not installed: the Termux bootstrap installs it optionally."""
     try:
         import psutil
     except ModuleNotFoundError as exc:
@@ -45,7 +45,10 @@ def _kill_psutil_tree(psutil: Any, tree: list) -> None:
             pass
         except psutil.Error as exc:
             log.warning("Task cleanup: pid %s was not killed (%s)", process.pid, type(exc).__name__)
-    psutil.wait_procs(tree[1:], timeout=5)
+    try:
+        psutil.wait_procs(tree[1:], timeout=5)
+    except psutil.Error as exc:
+        log.warning("Task cleanup: waiting for the killed processes failed (%s)", type(exc).__name__)
 
 
 def _stat(pid: int) -> tuple[int, str] | None:
@@ -58,10 +61,21 @@ def _stat(pid: int) -> tuple[int, str] | None:
         return None
 
 
-def _children_by_parent() -> dict[int, list[tuple[int, str]]]:
-    """(pid, start tick) of every process /proc shows, under the pid of its parent."""
+def _start_tick(pid: int) -> str | None:
+    stat = _stat(pid)
+    return None if stat is None else stat[1]
+
+
+def _children_by_parent() -> dict[int, list[tuple[int, str]]] | None:
+    """(pid, start tick) of every process /proc shows, under the pid of its parent; None when /proc cannot be listed."""
+    try:
+        names = os.listdir(_PROC)
+    except OSError:
+        return None
     by_parent: dict[int, list[tuple[int, str]]] = {}
-    for name in os.listdir(_PROC):
+    for name in names:
+        # An entry that cannot be read is a process that ended since the listing, or one of another
+        # user that /proc hides (hidepid): neither is below the worker.
         stat = _stat(int(name)) if name.isdigit() else None
         if stat is not None:
             by_parent.setdefault(stat[0], []).append((int(name), stat[1]))
@@ -70,16 +84,21 @@ def _children_by_parent() -> dict[int, list[tuple[int, str]]]:
 
 def _proc_tree(root: int) -> list[tuple[int, str]] | None:
     """(pid, start tick) of the worker and its descendants, parents first; None where /proc cannot say."""
-    if _stat(os.getpid()) is None:
+    by_parent = _children_by_parent() if _stat(os.getpid()) is not None else None
+    if by_parent is None:
         return None
     own = _stat(root)
     if own is None:
         return []
-    by_parent = _children_by_parent()
     found = {root: own[1]}
     frontier = [root]
     while frontier:
-        children = by_parent.pop(frontier.pop(), [])
+        parent = frontier.pop()
+        if _start_tick(parent) != found[parent]:
+            # It ended, or its number was reused, while /proc was being read: what is filed under
+            # the number is not known to be its own. It stays listed and fails the check before the signal.
+            continue
+        children = by_parent.pop(parent, [])
         found.update(children)
         frontier.extend(pid for pid, _tick in children)
     return list(found.items())
@@ -91,8 +110,7 @@ def _send_kill(pid: int) -> None:
 
 def _kill_proc_tree(tree: list[tuple[int, str]]) -> None:
     for pid, tick in reversed(tree):
-        stat = _stat(pid)
-        if stat is None or stat[1] != tick:
+        if _start_tick(pid) != tick:
             continue  # It ended, or the number already belongs to another process.
         try:
             _send_kill(pid)
@@ -102,15 +120,13 @@ def _kill_proc_tree(tree: list[tuple[int, str]]) -> None:
             log.warning("Task cleanup: pid %s was not killed (%s)", pid, type(exc).__name__)
 
 
+# psutil lists the tree where it is installed and allowed to. Where it is not (Android denies
+# ``children()``; the Termux bootstrap may not have psutil at all) the parent links in /proc are read
+# instead. Where neither can list the tree, this says so and signals nothing: the caller holds the
+# worker's handle and kills the worker through it. A process that may not be signalled is logged and
+# does not raise, so a timeout stays a timeout.
 def kill_worker_tree(pid: int) -> None:
-    """Kill a worker that did not honor its lease EOF, and what it started.
-
-    psutil lists the tree where it is installed and allowed to. Where it is not (Android denies
-    ``children()``; the Termux bootstrap may not have psutil at all) the parent links in /proc are
-    read instead. Where neither can list the tree, this says so and kills nothing: the caller holds
-    the worker's handle and kills the worker through it. It does not raise for a process it may not
-    signal, so a timeout stays a timeout.
-    """
+    """Kill a worker that did not honor its lease EOF, and the processes it started."""
     psutil = psutil_or_none()
     listed = _psutil_tree(psutil, pid) if psutil is not None else None
     if listed is not None:
