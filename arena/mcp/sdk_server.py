@@ -7,6 +7,7 @@ audit stay where they were. The SDK owns the protocol: versions, sessions and th
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 from aiohttp import web
@@ -32,6 +33,62 @@ def _accepting_both(app: Any) -> Any:
     async def wrapped(scope: dict, receive: Any, send: Any) -> None:
         headers = [(k, v) for k, v in scope["headers"] if k != _ACCEPT[0]]
         await app({**scope, "headers": [*headers, _ACCEPT]}, receive, send)
+
+    return wrapped
+
+
+_MAX_ID_CHARS = 256
+
+
+def _id_is_usable(value: Any) -> bool:
+    if isinstance(value, str):
+        return len(value) <= _MAX_ID_CHARS
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _refused_id(body: bytes) -> dict[str, Any] | None:
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return None
+    if isinstance(message, dict) and "id" in message and not _id_is_usable(message["id"]):
+        return _error_body(-32600, "Invalid Request: id must be a string of at most 256 characters or an integer")
+    return None
+
+
+def _error_body(code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
+
+
+async def _send_json(send: Any, status: int, payload: dict[str, Any]) -> None:
+    data = json.dumps(payload).encode()
+    await send({"type": "http.response.start", "status": status, "headers": [
+        (b"content-type", b"application/json"), (b"content-length", str(len(data)).encode())]})
+    await send({"type": "http.response.body", "body": data})
+
+
+def _refusing_bad_ids(app: Any) -> Any:
+    # The SDK drops a request whose id it cannot parse as a notification and answers 202, so the refusal has to come first.
+    async def wrapped(scope: dict, receive: Any, send: Any) -> None:
+        body = bytearray()
+        more = True
+        while more:
+            message = await receive()
+            body += message.get("body", b"")
+            if len(body) > MAX_BODY_BYTES:
+                await _send_json(send, 413, _error_body(-32600, "Request body is too large"))
+                return
+            more = message.get("more_body", False)
+        refusal = _refused_id(bytes(body))
+        if refusal is not None:
+            await _send_json(send, 400, refusal)
+            return
+        replay = [{"type": "http.request", "body": bytes(body), "more_body": False}]
+
+        async def replayed() -> dict:
+            return replay.pop() if replay else await receive()
+
+        await app(scope, replayed, send)
 
     return wrapped
 
@@ -96,7 +153,7 @@ class SdkMcp:
 
     async def streamable(self, request: web.Request) -> web.StreamResponse:
         await self._ensure_running()
-        return await serve_asgi(request, _accepting_both(self._manager.handle_request), headers=CORS_HEADERS)
+        return await serve_asgi(request, _accepting_both(_refusing_bad_ids(self._manager.handle_request)), headers=CORS_HEADERS)
 
     async def sse_stream(self, request: web.Request) -> web.StreamResponse:
         async def app(scope: dict, receive: Any, send: Any) -> None:
@@ -106,4 +163,4 @@ class SdkMcp:
         return await serve_asgi(request, app, headers=CORS_HEADERS)
 
     async def sse_message(self, request: web.Request) -> web.StreamResponse:
-        return await serve_asgi(request, self._sse.handle_post_message, headers=CORS_HEADERS)
+        return await serve_asgi(request, _refusing_bad_ids(self._sse.handle_post_message), headers=CORS_HEADERS)

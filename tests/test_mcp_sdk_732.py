@@ -7,6 +7,7 @@ import secrets
 from typing import Any
 from unittest import mock
 
+import pytest
 from aiohttp import ClientSession, web
 
 from arena.handler_context import McpHandlerContext
@@ -111,6 +112,23 @@ def test_2026_tools_call_runs_through_the_dispatcher_and_its_errors_reach_the_ca
         body = {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "missing", "arguments": {}, "_meta": META}}
         async with client.post("/mcp", json=body, headers=headers) as r:
             assert _body(await r.text())["error"]["message"] == "no such tool: missing"
+
+    _run(scenario)
+
+
+@pytest.mark.parametrize("bad_id", ["{}", "1.5", "NaN", "true", "null", '"' + "x" * 257 + '"'])
+def test_an_id_the_sdk_cannot_answer_is_refused_on_both_endpoints(bad_id: str) -> None:
+    refused = f'{{"jsonrpc": "2.0", "id": {bad_id}, "method": "tools/list"}}'
+    usable = {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}
+
+    async def scenario(client: ClientSession) -> None:
+        for path in ("/mcp", "/messages"):
+            async with client.post(path, data=refused, headers=AUTH) as r:
+                assert r.status == 400
+                assert _body(await r.text())["error"]["code"] == -32600
+        async with client.post("/mcp", json=usable, headers=AUTH) as r:
+            assert r.status == 200
+            assert _body(await r.text())["id"] == 7
 
     _run(scenario)
 
