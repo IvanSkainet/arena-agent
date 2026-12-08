@@ -10,12 +10,9 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from arena.app_keys import APP_MCP_SESSIONS
 from arena.handler_context import McpHandlerContext
 from arena.handler_helpers import authed
-from arena.mcp.runtime import now_ms, sid
-from arena.mcp.sse_handlers import make_sse_handlers
-from arena.mcp.sse_transport import forget_session
+from arena.mcp.sdk_server import SdkMcp
 
 
 @dataclass(frozen=True)
@@ -30,60 +27,27 @@ class McpHandlers:
 
 
 def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
-    @authed(ctx)
-    async def handle_mcp_post(request: web.Request) -> web.Response:
-        """MCP Streamable HTTP — main endpoint."""
-        try:
-            msg = await request.json()
-        except Exception:
-            ctx.record_request(is_error=True, count_request=False)
-            return ctx.cors_json_response({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}, status=400)
-
-        # New session on initialize. Keep initialize/list-style calls cheap,
-        # but never run a blocking tools/call on the aiohttp event loop: an
-        # external MCP server can hang, and the bridge must remain responsive.
-        method = msg.get("method")
-        if method == "initialize":
-            session = sid()
-            request.app[APP_MCP_SESSIONS][session] = {"created": now_ms()}
-            resp = ctx.handle_rpc(msg)
-            return web.json_response(resp, headers={
-                "Mcp-Session-Id": session,
-                "Access-Control-Allow-Origin": "*",
-            })
-
-        if method == "tools/call":
-            loop = asyncio.get_running_loop()
-            try:
-                resp = await asyncio.wait_for(
-                    loop.run_in_executor(ctx.executor, ctx.handle_rpc, msg),
-                    timeout=210,
-                )
-            except asyncio.TimeoutError:
-                resp = {"jsonrpc": "2.0", "id": msg.get("id"),
-                        "error": {"code": -32000,
-                                  "message": "MCP tools/call timed out in bridge transport"}}
-        else:
-            resp = ctx.handle_rpc(msg)
-        if resp is None:
-            return web.Response(status=204, headers={"Access-Control-Allow-Origin": "*"})
-        return web.json_response(resp, headers={"Access-Control-Allow-Origin": "*"})
+    sdk = SdkMcp(ctx)
 
     @authed(ctx)
-    async def handle_mcp_delete(request: web.Request) -> web.Response:
-        """Close MCP session."""
-        r = ctx.require_auth(request)
-        if r:
-            return r
-        try:
-            sess = request.headers.get("Mcp-Session-Id", "")
-            forget_session(request.app[APP_MCP_SESSIONS], sess)
-            return web.Response(status=204, headers={"Access-Control-Allow-Origin": "*"})
-        except Exception as e:
-            return ctx.cors_json_response({"ok": False, "error": str(e)}, status=500)
+    async def handle_mcp_post(request: web.Request) -> web.StreamResponse:
+        """MCP Streamable HTTP — main endpoint, served by the SDK."""
+        return await sdk.streamable(request)
 
-    # The legacy SSE transport lives in its own module (#753).
-    handle_sse, handle_sse_messages = make_sse_handlers(ctx)
+    @authed(ctx)
+    async def handle_mcp_delete(request: web.Request) -> web.StreamResponse:
+        """Close an MCP Streamable HTTP session, served by the SDK."""
+        return await sdk.streamable(request)
+
+    @authed(ctx)
+    async def handle_sse(request: web.Request) -> web.StreamResponse:
+        """Legacy SSE transport: the event stream, served by the SDK."""
+        return await sdk.sse_stream(request)
+
+    @authed(ctx)
+    async def handle_sse_messages(request: web.Request) -> web.StreamResponse:
+        """Legacy SSE transport: client messages, served by the SDK."""
+        return await sdk.sse_message(request)
 
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         """WebSocket MCP transport — full-duplex JSON-RPC."""

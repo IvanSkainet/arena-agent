@@ -1,0 +1,107 @@
+"""The MCP server on the official SDK, mounted behind the bridge's own auth (#732, variant C).
+
+Tools come from the same dispatcher as before (`ctx.handle_rpc`), so the kill switch, policy and
+audit stay where they were. The SDK owns the protocol: versions, sessions and the wire format.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from aiohttp import web
+from mcp.server import Server, ServerRequestContext
+from mcp.server.caching import CacheHint
+from mcp.server.sse import SseServerTransport
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.shared.exceptions import MCPError
+from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, Tool
+
+from arena.constants import VERSION
+from arena.handler_context import McpHandlerContext
+from arena.mcp.asgi_aiohttp import serve_asgi
+
+TOOL_CALL_S = 210.0
+MAX_BODY_BYTES = 50 * 1024 * 1024
+_ACCEPT = (b"accept", b"application/json, text/event-stream")
+CORS_HEADERS = {"Access-Control-Allow-Origin": "*"}
+
+
+def _accepting_both(app: Any) -> Any:
+    # The bridge has always answered whatever a client accepts; the SDK refuses a request that does not list both types.
+    async def wrapped(scope: dict, receive: Any, send: Any) -> None:
+        headers = [(k, v) for k, v in scope["headers"] if k != _ACCEPT[0]]
+        await app({**scope, "headers": [*headers, _ACCEPT]}, receive, send)
+
+    return wrapped
+
+
+class SdkMcp:
+    def __init__(self, ctx: McpHandlerContext) -> None:
+        self._ctx = ctx
+        self._server = Server(
+            "arena-unified-bridge",
+            version=VERSION,
+            on_list_tools=self._list_tools,
+            on_call_tool=self._call_tool,
+            cache_hints={"tools/list": CacheHint(ttl_ms=1000, scope="private")},
+        )
+        self._manager = StreamableHTTPSessionManager(
+            app=self._server,
+            json_response=True,
+            stateless=True,
+            max_request_body_size=MAX_BODY_BYTES,
+        )
+        self._sse = SseServerTransport("/messages", max_request_body_size=MAX_BODY_BYTES)
+        self._task: asyncio.Task[None] | None = None
+        self._ready = asyncio.Event()
+
+    async def _list_tools(self, _ctx: ServerRequestContext[Any], _params: PaginatedRequestParams | None) -> ListToolsResult:
+        out = self._ctx.handle_rpc({"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}})
+        if out is None or "result" not in out:
+            raise MCPError(-32603, "bridge returned no catalogue for tools/list")
+        return ListToolsResult(tools=[Tool.model_validate(t) for t in out["result"]["tools"]])
+
+    async def _call_tool(self, _ctx: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
+        msg = {"jsonrpc": "2.0", "id": 0, "method": "tools/call",
+               "params": {"name": params.name, "arguments": params.arguments or {}}}
+        try:
+            out = await asyncio.wait_for(
+                asyncio.get_running_loop().run_in_executor(self._ctx.executor, self._ctx.handle_rpc, msg),
+                timeout=TOOL_CALL_S,
+            )
+        except asyncio.TimeoutError:
+            raise MCPError(-32000, "MCP tools/call timed out in bridge transport") from None
+        if out is None:
+            raise MCPError(-32603, "bridge returned no answer to tools/call")
+        if "error" in out:
+            raise MCPError(out["error"]["code"], out["error"]["message"])
+        return CallToolResult.model_validate(out["result"])
+
+    async def _hold(self) -> None:
+        async with self._manager.run():
+            self._ready.set()
+            await asyncio.Event().wait()
+
+    async def _ensure_running(self) -> None:
+        if self._task is None:
+            self._task = asyncio.ensure_future(self._hold())
+        task = self._task
+        ready = asyncio.ensure_future(self._ready.wait())
+        await asyncio.wait({ready, task}, return_when=asyncio.FIRST_COMPLETED)
+        ready.cancel()
+        if task.done():
+            task.result()
+
+    async def streamable(self, request: web.Request) -> web.StreamResponse:
+        await self._ensure_running()
+        return await serve_asgi(request, _accepting_both(self._manager.handle_request), headers=CORS_HEADERS)
+
+    async def sse_stream(self, request: web.Request) -> web.StreamResponse:
+        async def app(scope: dict, receive: Any, send: Any) -> None:
+            async with self._sse.connect_sse(scope, receive, send) as streams:
+                await self._server.run(streams[0], streams[1], self._server.create_initialization_options())
+
+        return await serve_asgi(request, app, headers=CORS_HEADERS)
+
+    async def sse_message(self, request: web.Request) -> web.StreamResponse:
+        return await serve_asgi(request, self._sse.handle_post_message, headers=CORS_HEADERS)

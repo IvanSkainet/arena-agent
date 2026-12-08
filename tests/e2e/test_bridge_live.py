@@ -272,7 +272,6 @@ def test_mcp_full_handshake_and_tool_surface(bridge):
     result = body.get("result") or {}
     assert result.get("serverInfo", {}).get("name"), \
         f"initialize result missing serverInfo: {body}"
-    assert headers.get("mcp-session-id"), "missing Mcp-Session-Id header"
 
     # tools/list — the shipped tool surface must be non-empty and include
     # the canary exec.ping tool.

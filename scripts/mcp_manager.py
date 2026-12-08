@@ -42,8 +42,10 @@ async def run_mcp_client(server_name, action, tool_name=None, tool_args=None):
             await session.initialize()
             if action == 'tools':
                 tools=await session.list_tools()
-                print(json.dumps([{'name':t.name,'description':t.description,'schema':t.inputSchema} for t in tools.tools], indent=2))
+                print(json.dumps([{'name':t.name,'description':t.description,'schema':t.input_schema} for t in tools.tools], indent=2))
             elif action == 'call':
+                if not tool_name:
+                    raise SystemExit('a tool name is required for call')
                 args=json.loads(tool_args) if tool_args else {}
                 res=await session.call_tool(tool_name, arguments=args)
                 for c in res.content:

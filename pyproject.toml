@@ -20,6 +20,7 @@ classifiers = [
 # Desktop process identity/cleanup uses psutil; the Android bootstrap keeps it optional.
 dependencies = [
     "aiohttp>=3.14.4",
+    "mcp==2.3.0",
     "psutil>=5.9; sys_platform != 'android' and platform_system != 'Android'",
 ]
 
