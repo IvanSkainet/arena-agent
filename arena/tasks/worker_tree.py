@@ -107,11 +107,11 @@ def _proc_tree(root: int) -> list[tuple[int, str]] | None:
     frontier = [root]
     while frontier:
         parent = frontier.pop()
-        if _start_tick(parent) != found[parent]:
-            # It ended, or its number was reused, while /proc was being read: what is filed under
-            # the number is not known to be its own. It stays listed and fails the check before the signal.
-            continue
-        children = by_parent.pop(parent, [])
+        # The listing is not one instant. A number can pass to another process while it is read, and
+        # then what was filed under the number is not that process's own. So a listed child counts
+        # only if, read again, it is the same process and still names this parent: a process whose
+        # parent ended has been handed to another parent, and one that started since has another tick.
+        children = [(pid, tick) for pid, tick in by_parent.pop(parent, []) if _stat(pid) == (parent, tick)]
         found.update(children)
         frontier.extend(pid for pid, _tick in children)
     return list(found.items())

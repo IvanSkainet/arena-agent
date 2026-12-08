@@ -217,29 +217,47 @@ def test_a_process_that_ended_after_the_listing_is_not_signalled(proc):
     assert sorted(proc.killed) == [WORKER, LEAF_A, LEAF_B]
 
 
-@pytest.mark.usefixtures("no_psutil")
-def test_what_is_filed_under_a_number_reused_during_the_listing_is_left_alone(proc, monkeypatch):
-    leaf_of = {110: 111, 120: 121}
-    proc.fill({BRIDGE: 1, WORKER: BRIDGE, 110: WORKER, 111: 110, 120: WORKER, 121: 120})
+def _replaced_when_read_again(proc, monkeypatch, replaced):
+    """The listing reads every process once; the first of `replaced` to be read after that is then another entry."""
     read = worker_tree._stat
     reads: list[int] = []
-    reused: list[int] = []
+    done: list[int] = []
 
     def stat(pid):
         reads.append(pid)
-        checked_again = reads.count(pid) == 2 and pid in leaf_of
-        if checked_again and not reused:
-            # Listed as the worker's child; by the time its children are collected the number belongs
-            # to a process that started later, and what is filed under it is that process's child.
-            reused.append(pid)
-            proc.add(pid, 1, tick="9")
+        read_again = reads.count(pid) == 2 and pid in replaced
+        if read_again and not done:
+            done.append(pid)
+            proc.add(pid, 1, tick=replaced[pid])
         return read(pid)
 
     monkeypatch.setattr(worker_tree, "_stat", stat)
+    return done
+
+
+@pytest.mark.usefixtures("no_psutil")
+def test_what_is_filed_under_a_number_reused_during_the_listing_is_left_alone(proc, monkeypatch):
+    # Listed as the worker's child; by the time the tree is built the number belongs to a process that
+    # started later, and what the listing filed under the number is that process's child.
+    leaf_of = {110: 111, 120: 121}
+    proc.fill({BRIDGE: 1, WORKER: BRIDGE, 110: WORKER, 111: 110, 120: WORKER, 121: 120})
+    reused = _replaced_when_read_again(proc, monkeypatch, {110: "9", 120: "9"})
     worker_tree.kill_worker_tree(WORKER)
     kept = next(pid for pid in leaf_of if pid not in reused)
     assert len(reused) == 1
     assert proc.killed == [leaf_of[kept], kept, WORKER]
+
+
+@pytest.mark.usefixtures("no_psutil")
+def test_a_process_read_below_a_number_that_then_passed_to_a_child_of_the_worker_is_left_alone(proc, monkeypatch):
+    # The listing read 111 below a stranger numbered 110. The stranger ended, 111 was handed to another
+    # parent, and a child of the worker got the number 110 before the listing came to it. The listing
+    # then shows worker, 110, 111, and 111 is the same process as when it was read.
+    proc.fill({BRIDGE: 1, WORKER: BRIDGE, 110: WORKER, 111: 110})
+    handed_over = _replaced_when_read_again(proc, monkeypatch, {111: "7"})
+    worker_tree.kill_worker_tree(WORKER)
+    assert handed_over == [111]
+    assert proc.killed == [110, WORKER]
 
 
 def _raiser(error):
