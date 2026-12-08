@@ -1,9 +1,6 @@
-"""
-The MCP server on the official SDK, mounted behind the bridge's own auth.
-
-Tools come from the same dispatcher as before (`ctx.handle_rpc`), so the kill switch, policy and
-audit stay where they were. The SDK owns the protocol: versions, sessions and the wire format.
-"""
+"""The MCP server on the official SDK, mounted behind the bridge's own auth."""
+# Tools come from the same dispatcher as before (`ctx.handle_rpc`), so the kill switch, policy and
+# audit stay where they were. The SDK owns the protocol: versions, sessions and the wire format.
 from __future__ import annotations
 
 import asyncio

@@ -1,10 +1,6 @@
-"""
-Run an ASGI application inside an aiohttp handler, one call per request.
-
-The MCP SDK exposes its HTTP entry points as ASGI callables. Mounting them here keeps one
-listener and one auth path: the request is passed to the SDK as an ASGI call, and the messages
-the SDK sends back are written to the aiohttp response as they come.
-"""
+"""Run an ASGI application inside an aiohttp handler, one call per request."""
+# The SDK's HTTP entry points are ASGI callables. Driving them from the aiohttp handler keeps one
+# listener and one auth path, and the messages the SDK sends are written out as they come.
 from __future__ import annotations
 
 import asyncio
