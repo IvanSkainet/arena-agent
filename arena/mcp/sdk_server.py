@@ -26,11 +26,11 @@ from mcp.types import (  # pylint: disable=no-name-in-module
 from arena.constants import VERSION
 from arena.handler_context import McpHandlerContext
 from arena.mcp.asgi_aiohttp import serve_asgi
+from arena.web_utils import CORS_HEADERS
 
 TOOL_CALL_S = 210.0
 MAX_BODY_BYTES = 50 * 1024 * 1024
 _ACCEPT = (b"accept", b"application/json, text/event-stream")
-CORS_HEADERS = {"Access-Control-Allow-Origin": "*"}
 
 
 def _accepting_both(app: Any) -> Any:
@@ -51,11 +51,19 @@ def _id_is_usable(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _refused_id(body: bytes) -> dict[str, Any] | None:
+def _is_request_or_notification(message: Any) -> bool:
+    return isinstance(message, dict) and message.get("jsonrpc") == "2.0" and isinstance(message.get("method"), str)
+
+
+def _refused(body: bytes, *, require_method: bool) -> dict[str, Any] | None:
     try:
         message = json.loads(body)
+    except RecursionError:
+        return _error_body(-32700, "Parse error: the body is nested too deeply")
     except ValueError:
         return None
+    if require_method and not _is_request_or_notification(message):
+        return _error_body(-32600, 'Invalid Request: a message needs "jsonrpc": "2.0" and a string "method"')
     if not isinstance(message, dict) or "id" not in message:
         return None
     if _id_is_usable(message["id"]):
@@ -74,7 +82,7 @@ async def _send_json(send: Any, status: int, payload: dict[str, Any]) -> None:
     await send({"type": "http.response.body", "body": data})
 
 
-def _refusing_bad_ids(app: Any) -> Any:
+def _refusing_invalid(app: Any, *, require_method: bool = False) -> Any:
     # The SDK drops a request whose id it cannot parse as a notification and answers 202, so the refusal has to come first.
     async def wrapped(scope: dict, receive: Any, send: Any) -> None:
         body = bytearray()
@@ -86,7 +94,7 @@ def _refusing_bad_ids(app: Any) -> Any:
                 await _send_json(send, 413, _error_body(-32600, "Request body is too large"))
                 return
             more = message.get("more_body", False)
-        refusal = _refused_id(bytes(body))
+        refusal = _refused(bytes(body), require_method=require_method)
         if refusal is not None:
             await _send_json(send, 400, refusal)
             return
@@ -128,15 +136,19 @@ class SdkMcp:
         return ListToolsResult(tools=[Tool.model_validate(t) for t in out["result"]["tools"]])
 
     async def _call_tool(self, _ctx: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
-        msg = {"jsonrpc": "2.0", "id": 0, "method": "tools/call",
-               "params": {"name": params.name, "arguments": params.arguments or {}}}
+        msg = {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "tools/call",
+            "params": {"name": params.name, "arguments": params.arguments or {}},
+        }
         try:
             out = await asyncio.wait_for(
                 asyncio.get_running_loop().run_in_executor(self._ctx.executor, self._ctx.handle_rpc, msg),
                 timeout=TOOL_CALL_S,
             )
         except asyncio.TimeoutError:
-            raise MCPError(-32000, "MCP tools/call timed out in bridge transport") from None
+            raise MCPError(-32000, "MCP tools/call timed out in bridge transport; the tool may still be running") from None
         if out is None:
             raise MCPError(-32603, "bridge returned no answer to tools/call")
         if "error" in out:
@@ -160,7 +172,11 @@ class SdkMcp:
 
     async def streamable(self, request: web.Request) -> web.StreamResponse:
         await self._ensure_running()
-        return await serve_asgi(request, _accepting_both(_refusing_bad_ids(self._manager.handle_request)), headers=CORS_HEADERS)
+        return await serve_asgi(request, _accepting_both(_refusing_invalid(self._manager.handle_request)), headers=CORS_HEADERS)
+
+    async def streamable_delete(self, request: web.Request) -> web.StreamResponse:
+        await self._ensure_running()
+        return await serve_asgi(request, self._manager.handle_request, headers=CORS_HEADERS)
 
     async def sse_stream(self, request: web.Request) -> web.StreamResponse:
         async def app(scope: dict, receive: Any, send: Any) -> None:
@@ -170,4 +186,4 @@ class SdkMcp:
         return await serve_asgi(request, app, headers=CORS_HEADERS)
 
     async def sse_message(self, request: web.Request) -> web.StreamResponse:
-        return await serve_asgi(request, _refusing_bad_ids(self._sse.handle_post_message), headers=CORS_HEADERS)
+        return await serve_asgi(request, _refusing_invalid(self._sse.handle_post_message, require_method=True), headers=CORS_HEADERS)

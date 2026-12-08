@@ -133,6 +133,58 @@ def test_an_id_the_sdk_cannot_answer_is_refused_on_both_endpoints(bad_id: str) -
     _run(scenario)
 
 
+def test_a_body_nested_too_deeply_to_parse_is_a_parse_error_on_both_endpoints() -> None:
+    deep = "[" * 100_000 + "]" * 100_000
+
+    async def scenario(client: ClientSession) -> None:
+        for path in ("/mcp", "/messages"):
+            async with client.post(path, data=deep, headers=AUTH) as r:
+                assert r.status == 400
+                assert _body(await r.text())["error"]["code"] == -32700
+
+    _run(scenario)
+
+
+@pytest.mark.parametrize("body", ["{}", "[]", '{"jsonrpc": "2.0", "id": 1, "result": {}}'])
+def test_messages_refuses_a_body_that_is_not_a_request_or_notification(body: str) -> None:
+    async def scenario(client: ClientSession) -> None:
+        async with client.post("/messages", data=body, headers=AUTH) as r:
+            assert r.status == 400
+            assert _body(await r.text())["error"]["code"] == -32600
+
+    _run(scenario)
+
+
+def test_delete_is_405_whatever_the_body_says() -> None:
+    async def scenario(client: ClientSession) -> None:
+        for data in (None, '{"jsonrpc": "2.0", "id": null, "method": "tools/list"}'):
+            async with client.delete("/mcp", data=data, headers=AUTH) as r:
+                assert r.status == 405
+
+    _run(scenario)
+
+
+def test_a_body_over_the_limit_is_413_before_anything_is_parsed() -> None:
+    with mock.patch("arena.mcp.sdk_server.MAX_BODY_BYTES", 64):
+        async def scenario(client: ClientSession) -> None:
+            async with client.post("/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                                                            "params": {"pad": "x" * 200}}), headers=AUTH) as r:
+                assert r.status == 413
+                assert _body(await r.text())["error"]["code"] == -32600
+
+        _run(scenario)
+
+
+def test_a_non_ascii_query_string_reaches_the_sdk_without_a_server_error() -> None:
+    async def scenario(client: ClientSession) -> None:
+        body = {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}
+        async with client.post("/mcp?note=%E2%82%AC", json=body, headers=AUTH) as r:
+            assert r.status == 200
+            assert _body(await r.text())["id"] == 9
+
+    _run(scenario)
+
+
 def test_legacy_sse_client_lists_and_calls_through_the_sdk() -> None:
     # Codacy's analyzer does not install project dependencies, so it cannot resolve the mcp package.
     from mcp.client.sse import sse_client  # pylint: disable=no-name-in-module

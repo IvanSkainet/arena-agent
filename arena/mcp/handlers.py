@@ -26,29 +26,7 @@ class McpHandlers:
     mcp_custom_remove: Callable[..., Any]
 
 
-def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
-    sdk = SdkMcp(ctx)
-
-    @authed(ctx)
-    async def handle_mcp_post(request: web.Request) -> web.StreamResponse:
-        """MCP Streamable HTTP — main endpoint, served by the SDK."""
-        return await sdk.streamable(request)
-
-    @authed(ctx)
-    async def handle_mcp_delete(request: web.Request) -> web.StreamResponse:
-        """Close an MCP Streamable HTTP session, served by the SDK."""
-        return await sdk.streamable(request)
-
-    @authed(ctx)
-    async def handle_sse(request: web.Request) -> web.StreamResponse:
-        """Legacy SSE transport: the event stream, served by the SDK."""
-        return await sdk.sse_stream(request)
-
-    @authed(ctx)
-    async def handle_sse_messages(request: web.Request) -> web.StreamResponse:
-        """Legacy SSE transport: client messages, served by the SDK."""
-        return await sdk.sse_message(request)
-
+def _ws_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         """WebSocket MCP transport — full-duplex JSON-RPC."""
         r = ctx.require_auth(request)
@@ -99,6 +77,10 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
 
         return ws
 
+    return handle_ws
+
+
+def _mcp_servers_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
     @authed(ctx)
     async def handle_v1_mcp_servers(request: web.Request) -> web.Response:
         """GET /v1/mcp/servers -- registered external MCP servers + status.
@@ -157,6 +139,10 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
         result = await loop.run_in_executor(ctx.executor, _gather)
         return ctx.cors_json_response(result)
 
+    return handle_v1_mcp_servers
+
+
+def _custom_remove_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
     @authed(ctx)
     async def handle_v1_mcp_custom_remove(request: web.Request) -> web.Response:
         """POST /v1/mcp/custom/remove -- revoke an agent-authored custom tool.
@@ -174,12 +160,38 @@ def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
         res = _ct.remove_tool(name)
         return ctx.cors_json_response(res, status=200 if res.get("ok") else 404)
 
+    return handle_v1_mcp_custom_remove
+
+
+def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
+    sdk = SdkMcp(ctx)
+
+    @authed(ctx)
+    async def handle_mcp_post(request: web.Request) -> web.StreamResponse:
+        """MCP Streamable HTTP — main endpoint, served by the SDK."""
+        return await sdk.streamable(request)
+
+    @authed(ctx)
+    async def handle_mcp_delete(request: web.Request) -> web.StreamResponse:
+        """Close an MCP Streamable HTTP session, served by the SDK."""
+        return await sdk.streamable_delete(request)
+
+    @authed(ctx)
+    async def handle_sse(request: web.Request) -> web.StreamResponse:
+        """Legacy SSE transport: the event stream, served by the SDK."""
+        return await sdk.sse_stream(request)
+
+    @authed(ctx)
+    async def handle_sse_messages(request: web.Request) -> web.StreamResponse:
+        """Legacy SSE transport: client messages, served by the SDK."""
+        return await sdk.sse_message(request)
+
     return McpHandlers(
         mcp_post=handle_mcp_post,
         mcp_delete=handle_mcp_delete,
         sse=handle_sse,
         sse_messages=handle_sse_messages,
-        ws=handle_ws,
-        mcp_servers=handle_v1_mcp_servers,
-        mcp_custom_remove=handle_v1_mcp_custom_remove,
+        ws=_ws_handler(ctx),
+        mcp_servers=_mcp_servers_handler(ctx),
+        mcp_custom_remove=_custom_remove_handler(ctx),
     )

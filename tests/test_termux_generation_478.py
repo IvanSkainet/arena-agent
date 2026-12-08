@@ -211,7 +211,8 @@ def _extra_fetch(url):
     if "/client/" in url:
         return {"info": {"requires_dist": ["tool[crypto]>=1"]}}
     if "/tool/" in url:
-        return {"info": {"requires_dist": ['lib>=3; extra == "crypto"', 'other; extra == "dev"']}}
+        return {"info": {"requires_dist": ['lib>=3; extra == "crypto"', 'other; extra == "dev"'],
+                         "provides_extra": ["crypto", "dev"]}}
     raise AssertionError(url)
 
 
@@ -224,6 +225,17 @@ def test_missing_dependency_of_a_requested_extra_fails_closed() -> None:
     rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
     with pytest.raises(RuntimeError, match="does not satisfy"):
         validate_closure(rows, _extra_fetch, VERSIONS)
+
+
+def test_a_requested_extra_the_selected_release_does_not_provide_fails_closed() -> None:
+    def fetch(url):
+        if "/client/" in url:
+            return {"info": {"requires_dist": ["tool[crytpo]>=1"]}}
+        return _extra_fetch(url)
+
+    rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
+    with pytest.raises(RuntimeError, match="does not provide extra: crytpo"):
+        validate_closure(rows, fetch, VERSIONS, installed=[("lib", "3.1", [])])
 
 
 def test_pinned_package_resolves_to_the_pinned_release_only(monkeypatch) -> None:
