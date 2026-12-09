@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest import mock
 
 import pytest
 from aiohttp import web
@@ -14,14 +13,23 @@ from arena.mcp.asgi_aiohttp import serve_asgi
 START = {"type": "http.response.start", "status": 202, "headers": [(b"content-type", b"text/plain")]}
 
 
-def _transport(*closing: bool) -> mock.Mock:
-    """A transport whose `is_closing()` gives these answers in turn; with none given it stays open."""
-    transport = mock.Mock()
-    transport.get_extra_info.return_value = None
-    transport.is_closing.return_value = False
-    if closing:
-        transport.is_closing.side_effect = list(closing)
-    return transport
+class _Transport:
+    """Stands for the connection: `is_closing()` gives the queued answers in turn, then says it is open."""
+
+    def __init__(self, *closing: bool) -> None:
+        """Queue the answers and count the questions."""
+        self.answers = list(closing)
+        self.asked = 0
+
+    def is_closing(self) -> bool:
+        """Answer the adapter's poll."""
+        self.asked += 1
+        return self.answers.pop(0) if self.answers else False
+
+    @staticmethod
+    def get_extra_info(name: str) -> None:
+        """No peer or socket address: the scope then carries none."""
+        assert name in ("peername", "sockname")
 
 
 def _serve(app: Any, **request_options: Any) -> web.StreamResponse:
@@ -76,7 +84,7 @@ def test_a_client_that_left_before_the_head_was_written_does_not_raise(monkeypat
 
 
 def test_a_client_that_leaves_mid_stream_is_reported_to_the_application_as_a_disconnect(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This is how the SDK learns that an SSE reader is gone: the failed write ends its wait on `receive`."""
+    """The SDK learns that an SSE reader is gone this way: the failed write ends its wait on `receive`."""
     seen: list[str] = []
 
     async def broken_pipe(self: web.StreamResponse, data: bytes) -> None:
@@ -95,7 +103,7 @@ def test_a_client_that_leaves_mid_stream_is_reported_to_the_application_as_a_dis
         await asyncio.wait_for(listening, 2)
 
     monkeypatch.setattr(web.StreamResponse, "write", broken_pipe)
-    _serve(stream, transport=_transport())
+    _serve(stream, transport=_Transport())
     assert seen == ["http.request", "http.disconnect"]
 
 
@@ -109,10 +117,10 @@ def test_a_closed_connection_is_reported_as_a_disconnect(closing: tuple[bool, ..
         seen.append((await asyncio.wait_for(receive(), 2))["type"])
         await send(START)
 
-    transport = _transport(*closing)
+    transport = _Transport(*closing)
     _serve(waiting, transport=transport)
     assert seen == ["http.request", "http.disconnect"]
-    assert transport.is_closing.call_count == len(closing)
+    assert transport.asked == len(closing)
 
 
 def test_an_empty_last_body_ends_the_response_without_a_write(monkeypatch: pytest.MonkeyPatch) -> None:

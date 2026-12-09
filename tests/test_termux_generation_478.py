@@ -93,6 +93,28 @@ def test_closure_failure_does_not_write_either_lock(monkeypatch, tmp_path) -> No
     CHECK.assertEqual((main.read_bytes(), optional.read_bytes()), before)
 
 
+@pytest.mark.parametrize("unresolved", ["main", "optional", "sdk"])
+def test_a_lock_that_cannot_be_resolved_stops_the_generation_before_anything_is_written(monkeypatch, tmp_path, unresolved) -> None:
+    """One package without an answer from PyPI, in any of the three locks: exit 2, and all three files stay as they were."""
+    main_lock, optional_lock = _generation(monkeypatch, tmp_path)
+    locks = (main_lock, optional_lock, tmp_path / "mcp.txt")
+    before = [lock.read_bytes() for lock in locks]
+    resolved = refresh._collect_rows
+
+    def collect_rows(packages, optional=False, versions=None):
+        asked = "main"
+        if optional:
+            asked = "optional"
+        elif versions:
+            asked = "sdk"
+        return None if asked == unresolved else resolved(packages, optional=optional, versions=versions)
+
+    monkeypatch.setattr(refresh, "_collect_rows", collect_rows)
+    monkeypatch.setattr(refresh.sys, "argv", ["refresh"])
+    CHECK.assertEqual(refresh.main(), 2)
+    CHECK.assertEqual([lock.read_bytes() for lock in locks], before)
+
+
 def test_malformed_json_follows_controlled_collect_failure(monkeypatch, capsys) -> None:
     monkeypatch.setattr(refresh, "_open_pypi", lambda *args, **kwargs: io.BytesIO(b'not JSON'))
     CHECK.assertIsNone(refresh._collect_rows(("demo",)))
