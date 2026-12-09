@@ -78,7 +78,8 @@ def _extras(distribution: Any) -> list[str]:
 
 
 def _requirement_target(requirement: Any, version: str, extras: Iterable[str], installed: str | None) -> str | None:
-    """What one requirement line pins the SDK to, or None when it does not conflict with what is installed.
+    """
+    What one requirement line pins the SDK to, or None when it does not conflict with what is installed.
 
     Flat by design: CodeScene counts nested conditionals, and the three checks read in sequence say the
     same thing as they did inside the loop. Four arguments, at the advisory limit.

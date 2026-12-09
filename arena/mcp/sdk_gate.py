@@ -90,9 +90,9 @@ class SdkGate:
             # In a thread: importing the SDK and pydantic takes about half a second, and the loop must keep answering.
             module = await asyncio.get_running_loop().run_in_executor(None, importlib.import_module, SDK_MODULE)
             return module.SdkMcp(self._ctx), None
-        except Exception as exc:  # Every failure of an optional SDK is the refusal, not a 500. Cancellation is
-            # a BaseException and still propagates; in a thread as well: `unavailable` reads the metadata of
-            # every installed distribution.
+        # Every failure of an optional SDK is the refusal, not a 500; cancellation is a BaseException and
+        # still propagates. In a thread as well: `unavailable` reads the metadata of every distribution.
+        except Exception as exc:  # pylint: disable=broad-except
             refusal = await asyncio.get_running_loop().run_in_executor(None, unavailable, exc)
             self._ctx.log_error("[MCP] %s (%s)", refusal["error"]["message"], refusal["error"]["data"]["reason"])
             return None, refusal
