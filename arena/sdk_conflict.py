@@ -78,12 +78,9 @@ def _extras(distribution: Any) -> list[str]:
 
 
 def _requirement_target(requirement: Any, version: str, extras: Iterable[str], installed: str | None) -> str | None:
-    """
-    What one requirement line pins the SDK to, or None when it does not conflict with what is installed.
-
-    Flat by design: CodeScene counts nested conditionals, and the three checks read in sequence say the
-    same thing as they did inside the loop. Four arguments, at the advisory limit.
-    """
+    """What one requirement line pins the SDK to, or None when it does not conflict with what is installed."""
+    # Flat by design: CodeScene counts nested conditionals, and the three checks read in sequence say the
+    # same thing as they did inside the loop. Four arguments, at the advisory limit.
     if requirement is None:
         return None
     # A direct-URL requirement (`mcp @ https://...whl`) has an empty specifier, which contains every version:
