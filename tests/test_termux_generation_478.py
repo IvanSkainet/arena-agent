@@ -241,8 +241,10 @@ def _extra_fetch(url):
     if "/client/" in url:
         return {"info": {"requires_dist": ["tool[crypto]>=1"]}}
     if "/tool/" in url:
-        return {"info": {"requires_dist": ['lib>=3; extra == "crypto"', 'other; extra == "dev"'],
-                         "provides_extra": ["crypto", "dev"]}}
+        return {"info": {
+            "requires_dist": ['lib>=3; extra == "crypto"', 'other; extra == "dev"'],
+            "provides_extra": ["crypto", "dev"],
+        }}
     raise AssertionError(url)
 
 

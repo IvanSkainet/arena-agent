@@ -64,9 +64,7 @@ def _refused(body: bytes, *, require_method: bool) -> dict[str, Any] | None:
         return None
     if require_method and not _is_request_or_notification(message):
         return _error_body(-32600, 'Invalid Request: a message needs "jsonrpc": "2.0" and a string "method"')
-    if not isinstance(message, dict) or "id" not in message:
-        return None
-    if _id_is_usable(message["id"]):
+    if not isinstance(message, dict) or "id" not in message or _id_is_usable(message["id"]):
         return None
     return _error_body(-32600, "Invalid Request: id must be a string of at most 256 characters or an integer")
 
