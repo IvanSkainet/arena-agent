@@ -374,8 +374,11 @@ def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env
     for lock in locks:
         shutil.copy2(ROOT / "scripts" / lock, bridge_dir / "scripts" / lock)
     # A release ships the conflict checker and the pin file it reads; the SDK step fails closed without them.
-    shutil.copy2(ROOT / "requirements.txt", bridge_dir / "requirements.txt")
-    shutil.copy2(ROOT / "scripts" / "mcp_sdk_conflict.py", bridge_dir / "scripts" / "mcp_sdk_conflict.py")
+    # The checker itself is stubbed: these tests are the installation path, and the real checker reads the
+    # test interpreter's installed distributions, which would make the result depend on the machine.
+    (bridge_dir / "requirements.txt").write_text((ROOT / "requirements.txt").read_text(encoding="utf-8"), encoding="utf-8")
+    (bridge_dir / "scripts" / "mcp_sdk_conflict.py").write_text(
+        "# simulated install: the step only needs the checker to pass\nraise SystemExit(0)\n", encoding="utf-8")
 
     env = dict(os.environ)
     env.pop("ARENA_LITE", None)
