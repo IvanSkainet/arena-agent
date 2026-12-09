@@ -120,22 +120,25 @@ def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None, n
     assert all(f'"{pin}"' in data["install"] for pin in sdk_gate.SDK_REQUIREMENTS)
     assert data["reason"].startswith("ModuleNotFoundError")
     assert data["conflicts"] == []
-    assert "Run this command, then restart the bridge: " in error["message"]
+    expected = (
+        "Run this command in cmd.exe (in PowerShell, prefix it with &), then restart the bridge: "
+        if os.name == "nt"
+        else "Run this command, then restart the bridge: "
+    )
+    assert expected in error["message"]
 
 
 def test_the_command_names_the_interpreter_of_the_bridge_and_the_script_that_checks_first(nothing_objects: None) -> None:
     """`python` on PATH is often another interpreter, and a bare `pip install` would replace another tool's SDK."""
     script = REPO / "scripts" / "mcp_sdk_conflict.py"
-    lead = "& " if os.name == "nt" else ""
-    assert sdk_gate.install_command().startswith(f'{lead}"{sys.executable}" "{script}" --install "')
+    assert sdk_gate.install_command().startswith(f'"{sys.executable}" "{script}" --install "')
     assert script.is_file()
 
 
 def test_an_install_without_the_scripts_directory_runs_the_module(nothing_objects: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A wheel has no `scripts/`; the same code is reachable as a module there."""
     monkeypatch.setattr(sdk_gate.sdk_conflict, "__file__", str(tmp_path / "site" / "arena" / "sdk_conflict.py"))
-    lead = "& " if os.name == "nt" else ""
-    assert sdk_gate.install_command().startswith(f'{lead}"{sys.executable}" -m arena.sdk_conflict --install "')
+    assert sdk_gate.install_command().startswith(f'"{sys.executable}" -m arena.sdk_conflict --install "')
 
 
 def test_a_tool_that_needs_another_sdk_is_named_and_the_refusal_does_not_say_to_install_over_it(

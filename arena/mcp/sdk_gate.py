@@ -50,10 +50,9 @@ def install_command() -> str:
     script = scripts / "mcp_sdk_conflict.py"
     how = f'"{script}"' if script.is_file() else "-m arena.sdk_conflict"
     pins = " ".join(f'"{pin}"' for pin in SDK_REQUIREMENTS)
-    # PowerShell reads a leading quoted word as an expression, not a command; `&` calls it. cmd.exe takes
-    # `&` as a separator with an empty left side, so the same line runs there.
-    lead = "& " if os.name == "nt" else ""
-    return f'{lead}"{sys.executable}" {how} --install {pins}'
+    # A quoted absolute path runs in cmd.exe, which is what the tests and `shell=True` use. PowerShell reads
+    # a leading quoted word as an expression: the refusal says to prefix the command with `&` there.
+    return f'"{sys.executable}" {how} --install {pins}'
 
 
 def unavailable(exc: BaseException) -> dict[str, Any]:
@@ -68,6 +67,8 @@ def unavailable(exc: BaseException) -> dict[str, Any]:
             "installing it there would break that tool. Give the bridge an interpreter of its own (a venv) or remove "
             "the other tool; until then this command installs nothing and says why"
         )
+    elif os.name == "nt":
+        how = "Run this command in cmd.exe (in PowerShell, prefix it with &), then restart the bridge"
     else:
         how = "Run this command, then restart the bridge"
     message = f"MCP over HTTP is off: {what}. This bridge needs {SDK_REQUIREMENTS[0]}. {how}: {install}"
