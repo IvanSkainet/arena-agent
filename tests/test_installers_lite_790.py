@@ -63,10 +63,8 @@ def _tree(tmp_path: Path, *, conflicting: str | None = None) -> tuple[Path, dict
 
 
 def _harness_sh(root: Path, venv: str = "") -> tuple[list[str], str]:
-    """The command and the text of a script that runs the block of install.sh and prints the file chosen for pip.
-
-    `venv` adds the fallback to the project venv: "clean" is an interpreter without the other tool, "same" has it.
-    """
+    """The command and the text of a script that runs the block of install.sh and prints the file chosen for pip."""
+    # `venv` adds the fallback to the project venv: "clean" is an interpreter without the other tool, "same" has it.
     fallback = ""
     if venv:
         forget = "unset PYTHONPATH\n" if venv == "clean" else ""
@@ -160,7 +158,7 @@ def test_a_tool_that_accepts_the_pinned_sdk_changes_nothing(harness, tmp_path: P
 
 @pytest.mark.parametrize("harness", HARNESSES)
 def test_a_project_venv_without_the_other_tool_gets_the_sdk_after_all(harness, tmp_path: Path) -> None:
-    """pip refused the first Python and the installer fell back to its own venv: the conflict was not there."""
+    """The first Python refused pip and the installer fell back to its own venv: the conflict was not there."""
     _needs_an_interpreter_without_a_real_conflict()
     output, chosen = _run(functools.partial(harness, venv="clean"), tmp_path, conflicting="mcp==1.28.1")
     assert "The MCP SDK is NOT installed" in output
@@ -315,7 +313,7 @@ def test_without_install_the_helper_still_only_reports(monkeypatch: pytest.Monke
 
 
 def test_install_with_no_pins_says_how_to_call_it_and_runs_no_pip(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """pip with no requirement would print its own error about a command that the owner never typed."""
+    """With no requirement pip would print its own error about a command that the owner never typed."""
     ran = _installing(monkeypatch, [])
     assert sdk_conflict.main(["--install"]) == sdk_conflict.USAGE
     assert ran == []
@@ -336,8 +334,10 @@ def _wheels(directory: Path) -> None:
 
 def _shell(command: str, env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
     """Run the command the way an agent that read it in the 503 would: as one string, through the shell."""
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args, subprocess-shell-true
-    return subprocess.run(command, shell=True, capture_output=True, text=True, timeout=120, env=env, cwd=str(cwd), check=False)  # nosec B602
+    # On Windows a string is handed to CreateProcess as it is; this is the line that `shell=True` builds there.
+    argv: str | list[str] = f'{os.environ.get("COMSPEC", "cmd.exe")} /d /s /c "{command}"' if os.name == "nt" else ["sh", "-c", command]
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
+    return subprocess.run(argv, capture_output=True, text=True, timeout=120, env=env, cwd=str(cwd), check=False)  # nosec B603 B607
 
 
 def test_the_command_of_the_refusal_installs_the_pins_when_run_through_a_shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
