@@ -77,11 +77,11 @@ def _extras(distribution: Any) -> list[str]:
     return list(get_all("Provides-Extra") or ()) if get_all else []
 
 
-def _requirement_verdict(distribution: Any, requirement: Any, version: str, extras: Iterable[str], installed: str | None) -> str | None:
-    """One requirement line's verdict: the sentence to report, or None when it does not conflict.
+def _requirement_target(requirement: Any, version: str, extras: Iterable[str], installed: str | None) -> str | None:
+    """What one requirement line pins the SDK to, or None when it does not conflict with what is installed.
 
     Flat by design: CodeScene counts nested conditionals, and the three checks read in sequence say the
-    same thing as they did inside the loop.
+    same thing as they did inside the loop. Four arguments, at the advisory limit.
     """
     if requirement is None:
         return None
@@ -92,8 +92,7 @@ def _requirement_verdict(distribution: Any, requirement: Any, version: str, extr
         return None
     if not _in_force(requirement, extras, installed):
         return None
-    target = str(requirement) if requirement.url else f"{requirement.name}{requirement.specifier}"
-    return f"{distribution.metadata['Name']} {distribution.version} requires {target}"
+    return str(requirement) if requirement.url else f"{requirement.name}{requirement.specifier}"
 
 
 def _excluded(distribution: Any, version: str, installed: str | None) -> set[str]:
@@ -102,9 +101,9 @@ def _excluded(distribution: Any, version: str, installed: str | None) -> set[str
     extras = _extras(distribution)
     found = set()
     for text in distribution.requires or ():
-        verdict = _requirement_verdict(distribution, _on_sdk(requirement_class, text), version, extras, installed)
-        if verdict is not None:
-            found.add(verdict)
+        target = _requirement_target(_on_sdk(requirement_class, text), version, extras, installed)
+        if target is not None:
+            found.add(f"{distribution.metadata['Name']} {distribution.version} requires {target}")
     return found
 
 
