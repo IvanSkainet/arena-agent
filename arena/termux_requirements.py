@@ -40,6 +40,7 @@ import pathlib
 import sys
 import urllib.parse
 import urllib.request
+from functools import partial
 from typing import TYPE_CHECKING
 
 from arena.termux_artifacts import usable_hashes
@@ -387,12 +388,12 @@ def _check_current(rendered: str, target: pathlib.Path | None = None) -> int:
 def _collect_all() -> tuple[list, list, list] | None:
     """Rows of the main, the optional and the MCP SDK lock, or None when any package cannot be resolved."""
     collected = []
-    for packages, options in (
-        ((*DIRECT, *TRANSITIVE), {}),
-        (OPTIONAL, {"optional": True}),
-        (MCP, {"versions": MCP_PYTHON_VERSIONS}),
+    for collect in (
+        partial(_collect_rows, (*DIRECT, *TRANSITIVE)),
+        partial(_collect_rows, OPTIONAL, optional=True),
+        partial(_collect_rows, MCP, versions=MCP_PYTHON_VERSIONS),
     ):
-        rows = _collect_rows(packages, **options)
+        rows = collect()
         if rows is None:
             return None
         collected.append(rows)

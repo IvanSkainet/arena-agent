@@ -344,18 +344,23 @@ LOCKS = ("requirements-termux.txt", "requirements-termux-optional.txt", "require
 PYTHON_STUB = '#!/bin/bash\ncase "$*" in *"sys.version_info < (3, 11)"*) exit {older};; esac\nexec "{python}" "$@"\n'
 
 
-def _run_in_simulated_termux(tmp_path, *, pip_tail="exit 0\n", locks=LOCKS[:1], extra_env=None, python_is_older=None):
-    """Run the real installer in a fake Termux tree; return the finished process and the stub call log."""
+def python_stub(*, older: bool) -> str:
+    """A `python3` for the simulated tree that tells the installer it is, or is not, older than 3.11."""
+    return PYTHON_STUB.format(older=int(older), python=sys.executable)
+
+
+def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
+    """Run the real installer in a fake Termux tree; return the finished process and the stub call log.
+
+    `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
+    """
     prefix = tmp_path / "com.termux" / "files" / "usr"
     binaries = prefix / "bin"
     binaries.mkdir(parents=True)
-    for stub, tail in (("pkg", "exit 0\n"), ("pip", pip_tail)):
-        path = binaries / stub
-        path.write_text(LOGGING_STUB + tail, encoding="utf-8")
-        path.chmod(0o755)
-    if python_is_older is not None:
-        path = binaries / "python3"
-        path.write_text(PYTHON_STUB.format(older=int(python_is_older), python=sys.executable), encoding="utf-8")
+    succeeds = LOGGING_STUB + "exit 0\n"
+    for name, script in {"pkg": succeeds, "pip": succeeds, **(stubs or {})}.items():
+        path = binaries / name
+        path.write_text(script, encoding="utf-8")
         path.chmod(0o755)
 
     bridge_dir = tmp_path / "arena-bridge"

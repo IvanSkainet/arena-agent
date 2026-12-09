@@ -83,8 +83,10 @@ def _run(harness, tmp_path: Path, *, lite: bool = False, conflicting: str | None
     command, text = harness(root)
     script = tmp_path / ("harness.bat" if command[0] == "cmd" else "harness.sh")
     script.write_text(text, encoding="utf-8", newline="")
-    result = subprocess.run(  # nosec B603 B607 -- `bash` or `cmd` from PATH with a script this test wrote; running it IS the test
-        [*command, str(script)], capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)
+    # `bash` or `cmd` from PATH with a script this test wrote; no shell, no outside input. Running it IS the test.
+    argv = [*command, str(script)]
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)  # nosec B603 B607
     assert result.returncode == 0, result.stdout + result.stderr
     output, _, chosen = result.stdout.partition("===\n")
     return output, chosen.splitlines()
@@ -125,7 +127,7 @@ def test_lite_installs_every_core_line_with_its_floor_and_no_sdk(harness, tmp_pa
 
 @pytest.mark.parametrize("harness", HARNESSES)
 def test_a_tool_that_needs_another_sdk_keeps_it_and_the_bridge_goes_lite(harness, tmp_path: Path) -> None:
-    """pip would replace the other tool's `mcp` and only warn; the installer leaves it and says so."""
+    """A plain pip run would replace the other tool's `mcp` and only warn; the installer leaves it and says so."""
     output, chosen = _run(harness, tmp_path, conflicting="mcp==1.28.1")
     assert "other-tool 1.0 requires mcp==1.28.1" in output
     assert "The MCP SDK is NOT installed" in output

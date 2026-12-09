@@ -131,6 +131,26 @@ def _pin_python3(env: dict[str, str], directory: Path) -> None:
     env["PATH"] = f"{directory}{os.pathsep}{env.get('PATH', '')}"
 
 
+def _wait_until_healthy(proc, client) -> None:
+    """Return when /health answers ok; fail the test when the process exits first or the time runs out."""
+    deadline = time.monotonic() + STARTUP_TIMEOUT_S
+    last_err: Exception | None = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            out = proc.stdout.read() if proc.stdout else ""
+            pytest.fail(f"bridge exited during startup rc={proc.returncode}:\n{out[-3000:]}")
+        try:
+            status, body, _, _ = client.get("/health")
+            if status == 200 and body.get("ok"):
+                return
+        except (OSError, http.client.HTTPException) as e:
+            last_err = e
+        time.sleep(0.25)
+    proc.kill()
+    pytest.fail(f"bridge did not become healthy in {STARTUP_TIMEOUT_S}s "
+                f"(last error: {last_err})")
+
+
 def _live_bridge(tmp_path_factory, **extra_env: str):
     """Start one live server process, yield its client, then stop it and check how it ended."""
     port = _free_port()
@@ -161,23 +181,7 @@ def _live_bridge(tmp_path_factory, **extra_env: str):
     )
     client = BridgeClient(port, token)
     client.agent_home = agent_home
-    deadline = time.monotonic() + STARTUP_TIMEOUT_S
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            out = proc.stdout.read() if proc.stdout else ""
-            pytest.fail(f"bridge exited during startup rc={proc.returncode}:\n{out[-3000:]}")
-        try:
-            status, body, _, _ = client.get("/health")
-            if status == 200 and body.get("ok"):
-                break
-        except (OSError, http.client.HTTPException) as e:
-            last_err = e
-        time.sleep(0.25)
-    else:
-        proc.kill()
-        pytest.fail(f"bridge did not become healthy in {STARTUP_TIMEOUT_S}s "
-                    f"(last error: {last_err})")
+    _wait_until_healthy(proc, client)
     yield client
     proc.terminate()
     try:

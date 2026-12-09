@@ -52,6 +52,7 @@ def _generation(monkeypatch, tmp_path):
     monkeypatch.setattr(refresh, "TARGET", main)
     monkeypatch.setattr(refresh, "OPTIONAL_TARGET", optional)
     monkeypatch.setattr(refresh, "MCP_TARGET", sdk)
+
     def collect_rows(packages, optional=False, versions=None):
         if optional:
             return extras

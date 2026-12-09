@@ -5,13 +5,14 @@ import pathlib
 
 import pytest
 
-from tests.test_install_termux import LOCKS, SIMULATED, _run_in_simulated_termux
+from tests.test_install_termux import LOCKS, LOGGING_STUB, SIMULATED, _run_in_simulated_termux, python_stub
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install_termux.sh"
 BOOTSTRAP = ROOT / "scripts" / "bootstrap_android.sh"
 MCP_LOCK = ROOT / "scripts" / "requirements-termux-mcp.txt"
-FAILING_SDK_BUILD = 'case "$*" in *requirements-termux-mcp*) exit 1;; esac\nexit 0\n'
+FAILING_SDK_BUILD = LOGGING_STUB + 'case "$*" in *requirements-termux-mcp*) exit 1;; esac\nexit 0\n'
+NEW_ENOUGH = {"python3": python_stub(older=False)}
 
 
 def _pins(path):
@@ -32,7 +33,7 @@ def _sdk_block(script):
 @SIMULATED
 def test_the_mcp_sdk_is_installed_in_its_own_hash_verified_run(tmp_path):
     """The SDK lock goes to pip by itself, after the main lock."""
-    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, python_is_older=False)
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
     sdk_runs = [call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: installed and hash-verified" in result.stdout
@@ -44,7 +45,7 @@ def test_the_mcp_sdk_is_installed_in_its_own_hash_verified_run(tmp_path):
 @SIMULATED
 def test_the_sdk_build_gets_its_scratch_directories_under_home(tmp_path):
     """On the phone the default temp directory failed the Rust build; the installer must not rely on it."""
-    _, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, python_is_older=False)
+    _, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
     sdk_run = next(call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call)
     assert f"TMPDIR={tmp_path}/.cache/arena-mcp-build/tmp" in sdk_run
     assert f"CARGO_TARGET_DIR={tmp_path}/.cache/arena-mcp-build/cargo" in sdk_run
@@ -54,7 +55,7 @@ def test_the_sdk_build_gets_its_scratch_directories_under_home(tmp_path):
 @SIMULATED
 def test_a_failed_sdk_build_does_not_fail_the_install(tmp_path):
     """Optional means the phone still gets a bridge, and is told what it lacks."""
-    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path, locks=LOCKS, pip_tail=FAILING_SDK_BUILD, python_is_older=False)
+    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs={**NEW_ENOUGH, "pip": FAILING_SDK_BUILD})
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: not installed" in result.stdout
     assert "/mcp and /sse will answer 503" in result.stdout
@@ -64,7 +65,7 @@ def test_a_failed_sdk_build_does_not_fail_the_install(tmp_path):
 @SIMULATED
 def test_a_python_older_than_3_11_gets_the_bridge_without_the_sdk_and_without_rust(tmp_path):
     """The SDK lock is for Python 3.11 and newer; an older one is told so before 621 MB of Rust is installed."""
-    result, bridge_dir, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, python_is_older=True)
+    result, bridge_dir, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs={"python3": python_stub(older=True)})
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: needs Python 3.11 or newer" in result.stdout
     assert "MCP SDK: not installed" in result.stdout

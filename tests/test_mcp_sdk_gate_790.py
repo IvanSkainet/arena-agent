@@ -49,14 +49,14 @@ def _body(response: Any) -> dict[str, Any]:
     return json.loads(response.body)
 
 
-@pytest.fixture
-def no_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture(name="no_sdk")
+def _no_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sdk_gate, "SDK_MODULE", "arena.mcp.there_is_no_such_module")
     monkeypatch.setattr(sdk_gate, "installed_sdk_version", lambda: None)
 
 
-@pytest.fixture
-def other_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture(name="other_sdk")
+def _other_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     # A module that imports and has no `SdkMcp` stands for an SDK release whose API is different.
     monkeypatch.setattr(sdk_gate, "SDK_MODULE", "json")
     monkeypatch.setattr(sdk_gate, "installed_sdk_version", lambda: "1.28.1")
@@ -82,8 +82,8 @@ class _FakeSdk:
         return web.Response(text="sse_message")
 
 
-@pytest.fixture
-def fake_sdk(monkeypatch: pytest.MonkeyPatch) -> type[_FakeSdk]:
+@pytest.fixture(name="fake_sdk")
+def _fake_sdk(monkeypatch: pytest.MonkeyPatch) -> type[_FakeSdk]:
     monkeypatch.setattr(_FakeSdk, "built", 0)
     monkeypatch.setitem(sys.modules, "arena_fake_sdk_790", types.SimpleNamespace(SdkMcp=_FakeSdk))
     monkeypatch.setattr(sdk_gate, "SDK_MODULE", "arena_fake_sdk_790")
