@@ -263,10 +263,10 @@ fi
 # >>> requirements selection (tests/test_installers_lite_790.py runs this block)
 # The MCP SDK goes into the interpreter that runs the bridge. When another tool there needs a different
 # `mcp`, pip would replace it and that tool would stop working, so the SDK is left out instead.
-if [ -n "$REQ_FILE" ] && [ "${ARENA_LITE:-0}" != "1" ] && [ -f "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" ]; then
+if [[ -n "$REQ_FILE" && "${ARENA_LITE:-0}" != "1" && -f "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" ]]; then
     SDK_CONFLICT_RC=0
-    SDK_CONFLICT="$("$PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" "$REQ_FILE" 2>/dev/null)" || SDK_CONFLICT_RC=$?
-    if [ "$SDK_CONFLICT_RC" -eq 3 ]; then
+    SDK_CONFLICT="$("$PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" 2>/dev/null)" || SDK_CONFLICT_RC=$?
+    if [[ "$SDK_CONFLICT_RC" -eq 3 ]]; then
         warn "The MCP SDK is NOT installed: this Python has a tool that needs another version of it:"
         printf '%s\n' "$SDK_CONFLICT" | sed 's/^/         /'
         warn "Installing it here would break that tool. MCP over HTTP (/mcp, /sse, /messages) will answer 503;"
@@ -277,9 +277,9 @@ fi
 # ARENA_LITE=1: every line of requirements.txt except the two of the MCP SDK, so the version floors of the
 # core packages still apply. MCP over HTTP answers 503 until `pip install -r requirements.txt` is run.
 LITE_REQ=""
-if [ "${ARENA_LITE:-0}" = "1" ]; then
+if [[ "${ARENA_LITE:-0}" = "1" ]]; then
     info "ARENA_LITE=1: installing the core packages only; MCP over HTTP stays off until the SDK is installed"
-    if [ -n "$REQ_FILE" ]; then
+    if [[ -n "$REQ_FILE" ]]; then
         LITE_REQ="$(mktemp 2>/dev/null || mktemp -t arena-lite)"
         grep -v -i -E '^(mcp|python-multipart)([^A-Za-z0-9_.-]|$)' "$REQ_FILE" > "$LITE_REQ"
         REQ_FILE="$LITE_REQ"
@@ -336,7 +336,7 @@ if [ -z "$DEPS_OK" ]; then
     ok "Using project venv: $VENV_DIR"
 fi
 
-if [ -n "$LITE_REQ" ]; then rm -f "$LITE_REQ"; fi
+if [[ -n "$LITE_REQ" ]]; then rm -f "$LITE_REQ"; fi
 
 # Verify the import actually works — the previous installer silently ignored
 # pip failures and told users everything was fine even when the bridge could

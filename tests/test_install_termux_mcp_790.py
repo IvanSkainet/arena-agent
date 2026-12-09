@@ -3,16 +3,13 @@ from __future__ import annotations
 
 import pathlib
 
-from tests._termux_simulation import LOCKS, SIMULATED, run_in_simulated_termux as _run_in_simulated_termux
+import pytest
+
+from tests.test_install_termux import LOCKS, SIMULATED, _run_in_simulated_termux
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install_termux.sh"
 BOOTSTRAP = ROOT / "scripts" / "bootstrap_android.sh"
-
-
-def _text() -> str:
-    return SCRIPT.read_text(encoding="utf-8")
-
 MCP_LOCK = ROOT / "scripts" / "requirements-termux-mcp.txt"
 FAILING_SDK_BUILD = 'case "$*" in *requirements-termux-mcp*) exit 1;; esac\nexit 0\n'
 
@@ -23,6 +20,10 @@ def _pins(path):
             if "==" in line and not line.lstrip().startswith("#")}
 
 
+def _text() -> str:
+    return SCRIPT.read_text(encoding="utf-8")
+
+
 def _sdk_block(script):
     text = script.read_text(encoding="utf-8")
     return text[text.index('MCP_LOCK="$BRIDGE_DIR'):text.index("Run this installer again to retry.")]
@@ -31,7 +32,7 @@ def _sdk_block(script):
 @SIMULATED
 def test_the_mcp_sdk_is_installed_in_its_own_hash_verified_run(tmp_path):
     """The SDK lock goes to pip by itself, after the main lock."""
-    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS)
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, python_is_older=False)
     sdk_runs = [call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: installed and hash-verified" in result.stdout
@@ -43,7 +44,7 @@ def test_the_mcp_sdk_is_installed_in_its_own_hash_verified_run(tmp_path):
 @SIMULATED
 def test_the_sdk_build_gets_its_scratch_directories_under_home(tmp_path):
     """On the phone the default temp directory failed the Rust build; the installer must not rely on it."""
-    _, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS)
+    _, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, python_is_older=False)
     sdk_run = next(call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call)
     assert f"TMPDIR={tmp_path}/.cache/arena-mcp-build/tmp" in sdk_run
     assert f"CARGO_TARGET_DIR={tmp_path}/.cache/arena-mcp-build/cargo" in sdk_run
@@ -53,11 +54,30 @@ def test_the_sdk_build_gets_its_scratch_directories_under_home(tmp_path):
 @SIMULATED
 def test_a_failed_sdk_build_does_not_fail_the_install(tmp_path):
     """Optional means the phone still gets a bridge, and is told what it lacks."""
-    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path, locks=LOCKS, pip_tail=FAILING_SDK_BUILD)
+    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path, locks=LOCKS, pip_tail=FAILING_SDK_BUILD, python_is_older=False)
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: not installed" in result.stdout
     assert "/mcp and /sse will answer 503" in result.stdout
     assert (bridge_dir / "token.txt").is_file()
+
+
+@SIMULATED
+def test_a_python_older_than_3_11_gets_the_bridge_without_the_sdk_and_without_rust(tmp_path):
+    """The SDK lock is for Python 3.11 and newer; an older one is told so before 621 MB of Rust is installed."""
+    result, bridge_dir, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, python_is_older=True)
+    assert result.returncode == 0, result.stderr
+    assert "MCP SDK: needs Python 3.11 or newer" in result.stdout
+    assert "MCP SDK: not installed" in result.stdout
+    assert not [call for call in calls if "requirements-termux-mcp.txt" in call]
+    assert not [call for call in calls if call.startswith("pkg ") and "rust" in call]
+    assert (bridge_dir / "token.txt").is_file()
+
+
+@pytest.mark.parametrize("script", [SCRIPT, BOOTSTRAP], ids=lambda path: path.name)
+def test_the_python_version_is_checked_before_rust_is_installed(script):
+    """Both installers ask first: the toolchain is useless to a Python the lock does not cover."""
+    block = _sdk_block(script)
+    assert block.index("sys.version_info < (3, 11)") < block.index("pkg install -y python-cryptography rust clang")
 
 
 @SIMULATED

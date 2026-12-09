@@ -131,7 +131,7 @@ def _pin_python3(env: dict[str, str], directory: Path) -> None:
     env["PATH"] = f"{directory}{os.pathsep}{env.get('PATH', '')}"
 
 
-def _live_bridge(tmp_path_factory, extra_env: dict[str, str] | None = None):
+def _live_bridge(tmp_path_factory, **extra_env: str):
     """Start one live server process, yield its client, then stop it and check how it ended."""
     port = _free_port()
     # Prefix matters: token_urlsafe may emit a LEADING '-' (its alphabet
@@ -148,8 +148,12 @@ def _live_bridge(tmp_path_factory, extra_env: dict[str, str] | None = None):
     # First-choice config prevents any developer-wide fallback configuration.
     (agent_home / "bridge.yml").write_text("{}", encoding="utf-8")
     (agent_home / "bridge.json").write_text("{}", encoding="utf-8")
-    env = {**os.environ, "ARENA_AGENT_HOME": str(agent_home),
-           "ARENA_TOKEN_FILE": str(agent_home / "token.txt"), **(extra_env or {})}
+    env = {
+        **os.environ,
+        "ARENA_AGENT_HOME": str(agent_home),
+        "ARENA_TOKEN_FILE": str(agent_home / "token.txt"),
+        **extra_env,
+    }
     _pin_python3(env, tmp_path_factory.mktemp("pinned-python3"))
     proc = subprocess.Popen(
         argv, cwd=str(tmp_path_factory.mktemp("bridge-cwd")), env=env,
@@ -202,6 +206,12 @@ def bridge(tmp_path_factory):
     yield from _live_bridge(tmp_path_factory)
 
 
+def _ahead_of_site_packages(directory) -> str:
+    """A PYTHONPATH that puts `directory` before everything the server would otherwise import from."""
+    inherited = os.environ.get("PYTHONPATH")
+    return f"{directory}{os.pathsep}{inherited}" if inherited else str(directory)
+
+
 @pytest.fixture(scope="module")
 def bridge_without_sdk(tmp_path_factory):
     """A live server whose interpreter cannot import the MCP SDK (#790)."""
@@ -211,9 +221,7 @@ def bridge_without_sdk(tmp_path_factory):
     (hidden / "mcp").mkdir()
     (hidden / "mcp" / "__init__.py").write_text(
         'raise ImportError("the MCP SDK is hidden from this bridge")\n', encoding="utf-8")
-    inherited = os.environ.get("PYTHONPATH")
-    path = f"{hidden}{os.pathsep}{inherited}" if inherited else str(hidden)
-    yield from _live_bridge(tmp_path_factory, {"PYTHONPATH": path})
+    yield from _live_bridge(tmp_path_factory, PYTHONPATH=_ahead_of_site_packages(hidden))
 
 
 @pytest.fixture(scope="module")
@@ -228,9 +236,7 @@ def bridge_with_older_sdk(tmp_path_factory):
     (older / "mcp-1.28.1.dist-info").mkdir()
     (older / "mcp-1.28.1.dist-info" / "METADATA").write_text(
         "Metadata-Version: 2.1\nName: mcp\nVersion: 1.28.1\n", encoding="utf-8")
-    inherited = os.environ.get("PYTHONPATH")
-    path = f"{older}{os.pathsep}{inherited}" if inherited else str(older)
-    yield from _live_bridge(tmp_path_factory, {"PYTHONPATH": path})
+    yield from _live_bridge(tmp_path_factory, PYTHONPATH=_ahead_of_site_packages(older))
 
 
 # ---------------------------------------------------------------- bootstrap

@@ -153,14 +153,16 @@ def test_building_the_handlers_loads_nothing(fake_sdk: type[_FakeSdk]) -> None:
     assert fake_sdk.built == 0
 
 
+def _imported(node: ast.AST) -> list[str]:
+    """The absolute module names that one import statement names."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    absolute = isinstance(node, ast.ImportFrom) and node.level == 0
+    return [node.module] if absolute and node.module else []
+
+
 def _static_imports(path: Path) -> set[str]:
-    names: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names.add(node.module)
-    return names
+    return {name for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) for name in _imported(node)}
 
 
 def _reaches_the_sdk(path: Path) -> bool:

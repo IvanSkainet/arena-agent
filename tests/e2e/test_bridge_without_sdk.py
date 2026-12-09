@@ -1,9 +1,9 @@
-"""Live: a bridge whose interpreter has no MCP SDK, or another one, starts, serves REST and refuses MCP with the reason (#790).
-
-The MCP SDK is an extra. An install that updated itself from a release without it, or that was made with
-``ARENA_LITE=1``, runs exactly this way, and it must stay reachable so that it can be repaired remotely.
-"""
+"""Live: a bridge whose interpreter has no MCP SDK, or another one, starts, serves REST and refuses MCP (#790)."""
+# The MCP SDK is an extra. An install that updated itself from a release without it, or that was made with
+# ARENA_LITE=1, runs exactly this way, and it must stay reachable so that it can be repaired remotely.
 from __future__ import annotations
+
+import pytest
 
 RPC = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 
@@ -33,13 +33,12 @@ def test_mcp_post_is_refused_with_503_and_says_what_to_install(bridge_without_sd
     assert body["error"]["message"].endswith(body["error"]["data"]["install"])
 
 
-def test_the_legacy_sse_endpoints_are_refused_the_same_way(bridge_without_sdk):
-    """`GET /sse` does not open a stream that can never answer."""
-    stream_status, stream_body, _, _ = bridge_without_sdk.get("/sse")
-    post_status, _, _, _ = bridge_without_sdk.post_json("/messages?session_id=0", RPC)
-    assert stream_status == 503
-    assert stream_body["error"]["data"]["needs"].startswith("mcp==")
-    assert post_status == 503
+@pytest.mark.parametrize(("method", "path"), [("GET", "/sse"), ("POST", "/messages?session_id=0"), ("DELETE", "/mcp")])
+def test_every_other_mcp_endpoint_is_refused_the_same_way(bridge_without_sdk, method, path):
+    """`GET /sse` does not open a stream that can never answer; the other two say the same thing."""
+    status, body, _, _ = bridge_without_sdk.request(method, path, body=RPC if method == "POST" else None)
+    assert status == 503
+    assert body["error"]["data"]["needs"].startswith("mcp==")
 
 
 def test_mcp_without_the_token_is_still_401(bridge_without_sdk):

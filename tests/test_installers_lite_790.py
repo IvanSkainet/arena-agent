@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 -- fixed argv built below, never a shell string
 import sys
 import types
 from pathlib import Path
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from arena.mcp import sdk_gate
-from tests._termux_simulation import bash_actually_runs
+from tests.test_install_termux import _bash_actually_runs as bash_actually_runs
 
 REPO = Path(__file__).resolve().parents[1]
 REQUIREMENTS = REPO / "requirements.txt"
@@ -59,35 +59,32 @@ def _tree(tmp_path: Path, *, conflicting: str | None = None) -> tuple[Path, dict
     return root, env
 
 
-def _run_sh(tmp_path: Path, *, lite: bool = False, conflicting: str | None = None) -> tuple[str, list[str]]:
-    """Run the block of install.sh; return its output and the lines of the file it would give to pip."""
+def _harness_sh(root: Path) -> tuple[list[str], str]:
+    """The command and the text of a script that runs the block of install.sh and prints the file chosen for pip."""
+    text = ("set -u\ninfo() { echo \"INFO $*\"; }\nwarn() { echo \"WARN $*\"; }\n"
+            f"PY='{sys.executable}'\nINSTALL_DIR='{root}'\nREQ_FILE=\"$INSTALL_DIR/requirements.txt\"\n"
+            f"{_block('install.sh')}\necho \"===\"\ncat \"$REQ_FILE\"\n")
+    return ["bash"], text
+
+
+def _harness_bat(root: Path) -> tuple[list[str], str]:
+    """The same for install.bat, with the line ends that cmd.exe needs."""
+    text = ("@echo off\nsetlocal enabledelayedexpansion\n"
+            f"set \"PYTHON=\"{sys.executable}\"\"\nset \"BRIDGE_DIR={root}\"\nset \"REQ_FILE=!BRIDGE_DIR!\\requirements.txt\"\n"
+            f"{_block('install.bat')}\necho ===\ntype \"!REQ_FILE!\"\n")
+    return ["cmd", "/d", "/c"], text.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
+def _run(harness, tmp_path: Path, *, lite: bool = False, conflicting: str | None = None) -> tuple[str, list[str]]:
+    """Run the selection block of one installer; return its output and the lines of the file it would give to pip."""
     root, env = _tree(tmp_path, conflicting=conflicting)
     if lite:
         env["ARENA_LITE"] = "1"
-    script = tmp_path / "harness.sh"
-    script.write_text(
-        "set -u\ninfo() { echo \"INFO $*\"; }\nwarn() { echo \"WARN $*\"; }\n"
-        f"PY='{sys.executable}'\nINSTALL_DIR='{root}'\nREQ_FILE=\"$INSTALL_DIR/requirements.txt\"\n"
-        f"{_block('install.sh')}\n"
-        "echo \"===\"\ncat \"$REQ_FILE\"\n", encoding="utf-8", newline="\n")
-    result = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path))
-    assert result.returncode == 0, result.stdout + result.stderr
-    output, _, chosen = result.stdout.partition("===\n")
-    return output, chosen.splitlines()
-
-
-def _run_bat(tmp_path: Path, *, lite: bool = False, conflicting: str | None = None) -> tuple[str, list[str]]:
-    """Run the block of install.bat; return its output and the lines of the file it would give to pip."""
-    root, env = _tree(tmp_path, conflicting=conflicting)
-    if lite:
-        env["ARENA_LITE"] = "1"
-    script = tmp_path / "harness.bat"
-    script.write_text(
-        "@echo off\r\nsetlocal enabledelayedexpansion\r\n"
-        f"set \"PYTHON=\"{sys.executable}\"\"\r\nset \"BRIDGE_DIR={root}\"\r\nset \"REQ_FILE=!BRIDGE_DIR!\\requirements.txt\"\r\n"
-        + _block("install.bat").replace("\r\n", "\n").replace("\n", "\r\n")
-        + "\r\necho ===\r\ntype \"!REQ_FILE!\"\r\n", encoding="utf-8", newline="")
-    result = subprocess.run(["cmd", "/d", "/c", str(script)], capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path))
+    command, text = harness(root)
+    script = tmp_path / ("harness.bat" if command[0] == "cmd" else "harness.sh")
+    script.write_text(text, encoding="utf-8", newline="")
+    result = subprocess.run(  # nosec B603 B607 -- `bash` or `cmd` from PATH with a script this test wrote; running it IS the test
+        [*command, str(script)], capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     output, _, chosen = result.stdout.partition("===\n")
     return output, chosen.splitlines()
@@ -95,50 +92,52 @@ def _run_bat(tmp_path: Path, *, lite: bool = False, conflicting: str | None = No
 
 def _needs_an_interpreter_without_a_real_conflict() -> None:
     """Two tests describe an interpreter in which nothing objects to the pin; the owner's own Python is not one."""
-    real = mcp_sdk_conflict.conflicts(mcp_sdk_conflict.pinned_sdk(REQUIREMENTS) or "")
+    real = mcp_sdk_conflict.conflicts(mcp_sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding="utf-8")) or "")
     if real:
         pytest.skip(f"this interpreter has a real conflict: {'; '.join(real)}")
 
 
-RUNNERS = [
-    pytest.param(_run_sh, id="install.sh", marks=pytest.mark.skipif(not bash_actually_runs(), reason="needs a working bash")),
-    pytest.param(_run_bat, id="install.bat", marks=pytest.mark.skipif(sys.platform != "win32", reason="needs cmd.exe")),
+HARNESSES = [
+    pytest.param(_harness_sh, id="install.sh", marks=pytest.mark.skipif(not bash_actually_runs(), reason="needs a working bash")),
+    pytest.param(_harness_bat, id="install.bat", marks=pytest.mark.skipif(sys.platform != "win32", reason="needs cmd.exe")),
 ]
 
 
-@pytest.mark.parametrize("run", RUNNERS)
-def test_by_default_the_whole_requirements_file_is_installed(run, tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_by_default_the_whole_requirements_file_is_installed(harness, tmp_path: Path) -> None:
     """Nothing in the interpreter objects, so the SDK is installed with the rest."""
     _needs_an_interpreter_without_a_real_conflict()
-    output, chosen = run(tmp_path)
+    output, chosen = _run(harness, tmp_path)
     assert _names(chosen) == _names(_requirement_lines())
-    assert "ARENA_LITE" not in output and "NOT installed" not in output
+    assert "ARENA_LITE" not in output
+    assert "NOT installed" not in output
 
 
-@pytest.mark.parametrize("run", RUNNERS)
-def test_lite_installs_every_core_line_with_its_floor_and_no_sdk(run, tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_lite_installs_every_core_line_with_its_floor_and_no_sdk(harness, tmp_path: Path) -> None:
     """Lite is requirements.txt without the SDK, not a bare list of names: `aiohttp>=3.14.4` keeps its floor."""
-    output, chosen = run(tmp_path, lite=True)
+    output, chosen = _run(harness, tmp_path, lite=True)
     assert _names(chosen) == _core_names()
     assert [line for line in chosen if line.startswith("aiohttp")] == [line for line in _requirement_lines() if line.startswith("aiohttp")]
     assert not SDK_NAMES & set(_names(chosen))
     assert "ARENA_LITE=1: installing the core packages only" in output
 
 
-@pytest.mark.parametrize("run", RUNNERS)
-def test_a_tool_that_needs_another_sdk_keeps_it_and_the_bridge_goes_lite(run, tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_tool_that_needs_another_sdk_keeps_it_and_the_bridge_goes_lite(harness, tmp_path: Path) -> None:
     """pip would replace the other tool's `mcp` and only warn; the installer leaves it and says so."""
-    output, chosen = run(tmp_path, conflicting="mcp==1.28.1")
+    output, chosen = _run(harness, tmp_path, conflicting="mcp==1.28.1")
     assert "other-tool 1.0 requires mcp==1.28.1" in output
-    assert "The MCP SDK is NOT installed" in output and "answer 503" in output
+    assert "The MCP SDK is NOT installed" in output
+    assert "answer 503" in output
     assert _names(chosen) == _core_names()
 
 
-@pytest.mark.parametrize("run", RUNNERS)
-def test_a_tool_that_accepts_the_pinned_sdk_changes_nothing(run, tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_tool_that_accepts_the_pinned_sdk_changes_nothing(harness, tmp_path: Path) -> None:
     """A requirement that the pin satisfies is not a conflict."""
     _needs_an_interpreter_without_a_real_conflict()
-    output, chosen = run(tmp_path, conflicting="mcp>=1.0")
+    output, chosen = _run(harness, tmp_path, conflicting="mcp>=1.0")
     assert "NOT installed" not in output
     assert _names(chosen) == _names(_requirement_lines())
 
@@ -147,11 +146,13 @@ def test_the_filters_of_both_installers_remove_exactly_the_sdk_lines() -> None:
     """Checked on every platform by reading the two patterns; the tests above run them."""
     sh = re.search(r"grep -v -i -E '([^']+)' \"\$REQ_FILE\"", _block("install.sh"))
     bat = re.findall(r'/c:"([^"]+)"', re.search(r"findstr /v /b /i (.+?) \"!REQ_FILE!\"", _block("install.bat")).group(1))
-    assert sh and bat
+    assert sh
+    assert bat
     lines = _requirement_lines()
     by_sh = [line for line in lines if not re.search(sh.group(1), line, re.IGNORECASE)]
     by_bat = [line for line in lines if not line.lower().startswith(tuple(prefix.lower() for prefix in bat))]
-    assert _names(by_sh) == _names(by_bat) == _core_names()
+    assert _names(by_sh) == _core_names()
+    assert _names(by_bat) == _core_names()
     assert set(_names(lines)) - set(_names(by_sh)) == SDK_NAMES
 
 
@@ -180,15 +181,17 @@ def test_only_a_requirement_on_mcp_that_excludes_the_pin_is_a_conflict(requires:
 
 
 def test_the_helper_reads_the_pin_that_the_bridge_needs() -> None:
-    """One pin: the helper takes it from requirements.txt, the gate names the same one."""
-    assert f"mcp=={mcp_sdk_conflict.pinned_sdk(REQUIREMENTS)}" == sdk_gate.SDK_REQUIREMENTS[0]
+    """One pin: the helper takes it from the requirements.txt beside it, the gate names the same one."""
+    assert mcp_sdk_conflict.REQUIREMENTS == REQUIREMENTS
+    assert sdk_gate.SDK_REQUIREMENTS[0] == f"mcp=={mcp_sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding='utf-8'))}"
 
 
-def test_the_helper_cannot_block_an_install_by_failing(tmp_path: Path) -> None:
-    """A missing file, a file without the pin and a wrong call all answer 0: only a named conflict is 3."""
-    empty = tmp_path / "requirements.txt"
-    empty.write_text("aiohttp>=3.14.4\n", encoding="utf-8")
-    assert mcp_sdk_conflict.main(["x", str(tmp_path / "absent.txt")]) == 0
-    assert mcp_sdk_conflict.main(["x", str(empty)]) == 0
-    assert mcp_sdk_conflict.main(["x"]) == 0
+def test_the_helper_cannot_block_an_install_by_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing file and a file without the pin both answer 0: only a named conflict is 3."""
+    monkeypatch.setattr(mcp_sdk_conflict, "REQUIREMENTS", tmp_path / "absent.txt")
+    assert mcp_sdk_conflict.main() == 0
+    without_pin = tmp_path / "requirements.txt"
+    without_pin.write_text("aiohttp>=3.14.4\n", encoding="utf-8")
+    monkeypatch.setattr(mcp_sdk_conflict, "REQUIREMENTS", without_pin)
+    assert mcp_sdk_conflict.main() == 0
     assert mcp_sdk_conflict.CONFLICT == 3

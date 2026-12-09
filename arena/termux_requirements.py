@@ -386,12 +386,17 @@ def _check_current(rendered: str, target: pathlib.Path | None = None) -> int:
 
 def _collect_all() -> tuple[list, list, list] | None:
     """Rows of the main, the optional and the MCP SDK lock, or None when any package cannot be resolved."""
-    rows = _collect_rows((*DIRECT, *TRANSITIVE))
-    optional_rows = None if rows is None else _collect_rows(OPTIONAL, optional=True)
-    mcp_rows = None if optional_rows is None else _collect_rows(MCP, versions=MCP_PYTHON_VERSIONS)
-    if rows is None or optional_rows is None or mcp_rows is None:
-        return None
-    return rows, optional_rows, mcp_rows
+    collected = []
+    for packages, options in (
+        ((*DIRECT, *TRANSITIVE), {}),
+        (OPTIONAL, {"optional": True}),
+        (MCP, {"versions": MCP_PYTHON_VERSIONS}),
+    ):
+        rows = _collect_rows(packages, **options)
+        if rows is None:
+            return None
+        collected.append(rows)
+    return collected[0], collected[1], collected[2]
 
 
 def main() -> int:
@@ -414,8 +419,11 @@ def main() -> int:
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         print(f"FAILED to validate dependency closure: {exc}", file=sys.stderr)
         return 2
-    outputs = ((TARGET, render(rows)), (OPTIONAL_TARGET, render(optional_rows, header=OPTIONAL_HEADER)),
-               (MCP_TARGET, render(mcp_rows, header=MCP_HEADER)))
+    outputs = (
+        (TARGET, render(rows)),
+        (OPTIONAL_TARGET, render(optional_rows, header=OPTIONAL_HEADER)),
+        (MCP_TARGET, render(mcp_rows, header=MCP_HEADER)),
+    )
     if args.check:
         return max(_check_current(text, target) for target, text in outputs)
     for target, text in outputs:

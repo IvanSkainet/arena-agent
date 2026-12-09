@@ -145,7 +145,7 @@ REM The MCP SDK goes into the interpreter that runs the bridge. When another too
 REM different "mcp", pip would replace it and that tool would stop working, so the SDK is left out.
 set "SDK_CONFLICT="
 if defined REQ_FILE if not "!ARENA_LITE!"=="1" if exist "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" (
-    !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" "!REQ_FILE!"
+    !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
     if errorlevel 3 if not errorlevel 4 set "SDK_CONFLICT=1"
 )
 if defined SDK_CONFLICT (

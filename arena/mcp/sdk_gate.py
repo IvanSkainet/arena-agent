@@ -44,8 +44,10 @@ def unavailable(exc: BaseException) -> dict[str, Any]:
     found = installed_sdk_version()
     install = install_command()
     what = "the MCP SDK is not installed" if found is None else f"the installed MCP SDK {found} cannot be used"
-    message = (f"MCP over HTTP is off: {what}. This bridge needs {SDK_REQUIREMENTS[0]}. Install it into the "
-               f"interpreter that runs the bridge, then restart the bridge: {install}")
+    message = (
+        f"MCP over HTTP is off: {what}. This bridge needs {SDK_REQUIREMENTS[0]}. Install it into the "
+        f"interpreter that runs the bridge, then restart the bridge: {install}"
+    )
     data = {"needs": SDK_REQUIREMENTS[0], "found": found, "reason": f"{type(exc).__name__}: {exc}", "install": install}
     return {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": message, "data": data}}
 

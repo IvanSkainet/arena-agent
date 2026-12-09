@@ -141,7 +141,7 @@ fi
 # 150 s.
 MCP_LOCK="$BRIDGE_DIR/scripts/requirements-termux-mcp.txt"
 install_mcp_sdk() {
-    [ -f "$MCP_LOCK" ] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
+    [[ -f "$MCP_LOCK" ]] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
     python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
         || { say "MCP SDK: needs Python 3.11 or newer, this is $(python3 -V 2>&1)"; return 1; }
     say "MCP SDK: installing Rust and building (several minutes the first time)…"
@@ -155,7 +155,7 @@ install_mcp_sdk() {
     rm -rf "$scratch"
     return "$status"
 }
-if [ "${ARENA_LITE:-0}" = "1" ]; then
+if [[ "${ARENA_LITE:-0}" = "1" ]]; then
     say "MCP SDK: skipped (ARENA_LITE=1); /mcp and /sse will answer 503, the rest of the bridge works"
 elif install_mcp_sdk; then
     say "MCP SDK: installed and hash-verified"

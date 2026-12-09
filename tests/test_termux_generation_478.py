@@ -52,8 +52,12 @@ def _generation(monkeypatch, tmp_path):
     monkeypatch.setattr(refresh, "TARGET", main)
     monkeypatch.setattr(refresh, "OPTIONAL_TARGET", optional)
     monkeypatch.setattr(refresh, "MCP_TARGET", sdk)
-    monkeypatch.setattr(refresh, "_collect_rows", lambda packages, optional=False, versions=None: (
-        extras if optional else sdk_rows if versions else rows))
+    def collect_rows(packages, optional=False, versions=None):
+        if optional:
+            return extras
+        return sdk_rows if versions else rows
+
+    monkeypatch.setattr(refresh, "_collect_rows", collect_rows)
     monkeypatch.setattr(refresh, "_fetch", lambda url: {"info": {"requires_dist": []}})
     monkeypatch.setattr(refresh.sys, "argv", ["refresh", "--check"])
     main.write_text(refresh.render(rows))
@@ -255,7 +259,7 @@ def test_pinned_package_resolves_to_the_pinned_release_only(monkeypatch) -> None
 
 def test_check_fails_when_the_sdk_lock_is_stale_and_writes_nothing(monkeypatch, tmp_path) -> None:
     """The third lock is checked like the other two."""
-    main, _ = _generation(monkeypatch, tmp_path)
+    _generation(monkeypatch, tmp_path)
     sdk = tmp_path / "mcp.txt"
     sdk.write_text(sdk.read_text() + "unverified\n")
     before = sdk.read_bytes()
