@@ -1,0 +1,99 @@
+"""The Android installers treat the MCP SDK as optional: its own lock, its own pip run, and an opt-out (#790)."""
+from __future__ import annotations
+
+import pathlib
+
+from tests._termux_simulation import LOCKS, SIMULATED, run_in_simulated_termux as _run_in_simulated_termux
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "install_termux.sh"
+BOOTSTRAP = ROOT / "scripts" / "bootstrap_android.sh"
+
+
+def _text() -> str:
+    return SCRIPT.read_text(encoding="utf-8")
+
+MCP_LOCK = ROOT / "scripts" / "requirements-termux-mcp.txt"
+FAILING_SDK_BUILD = 'case "$*" in *requirements-termux-mcp*) exit 1;; esac\nexit 0\n'
+
+
+def _pins(path):
+    return {line.split("==")[0].strip(): line.split("==")[1].split()[0]
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if "==" in line and not line.lstrip().startswith("#")}
+
+
+def _sdk_block(script):
+    text = script.read_text(encoding="utf-8")
+    return text[text.index('MCP_LOCK="$BRIDGE_DIR'):text.index("Run this installer again to retry.")]
+
+
+@SIMULATED
+def test_the_mcp_sdk_is_installed_in_its_own_hash_verified_run(tmp_path):
+    """The SDK lock goes to pip by itself, after the main lock."""
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS)
+    sdk_runs = [call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]
+    assert result.returncode == 0, result.stderr
+    assert "MCP SDK: installed and hash-verified" in result.stdout
+    assert len(sdk_runs) == 1
+    assert "--require-hashes" in sdk_runs[0]
+    assert "requirements-termux.txt" not in sdk_runs[0]
+
+
+@SIMULATED
+def test_the_sdk_build_gets_its_scratch_directories_under_home(tmp_path):
+    """On the phone the default temp directory failed the Rust build; the installer must not rely on it."""
+    _, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS)
+    sdk_run = next(call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call)
+    assert f"TMPDIR={tmp_path}/.cache/arena-mcp-build/tmp" in sdk_run
+    assert f"CARGO_TARGET_DIR={tmp_path}/.cache/arena-mcp-build/cargo" in sdk_run
+    assert not (tmp_path / ".cache" / "arena-mcp-build").exists()
+
+
+@SIMULATED
+def test_a_failed_sdk_build_does_not_fail_the_install(tmp_path):
+    """Optional means the phone still gets a bridge, and is told what it lacks."""
+    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path, locks=LOCKS, pip_tail=FAILING_SDK_BUILD)
+    assert result.returncode == 0, result.stderr
+    assert "MCP SDK: not installed" in result.stdout
+    assert "/mcp and /sse will answer 503" in result.stdout
+    assert (bridge_dir / "token.txt").is_file()
+
+
+@SIMULATED
+def test_arena_lite_installs_neither_the_sdk_nor_rust(tmp_path):
+    """The opt-out skips the 621 MB toolchain, not only the pip run."""
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, extra_env={"ARENA_LITE": "1"})
+    assert result.returncode == 0, result.stderr
+    assert "MCP SDK: skipped (ARENA_LITE=1)" in result.stdout
+    assert not [call for call in calls if "requirements-termux-mcp.txt" in call]
+    assert not [call for call in calls if call.startswith("pkg ") and "rust" in call]
+
+
+@SIMULATED
+def test_a_release_without_the_sdk_lock_still_installs(tmp_path):
+    """A missing optional file is reported, and nothing is installed by name instead."""
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS[:1])
+    assert result.returncode == 0, result.stderr
+    assert "requirements-termux-mcp.txt is missing" in result.stdout
+    assert not [call for call in calls if call.startswith("pip ") and " mcp" in call]
+
+
+def test_the_mandatory_step_needs_no_rust_and_its_lock_has_no_sdk_package():
+    """What every phone must install stays the aiohttp closure: no compiler toolchain, no SDK."""
+    mandatory = _text()[:_text().index('MCP_LOCK="$BRIDGE_DIR')]
+    assert "rust" not in [word for line in mandatory.splitlines() if "pkg install" in line for word in line.split()]
+    assert not {"mcp", "pydantic-core", "rpds-py", "httpx2"} & set(_pins(ROOT / "scripts" / "requirements-termux.txt"))
+
+
+def test_the_sdk_lock_pins_the_sdk_and_the_http_client_past_its_advisories():
+    """The lock for Python 3.11+ takes httpx2 2.18 or newer; the 3.10 line stayed on 2.14.0."""
+    pins = _pins(MCP_LOCK)
+    assert pins["mcp"] == "2.3.0"
+    assert tuple(int(part) for part in pins["httpx2"].split(".")[:2]) >= (2, 18)
+    assert "cryptography" not in pins
+
+
+def test_both_android_installers_install_the_sdk_the_same_way():
+    """The one-command bootstrap and the installer share the step word for word."""
+    assert _sdk_block(BOOTSTRAP) == _sdk_block(SCRIPT)

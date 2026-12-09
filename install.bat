@@ -140,6 +140,12 @@ echo.
 echo [2/6] Installing Python dependencies...
 set "REQ_FILE=!BRIDGE_DIR!\requirements.txt"
 if not exist "!REQ_FILE!" set "REQ_FILE="
+REM ARENA_LITE=1: the core packages only. The MCP SDK is not installed, so MCP over HTTP
+REM (/mcp, /sse, /messages) answers 503 until "pip install -r requirements.txt" is run.
+if "%ARENA_LITE%"=="1" (
+    echo       ARENA_LITE=1: installing the core packages only; MCP over HTTP stays off until the SDK is installed
+    set "REQ_FILE="
+)
 
 set "DEPS_OK="
 

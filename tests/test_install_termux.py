@@ -22,6 +22,12 @@ import sys
 
 import pytest
 
+from tests._termux_simulation import (
+    SIMULATED,
+    bash_actually_runs as _bash_actually_runs,
+    run_in_simulated_termux as _run_in_simulated_termux,
+)
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install_termux.sh"
 
@@ -142,10 +148,9 @@ def test_a_hash_mismatch_is_never_worked_around():
         "the installer does not explain what a hash failure means")
     assert "refresh_termux_requirements.py" in text, (
         "no recovery path offered for stale pins")
-    message = text[text.index("dependency install failed"):]
     for escape in ("--no-deps", "--trusted-host", "--index-url",
                    "PIP_NO_VERIFY", "--break-system-packages"):
-        assert escape not in message, (
+        assert escape not in text, (
             f"installer offers {escape} as a workaround; a documented "
             f"bypass is the same as no check")
 
@@ -275,34 +280,6 @@ def test_the_pinned_requirements_file_is_well_formed():
         f"missing and --require-hashes will reject the install")
 
 
-def _bash_actually_runs() -> bool:
-    """True only when `bash` on PATH is a working shell.
-
-    v4.167.3: `shutil.which("bash")` is not the same question. On
-    `windows-latest` GitHub ships `C:\\Windows\\System32\\bash.exe`, the
-    **WSL launcher stub** -- `which` finds it, and every invocation
-    prints "Windows Subsystem for Linux has no installed distributions."
-    to *stdout* and exits 1. So `bash -n script.sh` returned 1 with an
-    empty stderr and the assertion failed with a blank message on all
-    five Windows jobs, which is exactly how it read in the CI log.
-
-    Reproduced locally by stubbing a bash that exits 1 with an empty
-    stderr; the signature matched the CI failure exactly.
-
-    Asking "does bash work" instead of "does bash exist" is the fix.
-    Anything that cannot parse a trivial script is not a shell this test
-    can use.
-    """
-    if shutil.which("bash") is None:
-        return False
-    try:
-        probe = subprocess.run(["bash", "-c", "exit 0"],
-                               capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return probe.returncode == 0
-
-
 @pytest.mark.skipif(not _bash_actually_runs(),
                     reason="no working bash (a WSL stub on PATH is not a shell)")
 def test_the_script_is_syntactically_valid():
@@ -331,11 +308,7 @@ def test_the_installer_has_no_carriage_returns():
         "will fail with `syntax error near unexpected token $'do\\r'`")
 
 
-@pytest.mark.skipif(
-    not _bash_actually_runs() or not sys.platform.startswith("linux"),
-    reason="needs a POSIX shell on a Linux host: the installer's own "
-           "self-check refuses to call a Darwin or Windows machine Android, "
-           "which is correct behaviour and not something to stub out")
+@SIMULATED
 def test_it_runs_end_to_end_against_a_simulated_termux(tmp_path):
     """Execute it, do not just read it.
 
@@ -345,40 +318,7 @@ def test_it_runs_end_to_end_against_a_simulated_termux(tmp_path):
     CI can offer, and it caught a duplicated `--bind` flag in the
     Tailscale hint that reading the script had missed.
     """
-    prefix = tmp_path / "com.termux" / "files" / "usr"
-    binaries = prefix / "bin"
-    binaries.mkdir(parents=True)
-    for stub in ("pkg", "pip"):
-        path = binaries / stub
-        path.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
-        path.chmod(0o755)
-
-    bridge_dir = tmp_path / "arena-bridge"
-    bridge_dir.mkdir()
-    (bridge_dir / "unified_bridge.py").write_text(
-        (ROOT / "unified_bridge.py").read_text(encoding="utf-8"),
-        encoding="utf-8")
-    shutil.copytree(ROOT / "arena", bridge_dir / "arena",
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    # The release ships the pinned requirements file and the installer
-    # refuses to run without it, so the simulated tree must have it too.
-    (bridge_dir / "scripts").mkdir()
-    shutil.copy2(ROOT / "scripts" / "requirements-termux.txt",
-                 bridge_dir / "scripts" / "requirements-termux.txt")
-
-    env = dict(os.environ)
-    env.update({
-        "PREFIX": str(prefix),
-        "ANDROID_ROOT": "/system",
-        "ANDROID_DATA": "/data",
-        "HOME": str(tmp_path),
-        "ARENA_BRIDGE_DIR": str(bridge_dir),
-        "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
-    })
-
-    result = subprocess.run(["bash", str(SCRIPT)], capture_output=True,
-                            text=True, env=env, cwd=str(bridge_dir),
-                            timeout=300)
+    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path)
     assert result.returncode == 0, (
         f"installer failed\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
 

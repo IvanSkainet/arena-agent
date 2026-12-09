@@ -12,7 +12,7 @@ from aiohttp import web
 
 from arena.handler_context import McpHandlerContext
 from arena.handler_helpers import authed
-from arena.mcp.sdk_server import SdkMcp
+from arena.mcp.sdk_gate import SdkGate
 
 
 @dataclass(frozen=True)
@@ -164,27 +164,27 @@ def _custom_remove_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
 
 
 def make_mcp_handlers(ctx: McpHandlerContext) -> McpHandlers:
-    sdk = SdkMcp(ctx)
+    gate = SdkGate(ctx)
 
     @authed(ctx)
     async def handle_mcp_post(request: web.Request) -> web.StreamResponse:
         """MCP Streamable HTTP — main endpoint, served by the SDK."""
-        return await sdk.streamable(request)
+        return await gate.serve(request, lambda sdk: sdk.streamable)
 
     @authed(ctx)
     async def handle_mcp_delete(request: web.Request) -> web.StreamResponse:
         """Close an MCP Streamable HTTP session, served by the SDK."""
-        return await sdk.streamable_delete(request)
+        return await gate.serve(request, lambda sdk: sdk.streamable_delete)
 
     @authed(ctx)
     async def handle_sse(request: web.Request) -> web.StreamResponse:
         """Legacy SSE transport: the event stream, served by the SDK."""
-        return await sdk.sse_stream(request)
+        return await gate.serve(request, lambda sdk: sdk.sse_stream)
 
     @authed(ctx)
     async def handle_sse_messages(request: web.Request) -> web.StreamResponse:
         """Legacy SSE transport: client messages, served by the SDK."""
-        return await sdk.sse_message(request)
+        return await gate.serve(request, lambda sdk: sdk.sse_message)
 
     return McpHandlers(
         mcp_post=handle_mcp_post,

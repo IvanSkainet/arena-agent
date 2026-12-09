@@ -260,6 +260,12 @@ if [ ! -f "$REQ_FILE" ]; then
     # Emergency inline list so we can still bootstrap without the checked-in file.
     REQ_FILE=""
 fi
+# ARENA_LITE=1: the core packages only. The MCP SDK and its dependencies are not installed, so MCP over HTTP
+# (/mcp, /sse, /messages) answers 503 until `pip install -r requirements.txt` is run; everything else works.
+if [ "${ARENA_LITE:-0}" = "1" ]; then
+    info "ARENA_LITE=1: installing the core packages only; MCP over HTTP stays off until the SDK is installed"
+    REQ_FILE=""
+fi
 
 # Try installation strategies in order; keep the first one that succeeds. We
 # never silently swallow errors here — after the loop we verify the import

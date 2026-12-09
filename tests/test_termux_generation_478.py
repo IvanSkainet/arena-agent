@@ -47,15 +47,18 @@ def test_closure_ignores_dependencies_inactive_on_every_target() -> None:
 
 
 def _generation(monkeypatch, tmp_path):
-    main, optional = tmp_path / "main.txt", tmp_path / "optional.txt"
-    rows, extras = [("demo", "1.0", ["a" * 64])], [("extra", "1.0", ["b" * 64])]
+    main, optional, sdk = tmp_path / "main.txt", tmp_path / "optional.txt", tmp_path / "mcp.txt"
+    rows, extras, sdk_rows = [("demo", "1.0", ["a" * 64])], [("extra", "1.0", ["b" * 64])], [("sdk", "1.0", ["c" * 64])]
     monkeypatch.setattr(refresh, "TARGET", main)
     monkeypatch.setattr(refresh, "OPTIONAL_TARGET", optional)
-    monkeypatch.setattr(refresh, "_collect_rows", lambda packages, optional=False: extras if optional else rows)
+    monkeypatch.setattr(refresh, "MCP_TARGET", sdk)
+    monkeypatch.setattr(refresh, "_collect_rows", lambda packages, optional=False, versions=None: (
+        extras if optional else sdk_rows if versions else rows))
     monkeypatch.setattr(refresh, "_fetch", lambda url: {"info": {"requires_dist": []}})
     monkeypatch.setattr(refresh.sys, "argv", ["refresh", "--check"])
     main.write_text(refresh.render(rows))
     optional.write_text(refresh.render(extras, header=refresh.OPTIONAL_HEADER))
+    sdk.write_text(refresh.render(sdk_rows, header=refresh.MCP_HEADER))
     return main, optional
 
 
@@ -248,3 +251,41 @@ def test_pinned_package_resolves_to_the_pinned_release_only(monkeypatch) -> None
     monkeypatch.setattr(refresh, "_fetch", fetch)
     assert refresh.collect("mcp") == ("2.3.0", ["c" * 64])
     assert requested == ["https://pypi.org/pypi/mcp/2.3.0/json"]
+
+
+def test_check_fails_when_the_sdk_lock_is_stale_and_writes_nothing(monkeypatch, tmp_path) -> None:
+    """The third lock is checked like the other two."""
+    main, _ = _generation(monkeypatch, tmp_path)
+    sdk = tmp_path / "mcp.txt"
+    sdk.write_text(sdk.read_text() + "unverified\n")
+    before = sdk.read_bytes()
+    assert refresh.main() == 1
+    assert sdk.read_bytes() == before
+
+
+def test_a_run_without_check_writes_the_sdk_lock_with_its_own_header(monkeypatch, tmp_path) -> None:
+    """Regeneration produces all three files, and the SDK file says what it is."""
+    _generation(monkeypatch, tmp_path)
+    monkeypatch.setattr(refresh, "ROOT", tmp_path)
+    monkeypatch.setattr(refresh.sys, "argv", ["refresh"])
+    (tmp_path / "mcp.txt").unlink()
+    assert refresh.main() == 0
+    assert "sdk==1.0" in (tmp_path / "mcp.txt").read_text()
+    assert "The MCP SDK and what it needs" in (tmp_path / "mcp.txt").read_text()
+
+
+def test_the_sdk_lock_is_selected_for_python_311_and_newer(monkeypatch) -> None:
+    """A release that dropped Python 3.10 is usable for the SDK lock and not for the main one."""
+    release = {"urls": [_artifact("demo-2.0.tar.gz", "sdist", ">=3.11", "d")]}
+    project = {"releases": {"2.0": [{"yanked": False}]}}
+    monkeypatch.setattr(refresh, "_fetch", lambda url: release if url.endswith("/2.0/json") else project)
+    assert refresh.collect("demo", refresh.MCP_PYTHON_VERSIONS) == ("2.0", ["d" * 64])
+    with pytest.raises(RuntimeError, match="3.10, 3.11"):
+        refresh.collect("demo")
+
+
+def test_the_sdk_packages_are_not_in_the_mandatory_lists() -> None:
+    """The main lock stays what every phone can install: nothing of the SDK, nothing listed twice."""
+    mandatory = {name.replace("_", "-") for name in (*refresh.DIRECT, *refresh.TRANSITIVE)}
+    assert not mandatory & set(refresh.MCP)
+    assert "3.10" not in refresh.MCP_PYTHON_VERSIONS

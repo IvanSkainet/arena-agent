@@ -1,0 +1,174 @@
+"""The MCP SDK is an extra: the bridge loads it on the first MCP request and says why when it cannot (#790)."""
+from __future__ import annotations
+
+import ast
+import asyncio
+import json
+import os
+import sys
+import types
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import make_mocked_request
+
+from arena import termux_requirements
+from arena.handler_context import McpHandlerContext
+from arena.mcp import sdk_gate
+from arena.mcp.handlers import make_mcp_handlers
+
+try:  # 3.11+ ships it; the 3.10 matrix cell installs tomli instead
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - only on Python 3.10
+    import tomli as tomllib
+
+REPO = Path(__file__).resolve().parents[1]
+ENDPOINTS = [("POST", "/mcp", "mcp_post"), ("DELETE", "/mcp", "mcp_delete"), ("GET", "/sse", "sse"), ("POST", "/messages", "sse_messages")]
+
+
+def _ctx() -> McpHandlerContext:
+    return McpHandlerContext(
+        require_auth=lambda request: None, record_request=mock.Mock(),
+        cors_json_response=lambda body, status=200: web.json_response(body, status=status),
+        handle_rpc=lambda message: None, log_error=mock.Mock(), executor=None,
+    )
+
+
+def _answers(ctx: McpHandlerContext, calls: list[tuple[str, str, str]]) -> list[web.StreamResponse]:
+    async def main() -> list[web.StreamResponse]:
+        handlers = make_mcp_handlers(ctx)
+        return [await getattr(handlers, name)(make_mocked_request(method, path)) for method, path, name in calls]
+
+    return asyncio.run(main())
+
+
+def _body(response: Any) -> dict[str, Any]:
+    return json.loads(response.body)
+
+
+@pytest.fixture
+def no_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sdk_gate, "SDK_MODULE", "arena.mcp.there_is_no_such_module")
+    monkeypatch.setattr(sdk_gate, "installed_sdk_version", lambda: None)
+
+
+@pytest.fixture
+def other_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A module that imports and has no `SdkMcp` stands for an SDK release whose API is different.
+    monkeypatch.setattr(sdk_gate, "SDK_MODULE", "json")
+    monkeypatch.setattr(sdk_gate, "installed_sdk_version", lambda: "1.28.1")
+
+
+class _FakeSdk:
+    built = 0
+
+    def __init__(self, ctx: McpHandlerContext) -> None:
+        """Count how many times the gate builds the server."""
+        type(self).built += 1
+
+    async def streamable(self, request: web.Request) -> web.Response:
+        return web.Response(text="streamable")
+
+    async def streamable_delete(self, request: web.Request) -> web.Response:
+        return web.Response(text="streamable_delete")
+
+    async def sse_stream(self, request: web.Request) -> web.Response:
+        return web.Response(text="sse_stream")
+
+    async def sse_message(self, request: web.Request) -> web.Response:
+        return web.Response(text="sse_message")
+
+
+@pytest.fixture
+def fake_sdk(monkeypatch: pytest.MonkeyPatch) -> type[_FakeSdk]:
+    monkeypatch.setattr(_FakeSdk, "built", 0)
+    monkeypatch.setitem(sys.modules, "arena_fake_sdk_790", types.SimpleNamespace(SdkMcp=_FakeSdk))
+    monkeypatch.setattr(sdk_gate, "SDK_MODULE", "arena_fake_sdk_790")
+    return _FakeSdk
+
+
+@pytest.mark.parametrize("call", ENDPOINTS)
+def test_without_the_sdk_every_mcp_endpoint_answers_503(no_sdk: None, call: tuple[str, str, str]) -> None:
+    """Each of the four routes refuses; none of them raises into a 500."""
+    assert _answers(_ctx(), [call])[0].status == 503
+
+
+def test_the_refusal_is_a_json_rpc_error_that_says_the_sdk_is_not_installed(no_sdk: None) -> None:
+    """The message states what happened and what the bridge needs."""
+    error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
+    assert error["code"] == -32000
+    assert "the MCP SDK is not installed" in error["message"]
+    assert sdk_gate.SDK_REQUIREMENTS[0] in error["message"]
+
+
+def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None) -> None:
+    """A client, or an agent reading the answer, can act on `data` without guessing."""
+    data = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]["data"]
+    assert data["found"] is None
+    assert data["needs"] == sdk_gate.SDK_REQUIREMENTS[0]
+    assert all(pin in data["install"] for pin in sdk_gate.SDK_REQUIREMENTS)
+    assert data["reason"].startswith("ModuleNotFoundError")
+
+
+def test_an_sdk_with_another_api_is_named_with_its_version(other_sdk: None) -> None:
+    """An older SDK that another tool installed is reported, not mistaken for a missing one."""
+    error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
+    assert "the installed MCP SDK 1.28.1 cannot be used" in error["message"]
+    assert error["data"]["found"] == "1.28.1"
+    assert error["data"]["reason"].startswith("AttributeError")
+
+
+def test_the_reason_is_logged_once_however_many_requests_are_refused(no_sdk: None) -> None:
+    """The failed load is remembered: the import is not retried and the log is not flooded."""
+    ctx = _ctx()
+    answers = _answers(ctx, ENDPOINTS)
+    assert [answer.status for answer in answers] == [503, 503, 503, 503]
+    assert ctx.log_error.call_count == 1
+
+
+def test_the_sdk_server_is_built_once_and_each_route_reaches_its_own_transport(fake_sdk: type[_FakeSdk]) -> None:
+    """Four requests share one server, and no route is wired to another route's method."""
+    answers = _answers(_ctx(), ENDPOINTS)
+    assert [answer.text for answer in answers] == ["streamable", "streamable_delete", "sse_stream", "sse_message"]
+    assert fake_sdk.built == 1
+
+
+def test_building_the_handlers_loads_nothing(fake_sdk: type[_FakeSdk]) -> None:
+    """Startup wires the routes; the SDK is touched only by a request."""
+    make_mcp_handlers(_ctx())
+    assert fake_sdk.built == 0
+
+
+def _static_imports(path: Path) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module)
+    return names
+
+
+def _reaches_the_sdk(path: Path) -> bool:
+    return any(name == "mcp" or name.startswith("mcp.") or name == sdk_gate.SDK_MODULE for name in _static_imports(path))
+
+
+def test_only_the_sdk_server_module_imports_the_sdk() -> None:
+    """An `import mcp` anywhere else in the package would bring back the bridge that cannot start without it."""
+    offenders = sorted(str(path.relative_to(REPO)) for path in (REPO / "arena").rglob("*.py") if _reaches_the_sdk(path))
+    assert offenders == ["arena/mcp/sdk_server.py".replace("/", os.sep)]
+
+
+def test_the_sdk_pins_are_the_same_everywhere_and_not_a_core_dependency() -> None:
+    """The extra, `full`, the installer list, the phone lock and the refusal text name one release."""
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
+    installer = (REPO / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    assert extras["mcp"] == list(sdk_gate.SDK_REQUIREMENTS)
+    assert set(sdk_gate.SDK_REQUIREMENTS) <= set(extras["full"])
+    assert set(sdk_gate.SDK_REQUIREMENTS) <= set(installer)
+    assert not [line for line in project["dependencies"] if line.startswith(("mcp", "python-multipart"))]
+    assert "mcp==" + termux_requirements.PINNED["mcp"] == sdk_gate.SDK_REQUIREMENTS[0]

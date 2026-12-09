@@ -131,9 +131,8 @@ def _pin_python3(env: dict[str, str], directory: Path) -> None:
     env["PATH"] = f"{directory}{os.pathsep}{env.get('PATH', '')}"
 
 
-@pytest.fixture(scope="module")
-def bridge(tmp_path_factory):
-    """One live server process per module (pytest-randomly safe)."""
+def _live_bridge(tmp_path_factory, extra_env: dict[str, str] | None = None):
+    """Start one live server process, yield its client, then stop it and check how it ended."""
     port = _free_port()
     # Prefix matters: token_urlsafe may emit a LEADING '-' (its alphabet
     # includes -_), and argparse then eats the value as an unknown option
@@ -150,7 +149,7 @@ def bridge(tmp_path_factory):
     (agent_home / "bridge.yml").write_text("{}", encoding="utf-8")
     (agent_home / "bridge.json").write_text("{}", encoding="utf-8")
     env = {**os.environ, "ARENA_AGENT_HOME": str(agent_home),
-           "ARENA_TOKEN_FILE": str(agent_home / "token.txt")}
+           "ARENA_TOKEN_FILE": str(agent_home / "token.txt"), **(extra_env or {})}
     _pin_python3(env, tmp_path_factory.mktemp("pinned-python3"))
     proc = subprocess.Popen(
         argv, cwd=str(tmp_path_factory.mktemp("bridge-cwd")), env=env,
@@ -195,6 +194,26 @@ def bridge(tmp_path_factory):
         proc.wait(timeout=5)
         pytest.fail("bridge ignored SIGTERM for 30s and had to be SIGKILLed "
                     f"(rc={proc.returncode})")
+
+
+@pytest.fixture(scope="module")
+def bridge(tmp_path_factory):
+    """One live server process per module (pytest-randomly safe)."""
+    yield from _live_bridge(tmp_path_factory)
+
+
+@pytest.fixture(scope="module")
+def bridge_without_sdk(tmp_path_factory):
+    """A live server whose interpreter cannot import the MCP SDK (#790)."""
+    # A package named `mcp` that refuses to import, ahead of site-packages: the same failure as an
+    # interpreter where the SDK was never installed, on an environment that has it.
+    hidden = tmp_path_factory.mktemp("no-mcp-sdk")
+    (hidden / "mcp").mkdir()
+    (hidden / "mcp" / "__init__.py").write_text(
+        'raise ImportError("the MCP SDK is hidden from this bridge")\n', encoding="utf-8")
+    inherited = os.environ.get("PYTHONPATH")
+    path = f"{hidden}{os.pathsep}{inherited}" if inherited else str(hidden)
+    yield from _live_bridge(tmp_path_factory, {"PYTHONPATH": path})
 
 
 # ---------------------------------------------------------------- bootstrap

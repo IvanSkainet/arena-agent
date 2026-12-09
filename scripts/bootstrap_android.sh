@@ -53,8 +53,8 @@ esac
 say "Termux detected."
 
 # ------------------------------------------------------------- packages
-say "Installing python, cryptography, rust…"
-pkg install -y python python-cryptography rust >/dev/null 2>&1 \
+say "Installing python…"
+pkg install -y python >/dev/null 2>&1 \
     || die "pkg install failed. Run 'pkg update' first, then retry."
 
 # --------------------------------------------------------------- fetch
@@ -149,10 +149,10 @@ REQUIREMENTS="$BRIDGE_DIR/scripts/requirements-termux.txt"
 [ -f "$REQUIREMENTS" ] || die "release is missing $REQUIREMENTS"
 
 say "Installing pinned dependencies (hash-verified)…"
-if ! pip install --quiet --no-deps --require-hashes -r "$REQUIREMENTS"; then
+if ! pip install --quiet --require-hashes -r "$REQUIREMENTS"; then
     say "Wheels unavailable -- installing build tools and retrying."
     pkg install -y clang libffi openssl >/dev/null 2>&1 || true
-    pip install --quiet --no-deps --require-hashes -r "$REQUIREMENTS" \
+    pip install --quiet --require-hashes -r "$REQUIREMENTS" \
         || die "dependency install failed. If pip reported a HASH MISMATCH,
 do NOT work around it -- that is the check doing its job."
 fi
@@ -163,6 +163,44 @@ if [ -f "$OPTIONAL" ] \
     say "psutil: installed (richer metrics)"
 else
     say "psutil: unavailable on Android, continuing (metrics degrade)"
+fi
+
+# The MCP SDK goes in its own pip run too, after everything the bridge
+# cannot run without (#732, #790). It is optional: without it the bridge
+# starts and serves everything except /mcp, /sse and /messages, which
+# answer 503 and say what is missing.
+#
+# Two of its dependencies, pydantic-core and rpds-py, have no Android
+# wheel and are compiled on the phone. That needs Rust: 132 MB to
+# download and 621 MB on disk, measured on a POCO F7 Pro. ARENA_LITE=1
+# skips all of it.
+#
+# TMPDIR and CARGO_TARGET_DIR point under $HOME on purpose. With the
+# defaults the first build on that phone failed after 359 s with
+# "couldn't create a temp dir" under $PREFIX/tmp; under $HOME it took
+# 150 s.
+MCP_LOCK="$BRIDGE_DIR/scripts/requirements-termux-mcp.txt"
+install_mcp_sdk() {
+    [ -f "$MCP_LOCK" ] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
+    python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
+        || { say "MCP SDK: needs Python 3.11 or newer, this is $(python3 -V 2>&1)"; return 1; }
+    say "MCP SDK: installing Rust and building (several minutes the first time)…"
+    pkg install -y python-cryptography rust clang >/dev/null 2>&1 \
+        || { say "MCP SDK: pkg could not install python-cryptography, rust, clang"; return 1; }
+    local scratch="$HOME/.cache/arena-mcp-build"
+    mkdir -p "$scratch/tmp" "$scratch/cargo" || return 1
+    local status=0
+    TMPDIR="$scratch/tmp" CARGO_TARGET_DIR="$scratch/cargo" \
+        pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
+    rm -rf "$scratch"
+    return "$status"
+}
+if [ "${ARENA_LITE:-0}" = "1" ]; then
+    say "MCP SDK: skipped (ARENA_LITE=1); /mcp and /sse will answer 503, the rest of the bridge works"
+elif install_mcp_sdk; then
+    say "MCP SDK: installed and hash-verified"
+else
+    say "MCP SDK: not installed; /mcp and /sse will answer 503, the rest of the bridge works. Run this installer again to retry."
 fi
 
 # --------------------------------------------------------------- token
