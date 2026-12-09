@@ -1,3 +1,31 @@
+## v4.173.0 — unreleased
+
+### MCP on the official SDK, and the Python floor (#732, #766, #790)
+
+- **Behaviour change.** `/mcp`, `/sse` and `/messages` are served by the
+    official MCP Python SDK (the extra `mcp`, pinned to `mcp==2.3.0`)
+    behind the bridge's Bearer token; `GET /sse` needs the token now.
+    Streamable HTTP is stateless (no `Mcp-Session-Id`), the protocol
+    version is negotiated by the SDK, and `DELETE /mcp` answers `405`.
+- **Behaviour change.** The floor is Python 3.11: `requires-python` in
+    `pyproject.toml`, the CI matrix `3.11–3.14`, the installers' version
+    checks and the README badges. A Python 3.10 installation can no longer
+    update into this release (3.10 reached end of life on 1 October 2026).
+- The SDK is optional. Without it the four MCP routes answer `503` with
+    the JSON-RPC error `-32000`, whose `data.install` names the
+    conflict-aware install command and `data.conflicts` names another
+    tool's `mcp` when there is one; the bridge starts and serves
+    everything else. `ARENA_LITE=1` keeps the SDK out of an install.
+- Termux: the SDK installs from its own hash-pinned lock
+    `scripts/requirements-termux-mcp.txt` as an optional step (Python
+    3.11+, compiles two packages with Rust); a failed step or
+    `ARENA_LITE=1` leaves a working bridge without the SDK.
+- The SDK's answer codes: a body that nests too deeply is `400 -32700`,
+    a body over 50 MiB is `413 -32600`, a body that is not one JSON-RPC
+    message is `400 -32602` on `POST /mcp`, a notification sent with an
+    `id` is `-32601`, and an unusable `id` is `400 -32600` on `POST /mcp`
+    and `POST /messages` before anything runs.
+
 ## v4.172.0 — 2026-12-01
 
 ### Desktop: input an agent can time, and waiting on the host
