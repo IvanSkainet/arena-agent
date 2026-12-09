@@ -349,7 +349,7 @@ def python_stub(*, older: bool) -> str:
     return PYTHON_STUB.format(older=int(older), python=sys.executable)
 
 
-def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
+def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None, checker_exit=0):
     """Run the real installer in a fake Termux tree; return the finished process and the stub call log."""
     # `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
     prefix = tmp_path / "com.termux" / "files" / "usr"
@@ -378,7 +378,8 @@ def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env
     # test interpreter's installed distributions, which would make the result depend on the machine.
     (bridge_dir / "requirements.txt").write_text((ROOT / "requirements.txt").read_text(encoding="utf-8"), encoding="utf-8")
     (bridge_dir / "scripts" / "mcp_sdk_conflict.py").write_text(
-        "# simulated install: the step only needs the checker to pass\nraise SystemExit(0)\n", encoding="utf-8")
+        f"# simulated install: the checker answers {checker_exit} as the test tells it to\n"
+        f"raise SystemExit({checker_exit})\n", encoding="utf-8")
 
     env = dict(os.environ)
     env.pop("ARENA_LITE", None)
