@@ -14,7 +14,7 @@ One process · One port · REST + MCP + browser extension · Windows / Linux / m
 [![codecov](https://codecov.io/github/IvanSkainet/arena-agent/graph/badge.svg)](https://codecov.io/github/IvanSkainet/arena-agent)
 [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/IvanSkainet/arena-agent?utm_source=badge)
 [![Version](https://img.shields.io/github/v/release/IvanSkainet/arena-agent?color=blue&label=release)](https://github.com/IvanSkainet/arena-agent/releases/latest)
-[![Python](https://img.shields.io/badge/python-3.10%2B-green.svg)]()
+[![Python](https://img.shields.io/badge/python-3.11%2B-green.svg)]()
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -612,8 +612,7 @@ pytest -q tests/test_tunnels.py tests/test_zerotier.py tests/test_cloudflared.py
 ```
 
 The security-alert checker (`scripts/security_alerts_check.py`) needs Python 3.11+
-for `pyproject.toml` fix proofs; CI uses 3.12. On Python 3.10, requirements-file
-proofs still work, but TOML alerts remain blocking rather than being guessed fixed.
+for `pyproject.toml` fix proofs; CI uses 3.12.
 Runner event metadata is read only from `$RUNNER_TEMP/_github_workflow/event.json`
 or the container mount `/github/workflow/event.json`; arbitrary event-file paths
 and symlinks are rejected. `RUNNER_TEMP` must remain trusted runner configuration.

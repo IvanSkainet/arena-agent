@@ -15,11 +15,10 @@
 aiohttp==3.14.5
 mcp==2.3.0
 psutil==7.2.2
-# websockets 16.x, NOT 17.x: 17.0 requires Python >= 3.11, while this
-# package promises requires-python = ">=3.10" and CI keeps a 3.10
-# matrix cell to prove it. Raising that floor is a decision about who
-# can install the bridge, not a dependency bump -- so it does not
-# arrive as one. Enforced against the bot in .github/dependabot.yml
+# websockets 16.x, NOT 17.x: 17.0 requires Python >= 3.11. The floor
+# rose to 3.11 in #790, but a dependency bump is not part of a floor
+# change -- the 17.x move arrives as its own PR and its own CI run.
+# Enforced against the bot in .github/dependabot.yml
 # and checked by scripts/held_back_deps_ratchet.py.
 websockets==16.1.1
 requests==2.34.2

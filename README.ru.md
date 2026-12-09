@@ -14,7 +14,7 @@
 [![codecov](https://codecov.io/github/IvanSkainet/arena-agent/graph/badge.svg)](https://codecov.io/github/IvanSkainet/arena-agent)
 [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/IvanSkainet/arena-agent?utm_source=badge)
 [![Version](https://img.shields.io/github/v/release/IvanSkainet/arena-agent?color=blue&label=release)](https://github.com/IvanSkainet/arena-agent/releases/latest)
-[![Python](https://img.shields.io/badge/python-3.10%2B-green.svg)]()
+[![Python](https://img.shields.io/badge/python-3.11%2B-green.svg)]()
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -621,8 +621,6 @@ pytest -q tests/test_tunnels.py tests/test_zerotier.py tests/test_cloudflared.py
 
 Для доказательства исправлений в `pyproject.toml` скрипту
 `scripts/security_alerts_check.py` нужен Python 3.11+ (CI использует 3.12).
-На Python 3.10 проверка requirements-файлов работает, но TOML-находки остаются
-блокирующими: отсутствие парсера не считается доказательством исправления.
 Event metadata читается только из `$RUNNER_TEMP/_github_workflow/event.json`
 или контейнерного `/github/workflow/event.json`; произвольные пути и симлинки
 отклоняются. `RUNNER_TEMP` — доверенная конфигурация runner, не данные PR.

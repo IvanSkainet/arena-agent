@@ -77,11 +77,11 @@ if ($PYTHON) {
     $PY_VER = & $PYTHON -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
     Ok "Python: $PYTHON ($PY_VER)"
     $PY_MINOR = $PY_VER.Split('.')[1]
-    if ([int]$PY_MINOR -lt 10) {
-        Warn "Python $PY_VER found but 3.10+ recommended. Consider upgrading."
+    if ([int]$PY_MINOR -lt 11) {
+        Warn "Python $PY_VER found but 3.11+ recommended. Consider upgrading."
     }
 } else {
-    Err "Python not found. Install Python 3.10+ from https://python.org"
+    Err "Python not found. Install Python 3.11+ from https://python.org"
     Read-Host "Press Enter to exit"
     exit 1
 }

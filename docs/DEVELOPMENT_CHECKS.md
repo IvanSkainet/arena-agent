@@ -245,7 +245,7 @@ a parallel run as well, set `PLAYWRIGHT_BROWSERS_PATH` yourself; workers
 inherit it.
 
 With those fixes in place the chosen setting was run again on every Python the
-matrix uses (3.10-3.14) with four seeds on Windows and macOS and two on Linux:
+matrix uses (3.11-3.14) with four seeds on Windows and macOS and two on Linux:
 50 runs, 49 passed. Median seconds of the test step: Linux 180 (154-262),
 Windows 472 (380-611), macOS 308 (172-351).
 

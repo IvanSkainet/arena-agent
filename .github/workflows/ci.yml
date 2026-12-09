@@ -121,7 +121,7 @@ jobs:
         run: python3 scripts/action_runtime_ratchet.py
 
   # ----------------------------------------------------------------
-  # Test matrix: 5 Python versions on ubuntu-latest + windows-latest,
+  # Test matrix: 4 Python versions on ubuntu-latest + windows-latest,
   # plus one macOS smoke cell (3.12). The macOS cell keeps the
   # cross-platform promise alive even though the maintainer has no
   # macOS device locally.
@@ -141,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         # v4.68.0: re-enable the Windows runner. The 4 pre-existing
         # platform-specific failures fixed in v4.61.1
         # (mission-schedule bash probe, cp1251 decode, sound-device
@@ -152,10 +152,10 @@ jobs:
         # release.
         os: [ubuntu-latest, windows-latest]
         # v4.89.2: first macOS CI coverage. v4.93.0: macOS mirrors the full
-        # ubuntu/windows Python matrix (3.10-3.14). The per-platform coverage
+        # ubuntu/windows Python matrix (3.11-3.14). The per-platform coverage
         # gate below treats macOS like Windows (46% floor).
         #
-        # Which macOS cells run is decided by the change-scope job: all five
+        # Which macOS cells run is decided by the change-scope job: all four
         # on master, the oldest and newest Python on a pull request. The
         # reason (five concurrent macOS jobs on the plan, #565) and the list
         # live in .github/scripts/change_scope.py, where they are tested.

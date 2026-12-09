@@ -141,7 +141,7 @@ TIMEOUT_S = 60
 # Keep this list in step with the supported-Python matrix in ci.yml. A lock
 # accepted by the floor but rejected by a newer supported Termux Python is
 # still an unusable lock.
-SUPPORTED_PYTHON_VERSIONS = ("3.10", "3.11", "3.12", "3.13", "3.14")
+SUPPORTED_PYTHON_VERSIONS = ("3.11", "3.12", "3.13", "3.14")
 
 
 def _pypi_opener():

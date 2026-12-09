@@ -100,7 +100,7 @@ def test_a_pull_request_runs_the_oldest_and_newest_python_on_macos() -> None:
     module = _module()
     cells = json.loads(module.macos_cells("pull_request"))
     assert cells == [
-        {"os": "macos-latest", "python-version": "3.10"},
+        {"os": "macos-latest", "python-version": "3.11"},
         {"os": "macos-latest", "python-version": "3.14"},
     ]
 
@@ -110,7 +110,7 @@ def test_everything_but_a_pull_request_runs_every_python_on_macos(event: str) ->
     """Master keeps the full macOS matrix; an unknown event gets the full matrix too."""
     module = _module()
     cells = json.loads(module.macos_cells(event))
-    assert [cell["python-version"] for cell in cells] == ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    assert [cell["python-version"] for cell in cells] == ["3.11", "3.12", "3.13", "3.14"]
     assert {cell["os"] for cell in cells} == {"macos-latest"}
 
 

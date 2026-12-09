@@ -456,7 +456,7 @@ count at zero.
   header, then ALWAYS verify: `python scripts/check_ci_lock.py` (uv
   0.12.1 has dropped marker-guarded pins on cold caches) followed by a
   real `pip install --require-hashes -r requirements-ci.txt` in a
-  fresh venv on the OLDEST supported Python (3.10). No unpinned
+  fresh venv on the OLDEST supported Python (3.11). No unpinned
   `pip install` in workflows (Scorecard gate).
 - **No system-Python installs** on any machine that runs the bridge —
   isolated venvs only. Bridge connectivity: record ALL transports

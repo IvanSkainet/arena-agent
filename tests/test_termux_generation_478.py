@@ -302,12 +302,19 @@ def test_a_run_without_check_writes_the_sdk_lock_with_its_own_header(monkeypatch
 
 
 def test_the_sdk_lock_is_selected_for_python_311_and_newer(monkeypatch) -> None:
-    """A release that dropped Python 3.10 is usable for the SDK lock and not for the main one."""
+    """#790 put the floor on the SDK matrix: both selectors take 3.11, each still names its own."""
     release = {"urls": [_artifact("demo-2.0.tar.gz", "sdist", ">=3.11", "d")]}
     project = {"releases": {"2.0": [{"yanked": False}]}}
     monkeypatch.setattr(refresh, "_fetch", lambda url: release if url.endswith("/2.0/json") else project)
     assert refresh.collect("demo", refresh.MCP_PYTHON_VERSIONS) == ("2.0", ["d" * 64])
-    with pytest.raises(RuntimeError, match="3.10, 3.11"):
+    assert refresh.collect("demo") == ("2.0", ["d" * 64])
+
+    too_new = {"urls": [_artifact("demo-3.0.tar.gz", "sdist", ">=3.12", "e")]}
+    only_new = {"releases": {"3.0": [{"yanked": False}]}}
+    monkeypatch.setattr(refresh, "_fetch", lambda url: too_new if url.endswith("/3.0/json") else only_new)
+    with pytest.raises(RuntimeError, match="3.11, 3.12"):
+        refresh.collect("demo", refresh.MCP_PYTHON_VERSIONS)
+    with pytest.raises(RuntimeError, match="3.11, 3.12"):
         refresh.collect("demo")
 
 
