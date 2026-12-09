@@ -1,4 +1,4 @@
-"""Live: a bridge whose interpreter has no MCP SDK starts, serves REST and refuses MCP with the reason (#790).
+"""Live: a bridge whose interpreter has no MCP SDK, or another one, starts, serves REST and refuses MCP with the reason (#790).
 
 The MCP SDK is an extra. An install that updated itself from a release without it, or that was made with
 ``ARENA_LITE=1``, runs exactly this way, and it must stay reachable so that it can be repaired remotely.
@@ -28,7 +28,9 @@ def test_mcp_post_is_refused_with_503_and_says_what_to_install(bridge_without_sd
     assert status == 503
     assert body["error"]["code"] == -32000
     assert "MCP over HTTP is off" in body["error"]["message"]
-    assert body["error"]["data"]["install"].startswith("python -m pip install")
+    # `python -m pip install ...` everywhere except Termux, where it is the installer.
+    assert body["error"]["data"]["install"]
+    assert body["error"]["message"].endswith(body["error"]["data"]["install"])
 
 
 def test_the_legacy_sse_endpoints_are_refused_the_same_way(bridge_without_sdk):
@@ -52,3 +54,20 @@ def test_the_refused_bridge_keeps_answering(bridge_without_sdk):
     bridge_without_sdk.post_json("/mcp", RPC)
     status, _, _, _ = bridge_without_sdk.get("/health")
     assert status == 200
+
+
+def test_a_bridge_with_an_older_sdk_starts_and_serves_rest(bridge_with_older_sdk):
+    """Before the gate this process exited at import: `cannot import name 'ServerRequestContext'`."""
+    health, _, _, _ = bridge_with_older_sdk.get("/health")
+    version, body, _, _ = bridge_with_older_sdk.get("/v1/version")
+    assert (health, version) == (200, 200)
+    assert body["version"]
+
+
+def test_an_older_sdk_is_named_with_its_version_in_the_refusal(bridge_with_older_sdk):
+    """The operator is told which SDK is there, not that none is."""
+    status, body, _, _ = bridge_with_older_sdk.post_json("/mcp", RPC)
+    assert status == 503
+    assert "the installed MCP SDK 1.28.1 cannot be used" in body["error"]["message"]
+    assert body["error"]["data"]["found"] == "1.28.1"
+    assert body["error"]["data"]["reason"].startswith("ImportError")

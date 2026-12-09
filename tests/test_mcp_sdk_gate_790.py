@@ -104,13 +104,24 @@ def test_the_refusal_is_a_json_rpc_error_that_says_the_sdk_is_not_installed(no_s
     assert sdk_gate.SDK_REQUIREMENTS[0] in error["message"]
 
 
-def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None) -> None:
+def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """A client, or an agent reading the answer, can act on `data` without guessing."""
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: False)
     data = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]["data"]
     assert data["found"] is None
     assert data["needs"] == sdk_gate.SDK_REQUIREMENTS[0]
     assert all(pin in data["install"] for pin in sdk_gate.SDK_REQUIREMENTS)
     assert data["reason"].startswith("ModuleNotFoundError")
+
+
+def test_in_termux_the_refusal_names_the_installer_not_pip(no_sdk: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A plain `pip install` there has no Rust for two dependencies and checks no hashes; the installer does both."""
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: True)
+    error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
+    assert error["data"]["install"] == "bash scripts/install_termux.sh"
+    assert error["message"].endswith("bash scripts/install_termux.sh")
+    assert "pip install" not in error["message"]
+    assert (REPO / "scripts" / "install_termux.sh").is_file()
 
 
 def test_an_sdk_with_another_api_is_named_with_its_version(other_sdk: None) -> None:

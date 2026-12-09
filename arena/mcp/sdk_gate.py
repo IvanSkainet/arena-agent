@@ -11,12 +11,16 @@ from typing import Any
 
 from aiohttp import web
 
+from arena import hostplatform
 from arena.handler_context import McpHandlerContext
 from arena.web_utils import CORS_HEADERS
 
 # The same pins as the `mcp` extra in pyproject.toml and as requirements.txt; a test holds them together.
 SDK_REQUIREMENTS = ("mcp==2.3.0", "python-multipart>=0.0.32")
 INSTALL_COMMAND = "python -m pip install " + " ".join(f'"{pin}"' for pin in SDK_REQUIREMENTS)
+# In Termux a plain `pip install` of the SDK has no Rust to compile two dependencies with and checks no hashes;
+# the installer does both.
+TERMUX_INSTALL_COMMAND = "bash scripts/install_termux.sh"
 SDK_MODULE = "arena.mcp.sdk_server"
 
 Serve = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -30,13 +34,19 @@ def installed_sdk_version() -> str | None:
         return None
 
 
+def install_command() -> str:
+    """The command that installs the SDK on this host."""
+    return TERMUX_INSTALL_COMMAND if hostplatform.is_termux() else INSTALL_COMMAND
+
+
 def unavailable(exc: BaseException) -> dict[str, Any]:
     """The JSON-RPC refusal for a bridge whose interpreter cannot load the SDK."""
     found = installed_sdk_version()
+    install = install_command()
     what = "the MCP SDK is not installed" if found is None else f"the installed MCP SDK {found} cannot be used"
     message = (f"MCP over HTTP is off: {what}. This bridge needs {SDK_REQUIREMENTS[0]}. Install it into the "
-               f"interpreter that runs the bridge, then restart the bridge: {INSTALL_COMMAND}")
-    data = {"needs": SDK_REQUIREMENTS[0], "found": found, "reason": f"{type(exc).__name__}: {exc}", "install": INSTALL_COMMAND}
+               f"interpreter that runs the bridge, then restart the bridge: {install}")
+    data = {"needs": SDK_REQUIREMENTS[0], "found": found, "reason": f"{type(exc).__name__}: {exc}", "install": install}
     return {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": message, "data": data}}
 
 

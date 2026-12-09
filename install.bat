@@ -140,12 +140,34 @@ echo.
 echo [2/6] Installing Python dependencies...
 set "REQ_FILE=!BRIDGE_DIR!\requirements.txt"
 if not exist "!REQ_FILE!" set "REQ_FILE="
-REM ARENA_LITE=1: the core packages only. The MCP SDK is not installed, so MCP over HTTP
-REM (/mcp, /sse, /messages) answers 503 until "pip install -r requirements.txt" is run.
-if "%ARENA_LITE%"=="1" (
-    echo       ARENA_LITE=1: installing the core packages only; MCP over HTTP stays off until the SDK is installed
-    set "REQ_FILE="
+REM >>> requirements selection (tests/test_installers_lite_790.py runs this block)
+REM The MCP SDK goes into the interpreter that runs the bridge. When another tool there needs a
+REM different "mcp", pip would replace it and that tool would stop working, so the SDK is left out.
+set "SDK_CONFLICT="
+if defined REQ_FILE if not "!ARENA_LITE!"=="1" if exist "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" (
+    !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" "!REQ_FILE!"
+    if errorlevel 3 if not errorlevel 4 set "SDK_CONFLICT=1"
 )
+if defined SDK_CONFLICT (
+    echo       [WARN] The MCP SDK is NOT installed: the tool named above needs another version of it,
+    echo       and installing it into this Python would break that tool. MCP over HTTP ^(/mcp, /sse,
+    echo       /messages^) will answer 503; the rest of the bridge works. To have both, run the bridge
+    echo       from its own virtual environment.
+    set "ARENA_LITE=1"
+)
+REM ARENA_LITE=1: every line of requirements.txt except the two of the MCP SDK, so the version
+REM floors of the core packages still apply. MCP over HTTP answers 503 until
+REM "pip install -r requirements.txt" is run.
+set "LITE_REQ="
+if "!ARENA_LITE!"=="1" (
+    echo       ARENA_LITE=1: installing the core packages only; MCP over HTTP stays off until the SDK is installed
+    if defined REQ_FILE (
+        set "LITE_REQ=!TEMP!\arena-requirements-lite-!RANDOM!.txt"
+        findstr /v /b /i /c:"mcp==" /c:"python-multipart" "!REQ_FILE!" > "!LITE_REQ!"
+        set "REQ_FILE=!LITE_REQ!"
+    )
+)
+REM <<< requirements selection
 
 set "DEPS_OK="
 
@@ -209,6 +231,7 @@ if errorlevel 1 (
     echo         "!BRIDGE_DIR!\.venv\Scripts\python.exe" -m pip install -r "!REQ_FILE!"
     goto :end
 )
+if defined LITE_REQ del /q "!LITE_REQ!" >nul 2>&1
 echo       Done. (via: %DEPS_OK%)
 
 REM ============================================================

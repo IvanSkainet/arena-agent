@@ -216,6 +216,23 @@ def bridge_without_sdk(tmp_path_factory):
     yield from _live_bridge(tmp_path_factory, {"PYTHONPATH": path})
 
 
+@pytest.fixture(scope="module")
+def bridge_with_older_sdk(tmp_path_factory):
+    """A live server whose interpreter has an MCP SDK with another API, as one that another tool pinned (#790)."""
+    # An `mcp` that imports and has none of the names the bridge needs, with the metadata of release 1.28.1:
+    # what the bridge met on a Windows host where serena-agent requires mcp==1.28.1.
+    older = tmp_path_factory.mktemp("older-mcp-sdk")
+    (older / "mcp" / "server").mkdir(parents=True)
+    (older / "mcp" / "__init__.py").write_text("", encoding="utf-8")
+    (older / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
+    (older / "mcp-1.28.1.dist-info").mkdir()
+    (older / "mcp-1.28.1.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: mcp\nVersion: 1.28.1\n", encoding="utf-8")
+    inherited = os.environ.get("PYTHONPATH")
+    path = f"{older}{os.pathsep}{inherited}" if inherited else str(older)
+    yield from _live_bridge(tmp_path_factory, {"PYTHONPATH": path})
+
+
 # ---------------------------------------------------------------- bootstrap
 
 def test_health_endpoint_is_public_and_reports_version(bridge):
