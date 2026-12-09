@@ -39,12 +39,14 @@ def installed_sdk_version() -> str | None:
 
 def install_command() -> str:
     """The command that installs the SDK on this host; it installs nothing when that would break another tool."""
-    scripts = Path(sdk_conflict.__file__).resolve().parents[1] / "scripts"
+    bridge = Path(sdk_conflict.__file__).resolve().parents[1]
+    scripts = bridge / "scripts"
     if hostplatform.is_termux():
-        # Absolute: the bridge directory is wherever the install put it, and the agent that reads the
-        # refusal runs from wherever it is.
+        # Absolute: the script is wherever the install put it, and the agent that reads the refusal runs
+        # from wherever it is. The checkout travels too — the installer's own default is $HOME/arena-bridge,
+        # which is not where a custom install lives.
         termux = scripts / "install_termux.sh"
-        return f'bash "{termux}"' if termux.is_file() else TERMUX_INSTALL_COMMAND
+        return f'ARENA_BRIDGE_DIR="{bridge}" bash "{termux}"' if termux.is_file() else TERMUX_INSTALL_COMMAND
     # The interpreter by its path: `python` on PATH is often another one (`py -3.14`, a venv). The script when
     # the install has it, because `-m arena.sdk_conflict` only finds the package from the install directory.
     script = scripts / "mcp_sdk_conflict.py"

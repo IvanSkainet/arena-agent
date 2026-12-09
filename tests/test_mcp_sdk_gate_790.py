@@ -161,8 +161,9 @@ def test_in_termux_the_refusal_names_the_installer_not_pip(no_sdk: None, monkeyp
     monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: True)
     error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
     installer = REPO / "scripts" / "install_termux.sh"
-    assert error["data"]["install"] == f'bash "{installer}"'
-    assert error["message"].endswith(f'bash "{installer}"')
+    expected = f'ARENA_BRIDGE_DIR="{REPO}" bash "{installer}"'
+    assert error["data"]["install"] == expected
+    assert error["message"].endswith(expected)
     assert "pip install" not in error["message"]
     assert installer.is_file()
 

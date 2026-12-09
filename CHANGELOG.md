@@ -18,7 +18,8 @@
     conflict-aware install command and `data.conflicts` names another
     tool's `mcp` when there is one; the bridge starts and serves
     everything else. `ARENA_LITE=1` skips the SDK installation step; an SDK
-    that is already in the interpreter stays and keeps working.
+    that is already in the interpreter the bridge runs keeps working — a
+    fresh virtual environment the install creates for the bridge has none.
 - Termux: the SDK installs from its own hash-pinned lock
     `scripts/requirements-termux-mcp.txt` as an optional step (Python
     3.11+, compiles two packages with Rust); a failed step or

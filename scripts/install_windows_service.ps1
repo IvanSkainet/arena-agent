@@ -68,7 +68,10 @@ $pythonCandidates = @(
     "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe"
 )
 foreach ($p in $pythonCandidates) {
-    if (Test-Path $p) { $PYTHON = $p; break }
+    if (-not (Test-Path $p)) { continue }
+    $minor = & $p -c "import sys; print(sys.version_info.minor)" 2>$null
+    # An old interpreter in a known directory must not hide a supported one on PATH.
+    if ([int]$minor -ge 11) { $PYTHON = $p; break }
 }
 if (-not $PYTHON) {
     $PYTHON = (Get-Command python -ErrorAction SilentlyContinue).Source

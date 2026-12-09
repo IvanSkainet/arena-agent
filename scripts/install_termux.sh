@@ -146,9 +146,15 @@ install_mcp_sdk() {
         || { say "MCP SDK: needs Python 3.11 or newer, this is $(python3 -V 2>&1)"; return 1; }
     # The desktop installers refuse to replace another tool's SDK; this one must too (#790 review).
     # Report mode exits non-zero when something here needs a different `mcp`, and prints what.
+    local conflict_tool="$BRIDGE_DIR/scripts/mcp_sdk_conflict.py"
+    if [ ! -f "$conflict_tool" ] || [ ! -f "$BRIDGE_DIR/requirements.txt" ]; then
+        say "MCP SDK: cannot check for conflicts; missing:"
+        [ -f "$conflict_tool" ] || say "  $conflict_tool"
+        [ -f "$BRIDGE_DIR/requirements.txt" ] || say "  $BRIDGE_DIR/requirements.txt"
+        return 1
+    fi
     local report
-    if [ -f "$BRIDGE_DIR/scripts/mcp_sdk_conflict.py" ] \
-       && ! report=$(cd "$BRIDGE_DIR" && python3 scripts/mcp_sdk_conflict.py 2>&1); then
+    if ! report=$(cd "$BRIDGE_DIR" && python3 scripts/mcp_sdk_conflict.py 2>&1); then
         say "MCP SDK: not installed; another tool in this Python needs a different mcp:"
         printf '%s\n' "$report"
         say "MCP SDK: give the bridge an interpreter of its own (a venv) or remove that tool, then run this again."

@@ -373,6 +373,9 @@ def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env
     (bridge_dir / "scripts").mkdir()
     for lock in locks:
         shutil.copy2(ROOT / "scripts" / lock, bridge_dir / "scripts" / lock)
+    # A release ships the conflict checker and the pin file it reads; the SDK step fails closed without them.
+    shutil.copy2(ROOT / "requirements.txt", bridge_dir / "requirements.txt")
+    shutil.copy2(ROOT / "scripts" / "mcp_sdk_conflict.py", bridge_dir / "scripts" / "mcp_sdk_conflict.py")
 
     env = dict(os.environ)
     env.pop("ARENA_LITE", None)
