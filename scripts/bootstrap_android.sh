@@ -184,6 +184,16 @@ install_mcp_sdk() {
     [[ -f "$MCP_LOCK" ]] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
     python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
         || { say "MCP SDK: needs Python 3.11 or newer, this is $(python3 -V 2>&1)"; return 1; }
+    # The desktop installers refuse to replace another tool's SDK; this one must too (#790 review).
+    # Report mode exits non-zero when something here needs a different `mcp`, and prints what.
+    local report
+    if [ -f "$BRIDGE_DIR/scripts/mcp_sdk_conflict.py" ] \
+       && ! report=$(cd "$BRIDGE_DIR" && python3 scripts/mcp_sdk_conflict.py 2>&1); then
+        say "MCP SDK: not installed; another tool in this Python needs a different mcp:"
+        printf '%s\n' "$report"
+        say "MCP SDK: give the bridge an interpreter of its own (a venv) or remove that tool, then run this again."
+        return 1
+    fi
     say "MCP SDK: installing Rust and building (several minutes the first time)…"
     pkg install -y python-cryptography rust clang >/dev/null 2>&1 \
         || { say "MCP SDK: pkg could not install python-cryptography, rust, clang"; return 1; }

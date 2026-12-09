@@ -52,13 +52,22 @@ if not defined PYTHON if not errorlevel 1 set "PYTHON=py"
 if not defined PYTHON (
     echo.
     echo  [ERROR] Python not found^^!
-    echo  Install Python 3.10+ and add to PATH.
+    echo  Install Python 3.11+ and add to PATH.
     echo  Download: https://www.python.org/downloads/
     echo  Check "Add Python to PATH" during install.
     echo.
     goto :end
 )
 for /f "delims=" %%v in ('!PYTHON! --version 2^>^&1') do echo       %%v found
+
+!PYTHON! -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo  [ERROR] This release needs Python 3.11+.
+    echo  Install Python 3.11+ from https://www.python.org/downloads/ and add to PATH.
+    echo.
+    goto :end
+)
 
 REM --- Read version via helper ---
 set "VERSION=unknown"

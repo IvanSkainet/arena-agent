@@ -84,10 +84,16 @@ def _excluded(distribution: Any, version: str, installed: str | None) -> set[str
     found = set()
     for text in distribution.requires or ():
         requirement = _on_sdk(requirement_class, text)
-        if requirement is None or requirement.specifier.contains(version, prereleases=True):
+        if requirement is None:
+            continue
+        # A direct-URL requirement (`mcp @ https://...whl`) has an empty specifier, which contains every
+        # version: with the URL in the check an incompatible wheel would pass as compatible. Treat an
+        # active URL requirement as a conflict; nothing here resolves the URL to a version.
+        if requirement.url is None and requirement.specifier.contains(version, prereleases=True):
             continue
         if _in_force(requirement, extras, installed):
-            found.add(f"{distribution.metadata['Name']} {distribution.version} requires {requirement.name}{requirement.specifier}")
+            target = str(requirement) if requirement.url else f"{requirement.name}{requirement.specifier}"
+            found.add(f"{distribution.metadata['Name']} {distribution.version} requires {target}")
     return found
 
 
@@ -139,6 +145,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["--install"]:
         return install(arguments[1:])
+    if arguments:
+        # A misspelled option is not report mode: exiting 0 there would say the check ran when nothing ran.
+        print('Unknown arguments. Usage: mcp_sdk_conflict.py --install "mcp==<version>" [<requirement> ...]')
+        return USAGE
     return report()
 
 

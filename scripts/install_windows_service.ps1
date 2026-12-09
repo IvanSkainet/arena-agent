@@ -78,7 +78,9 @@ if ($PYTHON) {
     Ok "Python: $PYTHON ($PY_VER)"
     $PY_MINOR = $PY_VER.Split('.')[1]
     if ([int]$PY_MINOR -lt 11) {
-        Warn "Python $PY_VER found but 3.11+ recommended. Consider upgrading."
+        Err "Python $PY_VER is unsupported. Install Python 3.11+ from https://python.org"
+        Read-Host "Press Enter to exit"
+        exit 1
     }
 } else {
     Err "Python not found. Install Python 3.11+ from https://python.org"

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.metadata
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -20,7 +21,8 @@ from arena.web_utils import CORS_HEADERS
 # The same pins as the `mcp` extra in pyproject.toml and as requirements.txt; a test holds them together.
 SDK_REQUIREMENTS = ("mcp==2.3.0", "python-multipart>=0.0.32")
 # In Termux a plain `pip install` of the SDK has no Rust to compile two dependencies with and checks no hashes;
-# the installer does both.
+# the installer does both. `install_command` names it by its absolute path so the command runs from any directory;
+# this relative form stays as the fallback when the script is not where the package says it is.
 TERMUX_INSTALL_COMMAND = "bash scripts/install_termux.sh"
 SDK_MODULE = "arena.mcp.sdk_server"
 
@@ -37,14 +39,21 @@ def installed_sdk_version() -> str | None:
 
 def install_command() -> str:
     """The command that installs the SDK on this host; it installs nothing when that would break another tool."""
+    scripts = Path(sdk_conflict.__file__).resolve().parents[1] / "scripts"
     if hostplatform.is_termux():
-        return TERMUX_INSTALL_COMMAND
+        # Absolute: the bridge directory is wherever the install put it, and the agent that reads the
+        # refusal runs from wherever it is.
+        termux = scripts / "install_termux.sh"
+        return f'bash "{termux}"' if termux.is_file() else TERMUX_INSTALL_COMMAND
     # The interpreter by its path: `python` on PATH is often another one (`py -3.14`, a venv). The script when
     # the install has it, because `-m arena.sdk_conflict` only finds the package from the install directory.
-    script = Path(sdk_conflict.__file__).resolve().parents[1] / "scripts" / "mcp_sdk_conflict.py"
+    script = scripts / "mcp_sdk_conflict.py"
     how = f'"{script}"' if script.is_file() else "-m arena.sdk_conflict"
     pins = " ".join(f'"{pin}"' for pin in SDK_REQUIREMENTS)
-    return f'"{sys.executable}" {how} --install {pins}'
+    # PowerShell reads a leading quoted word as an expression, not a command; `&` calls it. cmd.exe takes
+    # `&` as a separator with an empty left side, so the same line runs there.
+    lead = "& " if os.name == "nt" else ""
+    return f'{lead}"{sys.executable}" {how} --install {pins}'
 
 
 def unavailable(exc: BaseException) -> dict[str, Any]:
@@ -80,8 +89,9 @@ class SdkGate:
             # In a thread: importing the SDK and pydantic takes about half a second, and the loop must keep answering.
             module = await asyncio.get_running_loop().run_in_executor(None, importlib.import_module, SDK_MODULE)
             return module.SdkMcp(self._ctx), None
-        except (ImportError, AttributeError, TypeError) as exc:
-            # In a thread as well: it reads the metadata of every installed distribution.
+        except Exception as exc:  # Every failure of an optional SDK is the refusal, not a 500. Cancellation is
+            # a BaseException and still propagates; in a thread as well: `unavailable` reads the metadata of
+            # every installed distribution.
             refusal = await asyncio.get_running_loop().run_in_executor(None, unavailable, exc)
             self._ctx.log_error("[MCP] %s (%s)", refusal["error"]["message"], refusal["error"]["data"]["reason"])
             return None, refusal

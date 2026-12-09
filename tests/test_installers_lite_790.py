@@ -267,11 +267,11 @@ def test_the_helper_reads_the_pin_that_the_bridge_needs() -> None:
 def test_the_helper_cannot_block_an_install_by_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing file and a file without the pin both answer 0: only a named conflict is 3."""
     monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", tmp_path / "absent.txt")
-    assert sdk_conflict.main() == 0
+    assert sdk_conflict.main([]) == 0
     without_pin = tmp_path / "requirements.txt"
     without_pin.write_text("aiohttp>=3.14.4\n", encoding="utf-8")
     monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", without_pin)
-    assert sdk_conflict.main() == 0
+    assert sdk_conflict.main([]) == 0
     assert sdk_conflict.CONFLICT == 3
 
 
@@ -318,6 +318,14 @@ def test_install_with_no_pins_says_how_to_call_it_and_runs_no_pip(monkeypatch: p
     assert sdk_conflict.main(["--install"]) == sdk_conflict.USAGE
     assert ran == []
     assert "Usage: mcp_sdk_conflict.py --install" in capsys.readouterr().out
+
+
+def test_an_unknown_argument_is_not_report_mode(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A misspelled option exits with the usage and runs nothing: report mode would claim the check ran."""
+    ran = _installing(monkeypatch, [])
+    assert sdk_conflict.main(["--instal"]) == sdk_conflict.USAGE
+    assert ran == []
+    assert "Unknown arguments. Usage: mcp_sdk_conflict.py --install" in capsys.readouterr().out
 
 
 def _wheels(directory: Path) -> None:

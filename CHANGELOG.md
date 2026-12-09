@@ -10,12 +10,15 @@
 - **Behaviour change.** The floor is Python 3.11: `requires-python` in
     `pyproject.toml`, the CI matrix `3.11–3.14`, the installers' version
     checks and the README badges. A Python 3.10 installation can no longer
-    update into this release (3.10 reached end of life on 1 October 2026).
+    update into this release (3.10 reached end of life on 1 October 2026). The
+    auto-updater does not check `requires-python`: bring the installation's
+    interpreter to 3.11 before updating it.
 - The SDK is optional. Without it the four MCP routes answer `503` with
     the JSON-RPC error `-32000`, whose `data.install` names the
     conflict-aware install command and `data.conflicts` names another
     tool's `mcp` when there is one; the bridge starts and serves
-    everything else. `ARENA_LITE=1` keeps the SDK out of an install.
+    everything else. `ARENA_LITE=1` skips the SDK installation step; an SDK
+    that is already in the interpreter stays and keeps working.
 - Termux: the SDK installs from its own hash-pinned lock
     `scripts/requirements-termux-mcp.txt` as an optional step (Python
     3.11+, compiles two packages with Rust); a failed step or

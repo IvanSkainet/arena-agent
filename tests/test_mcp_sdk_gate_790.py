@@ -126,14 +126,16 @@ def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None, n
 def test_the_command_names_the_interpreter_of_the_bridge_and_the_script_that_checks_first(nothing_objects: None) -> None:
     """`python` on PATH is often another interpreter, and a bare `pip install` would replace another tool's SDK."""
     script = REPO / "scripts" / "mcp_sdk_conflict.py"
-    assert sdk_gate.install_command().startswith(f'"{sys.executable}" "{script}" --install "')
+    lead = "& " if os.name == "nt" else ""
+    assert sdk_gate.install_command().startswith(f'{lead}"{sys.executable}" "{script}" --install "')
     assert script.is_file()
 
 
 def test_an_install_without_the_scripts_directory_runs_the_module(nothing_objects: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A wheel has no `scripts/`; the same code is reachable as a module there."""
     monkeypatch.setattr(sdk_gate.sdk_conflict, "__file__", str(tmp_path / "site" / "arena" / "sdk_conflict.py"))
-    assert sdk_gate.install_command().startswith(f'"{sys.executable}" -m arena.sdk_conflict --install "')
+    lead = "& " if os.name == "nt" else ""
+    assert sdk_gate.install_command().startswith(f'{lead}"{sys.executable}" -m arena.sdk_conflict --install "')
 
 
 def test_a_tool_that_needs_another_sdk_is_named_and_the_refusal_does_not_say_to_install_over_it(
@@ -155,10 +157,11 @@ def test_in_termux_the_refusal_names_the_installer_not_pip(no_sdk: None, monkeyp
     """A plain `pip install` there has no Rust for two dependencies and checks no hashes; the installer does both."""
     monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: True)
     error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
-    assert error["data"]["install"] == "bash scripts/install_termux.sh"
-    assert error["message"].endswith("bash scripts/install_termux.sh")
+    installer = REPO / "scripts" / "install_termux.sh"
+    assert error["data"]["install"] == f'bash "{installer}"'
+    assert error["message"].endswith(f'bash "{installer}"')
     assert "pip install" not in error["message"]
-    assert (REPO / "scripts" / "install_termux.sh").is_file()
+    assert installer.is_file()
 
 
 def test_an_sdk_with_another_api_is_named_with_its_version(other_sdk: None) -> None:

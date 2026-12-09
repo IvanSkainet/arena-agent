@@ -243,14 +243,18 @@ done
 
 # --- Step 2: Check Python ---
 PY=""
-for cand in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
+for cand in python3.14 python3.13 python3.12 python3.11 python3 python; do
     if command -v "$cand" >/dev/null 2>&1; then PY="$(command -v "$cand")"; break; fi
 done
 if [ -z "$PY" ]; then
-    err "Python 3.10+ not found. Install it first."
+    err "Python 3.11+ not found. Install it first."
     exit 1
 fi
 PYVER=$("$PY" --version 2>&1 | cut -d' ' -f2)
+if ! "$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    err "Python $PYVER found, but this release needs 3.11+. Install Python 3.11+ and run this again."
+    exit 1
+fi
 ok "Python $PYVER found"
 
 # --- Step 3: Install dependencies (cross-platform, PEP 668 aware) ---
