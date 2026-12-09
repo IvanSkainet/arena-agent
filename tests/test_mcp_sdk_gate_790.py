@@ -104,14 +104,51 @@ def test_the_refusal_is_a_json_rpc_error_that_says_the_sdk_is_not_installed(no_s
     assert sdk_gate.SDK_REQUIREMENTS[0] in error["message"]
 
 
-def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A client, or an agent reading the answer, can act on `data` without guessing."""
+@pytest.fixture(name="nothing_objects")
+def _nothing_objects(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The owner's own Python can hold a tool that needs another SDK; these tests describe one that does not.
     monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: False)
-    data = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]["data"]
+    monkeypatch.setattr(sdk_gate.sdk_conflict, "conflicts", lambda version: [])
+
+
+def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None, nothing_objects: None) -> None:
+    """A client, or an agent reading the answer, can act on `data` without guessing."""
+    error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
+    data = error["data"]
     assert data["found"] is None
     assert data["needs"] == sdk_gate.SDK_REQUIREMENTS[0]
-    assert all(pin in data["install"] for pin in sdk_gate.SDK_REQUIREMENTS)
+    assert all(f'"{pin}"' in data["install"] for pin in sdk_gate.SDK_REQUIREMENTS)
     assert data["reason"].startswith("ModuleNotFoundError")
+    assert data["conflicts"] == []
+    assert "Run this command, then restart the bridge: " in error["message"]
+
+
+def test_the_command_names_the_interpreter_of_the_bridge_and_the_script_that_checks_first(nothing_objects: None) -> None:
+    """`python` on PATH is often another interpreter, and a bare `pip install` would replace another tool's SDK."""
+    script = REPO / "scripts" / "mcp_sdk_conflict.py"
+    assert sdk_gate.install_command().startswith(f'"{sys.executable}" "{script}" --install "')
+    assert script.is_file()
+
+
+def test_an_install_without_the_scripts_directory_runs_the_module(nothing_objects: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A wheel has no `scripts/`; the same code is reachable as a module there."""
+    monkeypatch.setattr(sdk_gate.sdk_conflict, "__file__", str(tmp_path / "site" / "arena" / "sdk_conflict.py"))
+    assert sdk_gate.install_command().startswith(f'"{sys.executable}" -m arena.sdk_conflict --install "')
+
+
+def test_a_tool_that_needs_another_sdk_is_named_and_the_refusal_does_not_say_to_install_over_it(
+    no_sdk: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On such a host the repair is an interpreter for the bridge alone, and the answer has to say so."""
+    held_by = ["other-tool 1.0 requires mcp==1.28.1"]
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: False)
+    monkeypatch.setattr(sdk_gate.sdk_conflict, "conflicts", lambda version: held_by if version == "2.3.0" else [])
+    error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
+    assert error["data"]["conflicts"] == held_by
+    assert held_by[0] in error["message"]
+    assert "would break that tool" in error["message"]
+    assert "then restart the bridge" not in error["message"]
+    assert error["message"].endswith(error["data"]["install"])
 
 
 def test_in_termux_the_refusal_names_the_installer_not_pip(no_sdk: None, monkeypatch: pytest.MonkeyPatch) -> None:

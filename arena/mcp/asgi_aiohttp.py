@@ -26,7 +26,7 @@ def _scope(request: web.Request) -> dict[str, Any]:
         "raw_path": request.raw_path.split("?")[0].encode("latin-1"),
         "query_string": request.rel_url.raw_query_string.encode("latin-1"),
         "root_path": "",
-        "headers": [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in request.headers.items()],
+        "headers": [(name.lower(), value) for name, value in request.raw_headers],
         "client": tuple(peer[:2]) if peer else None,
         "server": tuple(sock[:2]) if sock else None,
         "state": {},

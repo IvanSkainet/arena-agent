@@ -263,8 +263,9 @@ fi
 # >>> requirements selection (tests/test_installers_lite_790.py runs this block)
 # The MCP SDK goes into the interpreter that runs the bridge. When another tool there needs a different
 # `mcp`, pip would replace it and that tool would stop working, so the SDK is left out instead.
+FULL_REQ="$REQ_FILE"
+SDK_CONFLICT_RC=0
 if [[ -n "$REQ_FILE" && "${ARENA_LITE:-0}" != "1" && -f "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" ]]; then
-    SDK_CONFLICT_RC=0
     SDK_CONFLICT="$("$PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" 2>/dev/null)" || SDK_CONFLICT_RC=$?
     if [[ "$SDK_CONFLICT_RC" -eq 3 ]]; then
         warn "The MCP SDK is NOT installed: this Python has a tool that needs another version of it:"
@@ -326,6 +327,15 @@ if [ -z "$DEPS_OK" ]; then
         err "venv was created but no python found under $VENV_DIR"
         exit 1
     fi
+    # >>> venv requirements (tests/test_installers_lite_790.py runs this block)
+    # The SDK was left out because of a tool in the first Python. The project venv is another interpreter:
+    # when that tool is not in it, it gets the whole file. SDK_CONFLICT_RC is 3 only when the installer
+    # itself chose lite, so an ARENA_LITE=1 given by the owner stays in force.
+    if [[ "$SDK_CONFLICT_RC" -eq 3 && -n "$FULL_REQ" ]] && "$VENV_PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" >/dev/null 2>&1; then
+        info "The project venv does not have that tool: the MCP SDK is installed into it after all"
+        REQ_FILE="$FULL_REQ"
+    fi
+    # <<< venv requirements
     if [ -n "$REQ_FILE" ]; then
         "$VENV_PY" -m pip install --quiet -r "$REQ_FILE" 2>&1 | tail -3 || { err "venv pip install failed"; exit 1; }
     else

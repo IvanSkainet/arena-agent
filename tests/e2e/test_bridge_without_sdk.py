@@ -28,7 +28,7 @@ def test_mcp_post_is_refused_with_503_and_says_what_to_install(bridge_without_sd
     assert status == 503
     assert body["error"]["code"] == -32000
     assert "MCP over HTTP is off" in body["error"]["message"]
-    # `python -m pip install ...` everywhere except Termux, where it is the installer.
+    # The interpreter of the bridge running `scripts/mcp_sdk_conflict.py --install ...`; in Termux, the installer.
     assert body["error"]["data"]["install"]
     assert body["error"]["message"].endswith(body["error"]["data"]["install"])
 

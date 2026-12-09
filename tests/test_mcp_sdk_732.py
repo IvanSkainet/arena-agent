@@ -156,6 +156,19 @@ def test_recursion_while_parsing_is_a_parse_error(monkeypatch: pytest.MonkeyPatc
     assert sdk_server._refused(b"[]", require_method=True)["error"]["code"] == -32700
 
 
+@pytest.mark.parametrize("value", ["\u20ac", "caf\u00e9"])
+def test_a_header_that_is_not_ascii_does_not_break_the_request(value: str) -> None:
+    usable = {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}
+
+    # aiohttp gives header values decoded as UTF-8; the adapter must hand the SDK the bytes that came.
+    async def scenario(client: ClientSession) -> None:
+        async with client.post("/mcp", json=usable, headers={**AUTH, "X-Note": value}) as r:
+            assert r.status == 200
+            assert _body(await r.text())["id"] == 9
+
+    _run(scenario)
+
+
 def test_a_body_that_is_not_json_is_left_to_the_sdk_which_answers_a_parse_error() -> None:
     usable = {"jsonrpc": "2.0", "id": 8, "method": "tools/list"}
 

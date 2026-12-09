@@ -4,15 +4,19 @@
 # different `mcp` (serena-agent 1.6.1 requires mcp==1.28.1) is not given the bridge's pin over it.
 from __future__ import annotations
 
+import functools
+import importlib.util
 import os
 import re
 import subprocess  # nosec B404 -- fixed argv built below, never a shell string
 import sys
 import types
+import zipfile
 from pathlib import Path
 
 import pytest
 
+from arena import sdk_conflict
 from arena.mcp import sdk_gate
 from tests.test_install_termux import _bash_actually_runs as bash_actually_runs
 
@@ -21,14 +25,11 @@ REQUIREMENTS = REPO / "requirements.txt"
 HELPER = REPO / "scripts" / "mcp_sdk_conflict.py"
 SDK_NAMES = {re.split(r"[=<>~!]", pin)[0] for pin in sdk_gate.SDK_REQUIREMENTS}
 
-sys.path.insert(0, str(REPO / "scripts"))
-import mcp_sdk_conflict  # noqa: E402
 
-
-def _block(installer: str) -> str:
-    """The lines of an installer between the two `requirements selection` marks."""
+def _block(installer: str, mark: str = "requirements selection") -> str:
+    """The lines of an installer between the two marks of that name."""
     text = (REPO / installer).read_text(encoding="utf-8")
-    return text.split(">>> requirements selection", 1)[1].split("\n", 1)[1].split("<<< requirements selection", 1)[0].rsplit("\n", 1)[0]
+    return text.split(f">>> {mark}", 1)[1].split("\n", 1)[1].split(f"<<< {mark}", 1)[0].rsplit("\n", 1)[0]
 
 
 def _names(lines: list[str]) -> list[str]:
@@ -48,7 +49,9 @@ def _tree(tmp_path: Path, *, conflicting: str | None = None) -> tuple[Path, dict
     root = tmp_path / "bridge"
     (root / "scripts").mkdir(parents=True)
     (root / "requirements.txt").write_text(REQUIREMENTS.read_text(encoding="utf-8"), encoding="utf-8")
-    (root / "scripts" / "mcp_sdk_conflict.py").write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "arena").mkdir()
+    for name in ("scripts/mcp_sdk_conflict.py", "arena/__init__.py", "arena/sdk_conflict.py"):
+        (root / name).write_text((REPO / name).read_text(encoding="utf-8"), encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key not in ("ARENA_LITE", "PYTHONPATH")}
     if conflicting:
         site = tmp_path / "site"
@@ -59,19 +62,30 @@ def _tree(tmp_path: Path, *, conflicting: str | None = None) -> tuple[Path, dict
     return root, env
 
 
-def _harness_sh(root: Path) -> tuple[list[str], str]:
-    """The command and the text of a script that runs the block of install.sh and prints the file chosen for pip."""
+def _harness_sh(root: Path, venv: str = "") -> tuple[list[str], str]:
+    """The command and the text of a script that runs the block of install.sh and prints the file chosen for pip.
+
+    `venv` adds the fallback to the project venv: "clean" is an interpreter without the other tool, "same" has it.
+    """
+    fallback = ""
+    if venv:
+        forget = "unset PYTHONPATH\n" if venv == "clean" else ""
+        fallback = f"{forget}VENV_PY=\"$PY\"\n{_block('install.sh', 'venv requirements')}\n"
     text = ("set -u\ninfo() { echo \"INFO $*\"; }\nwarn() { echo \"WARN $*\"; }\n"
             f"PY='{sys.executable}'\nINSTALL_DIR='{root}'\nREQ_FILE=\"$INSTALL_DIR/requirements.txt\"\n"
-            f"{_block('install.sh')}\necho \"===\"\ncat \"$REQ_FILE\"\n")
+            f"{_block('install.sh')}\n{fallback}echo \"===\"\ncat \"$REQ_FILE\"\n")
     return ["bash"], text
 
 
-def _harness_bat(root: Path) -> tuple[list[str], str]:
+def _harness_bat(root: Path, venv: str = "") -> tuple[list[str], str]:
     """The same for install.bat, with the line ends that cmd.exe needs."""
+    fallback = ""
+    if venv:
+        forget = "set \"PYTHONPATH=\"\n" if venv == "clean" else ""
+        fallback = f"{forget}{_block('install.bat', 'venv requirements')}\n"
     text = ("@echo off\nsetlocal enabledelayedexpansion\n"
             f"set \"PYTHON=\"{sys.executable}\"\"\nset \"BRIDGE_DIR={root}\"\nset \"REQ_FILE=!BRIDGE_DIR!\\requirements.txt\"\n"
-            f"{_block('install.bat')}\necho ===\ntype \"!REQ_FILE!\"\n")
+            f"{_block('install.bat')}\n{fallback}echo ===\ntype \"!REQ_FILE!\"\n")
     return ["cmd", "/d", "/c"], text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
@@ -94,7 +108,7 @@ def _run(harness, tmp_path: Path, *, lite: bool = False, conflicting: str | None
 
 def _needs_an_interpreter_without_a_real_conflict() -> None:
     """Two tests describe an interpreter in which nothing objects to the pin; the owner's own Python is not one."""
-    real = mcp_sdk_conflict.conflicts(mcp_sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding="utf-8")) or "")
+    real = sdk_conflict.conflicts(sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding="utf-8")) or "")
     if real:
         pytest.skip(f"this interpreter has a real conflict: {'; '.join(real)}")
 
@@ -144,6 +158,32 @@ def test_a_tool_that_accepts_the_pinned_sdk_changes_nothing(harness, tmp_path: P
     assert _names(chosen) == _names(_requirement_lines())
 
 
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_project_venv_without_the_other_tool_gets_the_sdk_after_all(harness, tmp_path: Path) -> None:
+    """pip refused the first Python and the installer fell back to its own venv: the conflict was not there."""
+    _needs_an_interpreter_without_a_real_conflict()
+    output, chosen = _run(functools.partial(harness, venv="clean"), tmp_path, conflicting="mcp==1.28.1")
+    assert "The MCP SDK is NOT installed" in output
+    assert "the MCP SDK is installed into it after all" in output
+    assert _names(chosen) == _names(_requirement_lines())
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_project_venv_that_has_the_other_tool_too_stays_lite(harness, tmp_path: Path) -> None:
+    """An existing `.venv` can hold the same tool; the second check is run in that interpreter, not assumed."""
+    output, chosen = _run(functools.partial(harness, venv="same"), tmp_path, conflicting="mcp==1.28.1")
+    assert "after all" not in output
+    assert _names(chosen) == _core_names()
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_lite_asked_for_by_the_owner_holds_in_the_project_venv(harness, tmp_path: Path) -> None:
+    """ARENA_LITE=1 is a decision, not a conflict: the fallback venv does not undo it."""
+    output, chosen = _run(functools.partial(harness, venv="clean"), tmp_path, lite=True)
+    assert "after all" not in output
+    assert _names(chosen) == _core_names()
+
+
 def test_the_filters_of_both_installers_remove_exactly_the_sdk_lines() -> None:
     """Checked on every platform by reading the two patterns; the tests above run them."""
     sh = re.search(r"grep -v -i -E '([^']+)' \"\$REQ_FILE\"", _block("install.sh"))
@@ -168,6 +208,44 @@ def _distribution(name: str, *requires: str) -> types.SimpleNamespace:
     return types.SimpleNamespace(metadata={"Name": name}, version="1.0", requires=list(requires))
 
 
+class _Metadata(dict):
+    """The part of a distribution's metadata that the helper reads."""
+
+    def get_all(self, key: str) -> list[str] | None:
+        return self.get(key)
+
+
+def _with_extra(installed_sdk: str | None, requirement: str = 'mcp<2; extra == "server"') -> list[types.SimpleNamespace]:
+    """A tool whose `server` extra carries the requirement, in an interpreter with that `mcp` (or none)."""
+    tool = types.SimpleNamespace(metadata=_Metadata({"Name": "tool", "Provides-Extra": ["server"]}), version="1.0", requires=[requirement])
+    sdk = [types.SimpleNamespace(metadata=_Metadata({"Name": "mcp"}), version=installed_sdk, requires=[])] if installed_sdk else []
+    return [tool, *sdk]
+
+
+def test_a_requirement_behind_an_extra_counts_when_the_installed_sdk_is_one_it_allows() -> None:
+    """The metadata does not say which extras were asked for; an `mcp` that the extra allows says it is in use."""
+    assert sdk_conflict.conflicts("2.3.0", _with_extra("1.28.1")) == ["tool 1.0 requires mcp<2"]
+
+
+@pytest.mark.parametrize(("installed_sdk", "requirement"), [
+    (None, 'mcp<2; extra == "server"'),
+    ("2.3.0", 'mcp<2; extra == "server"'),
+    ("1.28.1", 'mcp<2; extra == "client"'),
+    ("1.28.1", 'mcp<2; sys_platform == "no-such-platform"'),
+    ("1.28.1", 'mcp>=1; extra == "server"'),
+])
+def test_a_requirement_behind_an_extra_that_is_not_in_use_is_not_a_conflict(installed_sdk: str | None, requirement: str) -> None:
+    """No `mcp` to break, an `mcp` the extra already rejects, an extra the tool does not offer, another platform, a pin it allows."""
+    assert sdk_conflict.conflicts("2.3.0", _with_extra(installed_sdk, requirement)) == []
+
+
+def test_the_installers_run_a_thin_script_and_the_logic_is_importable() -> None:
+    """`AGENTS.md`: scripts stay thin. The script only finds the checkout and calls `arena.sdk_conflict.main`."""
+    script = HELPER.read_text(encoding="utf-8")
+    assert "from arena.sdk_conflict import main" in script
+    assert "importlib.metadata" not in script
+
+
 @pytest.mark.parametrize(("requires", "expected"), [
     (["mcp==1.28.1"], ["tool 1.0 requires mcp==1.28.1"]),
     (["MCP<2"], ["tool 1.0 requires MCP<2"]),
@@ -179,21 +257,115 @@ def _distribution(name: str, *requires: str) -> types.SimpleNamespace:
 ])
 def test_only_a_requirement_on_mcp_that_excludes_the_pin_is_a_conflict(requires: list[str], expected: list[str]) -> None:
     """Other names, extras that are not selected and specifiers that allow the pin are not conflicts."""
-    assert mcp_sdk_conflict.conflicts("2.3.0", [_distribution("tool", *requires)]) == expected
+    assert sdk_conflict.conflicts("2.3.0", [_distribution("tool", *requires)]) == expected
 
 
 def test_the_helper_reads_the_pin_that_the_bridge_needs() -> None:
     """One pin: the helper takes it from the requirements.txt beside it, the gate names the same one."""
-    assert mcp_sdk_conflict.REQUIREMENTS == REQUIREMENTS
-    assert sdk_gate.SDK_REQUIREMENTS[0] == f"mcp=={mcp_sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding='utf-8'))}"
+    assert sdk_conflict.REQUIREMENTS == REQUIREMENTS
+    assert sdk_gate.SDK_REQUIREMENTS[0] == f"mcp=={sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding='utf-8'))}"
 
 
 def test_the_helper_cannot_block_an_install_by_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing file and a file without the pin both answer 0: only a named conflict is 3."""
-    monkeypatch.setattr(mcp_sdk_conflict, "REQUIREMENTS", tmp_path / "absent.txt")
-    assert mcp_sdk_conflict.main() == 0
+    monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", tmp_path / "absent.txt")
+    assert sdk_conflict.main() == 0
     without_pin = tmp_path / "requirements.txt"
     without_pin.write_text("aiohttp>=3.14.4\n", encoding="utf-8")
-    monkeypatch.setattr(mcp_sdk_conflict, "REQUIREMENTS", without_pin)
-    assert mcp_sdk_conflict.main() == 0
-    assert mcp_sdk_conflict.CONFLICT == 3
+    monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", without_pin)
+    assert sdk_conflict.main() == 0
+    assert sdk_conflict.CONFLICT == 3
+
+
+def _installing(monkeypatch: pytest.MonkeyPatch, present: list[types.SimpleNamespace], pip_exit: int = 0) -> list[list[str]]:
+    """Make `present` the installed distributions, and record what would be run instead of running it."""
+    ran: list[list[str]] = []
+
+    def call(argv: list[str]) -> int:
+        ran.append(argv)
+        return pip_exit
+
+    monkeypatch.setattr(sdk_conflict.importlib.metadata, "distributions", lambda: present)
+    monkeypatch.setattr(sdk_conflict.subprocess, "call", call)
+    return ran
+
+
+def test_install_runs_no_pip_when_another_tool_needs_a_different_sdk(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The repair that a bridge without the SDK names must not break the other tool either."""
+    ran = _installing(monkeypatch, [_distribution("other-tool", "mcp==1.28.1")])
+    assert sdk_conflict.main(["--install", *sdk_gate.SDK_REQUIREMENTS]) == sdk_conflict.CONFLICT
+    assert ran == []
+    said = capsys.readouterr().out
+    assert "other-tool 1.0 requires mcp==1.28.1" in said
+    assert "Nothing was installed" in said
+
+
+def test_install_gives_the_pins_to_the_pip_of_this_interpreter_and_returns_its_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing objects: pip runs, as arguments and not through a shell, and its failure is the failure of the command."""
+    ran = _installing(monkeypatch, [_distribution("other-tool", "mcp>=2")], pip_exit=7)
+    assert sdk_conflict.main(["--install", *sdk_gate.SDK_REQUIREMENTS]) == 7
+    assert ran == [[sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--", *sdk_gate.SDK_REQUIREMENTS]]
+
+
+def test_without_install_the_helper_still_only_reports(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The installers call it with no arguments; that path must never reach pip."""
+    ran = _installing(monkeypatch, [_distribution("other-tool", "mcp==1.28.1")])
+    assert sdk_conflict.main([]) == sdk_conflict.CONFLICT
+    assert ran == []
+
+
+def test_install_with_no_pins_says_how_to_call_it_and_runs_no_pip(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """pip with no requirement would print its own error about a command that the owner never typed."""
+    ran = _installing(monkeypatch, [])
+    assert sdk_conflict.main(["--install"]) == sdk_conflict.USAGE
+    assert ran == []
+    assert "Usage: mcp_sdk_conflict.py --install" in capsys.readouterr().out
+
+
+def _wheels(directory: Path) -> None:
+    """Empty wheels with the names and versions of the SDK pins, so that pip can install them without a network."""
+    directory.mkdir()
+    for pin in sdk_gate.SDK_REQUIREMENTS:
+        name, version = re.split(r"[=<>~!]+", pin)
+        stem = f"{name.replace('-', '_')}-{version}"
+        with zipfile.ZipFile(directory / f"{stem}-py3-none-any.whl", "w") as wheel:
+            wheel.writestr(f"{stem}.dist-info/METADATA", f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+            wheel.writestr(f"{stem}.dist-info/WHEEL", "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+            wheel.writestr(f"{stem}.dist-info/RECORD", f"{stem}.dist-info/RECORD,,\n")
+
+
+def _shell(command: str, env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """Run the command the way an agent that read it in the 503 would: as one string, through the shell."""
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args, subprocess-shell-true
+    return subprocess.run(command, shell=True, capture_output=True, text=True, timeout=120, env=env, cwd=str(cwd), check=False)  # nosec B602
+
+
+def test_the_command_of_the_refusal_installs_the_pins_when_run_through_a_shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The quoting of the interpreter, the script and `>=` survives the shell, and pip gets exactly the pins."""
+    _needs_an_interpreter_without_a_real_conflict()
+    if importlib.util.find_spec("pip") is None:
+        pytest.skip("this interpreter has no pip")
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: False)
+    _, env = _tree(tmp_path)
+    _wheels(tmp_path / "wheels")
+    target = tmp_path / "target"
+    # Into a directory of the test, never into the interpreter that runs it.
+    env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(tmp_path / "wheels"), PIP_TARGET=str(target), PIP_NO_DEPS="1")
+    result = _shell(sdk_gate.install_command(), env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sorted(path.name.split("-")[0] for path in target.glob("*.dist-info")) == ["mcp", "python_multipart"]
+
+
+def test_the_command_of_the_refusal_installs_nothing_over_another_tool_when_run_through_a_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exit 3, the tool by name, and no pip: an agent that runs the command blindly cannot do harm with it."""
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: False)
+    _, env = _tree(tmp_path, conflicting="mcp==1.28.1")
+    target = tmp_path / "target"
+    env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(tmp_path), PIP_TARGET=str(target), PIP_NO_DEPS="1")
+    result = _shell(sdk_gate.install_command(), env, tmp_path)
+    assert result.returncode == sdk_conflict.CONFLICT, result.stdout + result.stderr
+    assert "other-tool 1.0 requires mcp==1.28.1" in result.stdout
+    assert "Nothing was installed" in result.stdout
+    assert not target.exists()
