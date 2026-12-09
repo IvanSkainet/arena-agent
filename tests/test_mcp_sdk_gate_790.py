@@ -185,3 +185,21 @@ def test_the_sdk_pins_are_the_same_everywhere_and_not_a_core_dependency() -> Non
     assert set(sdk_gate.SDK_REQUIREMENTS) <= set(installer)
     assert not [line for line in project["dependencies"] if line.startswith(("mcp", "python-multipart"))]
     assert "mcp==" + termux_requirements.PINNED["mcp"] == sdk_gate.SDK_REQUIREMENTS[0]
+
+
+def test_the_installed_version_is_read_from_the_metadata_of_the_distribution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refusal reports what is installed without importing it; an absent distribution is None."""
+    asked: list[str] = []
+
+    def version(name: str) -> str:
+        asked.append(name)
+        return "1.28.1"
+
+    def absent(name: str) -> str:
+        raise sdk_gate.importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(sdk_gate.importlib.metadata, "version", version)
+    assert sdk_gate.installed_sdk_version() == "1.28.1"
+    assert asked == ["mcp"]
+    monkeypatch.setattr(sdk_gate.importlib.metadata, "version", absent)
+    assert sdk_gate.installed_sdk_version() is None
