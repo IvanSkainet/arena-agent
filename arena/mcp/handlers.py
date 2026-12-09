@@ -26,6 +26,42 @@ class McpHandlers:
     mcp_custom_remove: Callable[..., Any]
 
 
+def _ws_extension_reply(data: dict) -> dict | None:
+    """The answer to the subscribe/unsubscribe extension, or None for an ordinary JSON-RPC message."""
+    method = data.get("method", "")
+    if method == "subscribe":
+        return {"jsonrpc": "2.0", "id": data.get("id"),
+                "result": {"subscribed": (data.get("params") or {}).get("topic", "default")}}
+    if method == "unsubscribe":
+        return {"jsonrpc": "2.0", "id": data.get("id"),
+                "result": {"unsubscribed": True}}
+    return None
+
+
+async def _ws_reply(ctx: McpHandlerContext, data: dict) -> dict | None:
+    """What one decoded message is answered with; None when nothing is to be sent."""
+    reply = _ws_extension_reply(data)
+    if reply is not None:
+        return reply
+    if data.get("method", "") != "tools/call":
+        return ctx.handle_rpc(data)
+    loop = asyncio.get_running_loop()
+    return await asyncio.wait_for(
+        loop.run_in_executor(ctx.executor, ctx.handle_rpc, data),
+        timeout=210,
+    )
+
+
+async def _ws_answer(ctx: McpHandlerContext, ws: web.WebSocketResponse, text: str) -> None:
+    """Answer one text frame; a frame that cannot be handled gets an error and the connection stays open."""
+    try:
+        resp = await _ws_reply(ctx, json.loads(text))
+        if resp is not None:
+            await ws.send_json(resp)
+    except Exception as e:
+        await ws.send_json({"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}})
+
+
 def _ws_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
     async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         """WebSocket MCP transport — full-duplex JSON-RPC."""
@@ -42,33 +78,7 @@ def _ws_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
 
         async for msg in ws:
             if msg.type == aiohttp.WSMsgType.TEXT:
-                try:
-                    data = json.loads(msg.data)
-                    method = data.get("method", "")
-
-                    # Subscribe/unsubscribe extension.
-                    if method == "subscribe":
-                        await ws.send_json({"jsonrpc": "2.0", "id": data.get("id"),
-                                            "result": {"subscribed": (data.get("params") or {}).get("topic", "default")}})
-                        continue
-                    if method == "unsubscribe":
-                        await ws.send_json({"jsonrpc": "2.0", "id": data.get("id"),
-                                            "result": {"unsubscribed": True}})
-                        continue
-
-                    if method == "tools/call":
-                        loop = asyncio.get_running_loop()
-                        resp = await asyncio.wait_for(
-                            loop.run_in_executor(ctx.executor, ctx.handle_rpc, data),
-                            timeout=210,
-                        )
-                    else:
-                        resp = ctx.handle_rpc(data)
-                    if resp is not None:
-                        await ws.send_json(resp)
-                except Exception as e:
-                    await ws.send_json({"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}})
-
+                await _ws_answer(ctx, ws, msg.data)
             elif msg.type == aiohttp.WSMsgType.ERROR:
                 ctx.log_error("[WS] Connection error: %s", ws.exception())
                 break
@@ -78,6 +88,49 @@ def _ws_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
         return ws
 
     return handle_ws
+
+
+def _server_entry(mgr: Any, name: str, cfg: dict) -> dict:
+    """One registered external MCP server; its tools are asked for only while it runs."""
+    running = mgr.status(name)["running"]
+    tools: list[str] = []
+    if running:
+        try:
+            tools = [t.get("name", "") for t in mgr.list_tools(name)]
+        except Exception:
+            tools = []
+    return {
+        "name": name,
+        "command": cfg.get("command", ""),
+        "args": cfg.get("args", []),
+        "running": running,
+        "tools": tools,
+    }
+
+
+def _custom_tool_steps(spec: dict) -> tuple[str, list[dict]]:
+    """What a custom tool wraps, as text and as a list of steps (empty unless it is a composite)."""
+    steps = spec.get("steps")
+    if isinstance(steps, list) and steps:
+        wraps = "composite: " + ", ".join(
+            f"{s.get('id')}->{s.get('tool')}" for s in steps)
+        return wraps, [{"id": s.get("id"), "tool": s.get("tool")} for s in steps]
+    return (spec.get("call") or {}).get("tool", ""), []
+
+
+def _custom_tool_entry(spec: dict) -> dict:
+    """One agent-authored custom tool, as the Dashboard shows it."""
+    schema = spec.get("inputSchema") or {}
+    wraps, step_list = _custom_tool_steps(spec)
+    return {
+        "name": spec.get("name", ""),
+        "description": spec.get("description", ""),
+        "risk": spec.get("risk", "medium"),
+        "wraps": wraps,
+        "steps": step_list,
+        "params": list((schema.get("properties") or {}).keys()),
+        "required": schema.get("required", []),
+    }
 
 
 def _mcp_servers_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
@@ -92,46 +145,10 @@ def _mcp_servers_handler(ctx: McpHandlerContext) -> Callable[..., Any]:
 
         def _gather() -> dict:
             mgr = get_manager()
-            servers = mgr.servers()
-            out = []
-            for name, cfg in sorted(servers.items()):
-                st = mgr.status(name)
-                entry = {
-                    "name": name,
-                    "command": cfg.get("command", ""),
-                    "args": cfg.get("args", []),
-                    "running": st["running"],
-                    "tools": [],
-                }
-                if st["running"]:
-                    try:
-                        entry["tools"] = [t.get("name", "") for t in mgr.list_tools(name)]
-                    except Exception:
-                        entry["tools"] = []
-                out.append(entry)
+            out = [_server_entry(mgr, name, cfg) for name, cfg in sorted(mgr.servers().items())]
             # Agent-authored custom tools are part of the same MCP surface.
             from arena.mcp import custom_tools as _ct
-            ctools = []
-            for spec in _ct.list_tools():
-                schema = spec.get("inputSchema") or {}
-                steps = spec.get("steps")
-                if isinstance(steps, list) and steps:
-                    wraps = "composite: " + ", ".join(
-                        f"{s.get('id')}->{s.get('tool')}" for s in steps)
-                    step_list = [{"id": s.get("id"), "tool": s.get("tool")}
-                                 for s in steps]
-                else:
-                    wraps = (spec.get("call") or {}).get("tool", "")
-                    step_list = []
-                ctools.append({
-                    "name": spec.get("name", ""),
-                    "description": spec.get("description", ""),
-                    "risk": spec.get("risk", "medium"),
-                    "wraps": wraps,
-                    "steps": step_list,
-                    "params": list((schema.get("properties") or {}).keys()),
-                    "required": schema.get("required", []),
-                })
+            ctools = [_custom_tool_entry(spec) for spec in _ct.list_tools()]
             return {"ok": True, "count": len(out), "servers": out,
                     "custom_tools": ctools}
 

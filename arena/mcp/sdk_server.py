@@ -129,6 +129,7 @@ class SdkMcp:
         self._task: asyncio.Task[None] | None = None
         self._ready = asyncio.Event()
 
+    # A coroutine function because the SDK awaits `on_list_tools`; the catalogue itself is built without waiting.
     async def _list_tools(self, _ctx: ServerRequestContext[Any], _params: PaginatedRequestParams | None) -> ListToolsResult:
         out = self._ctx.handle_rpc({"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}})
         if out is None or "result" not in out:

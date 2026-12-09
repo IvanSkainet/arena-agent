@@ -350,10 +350,8 @@ def python_stub(*, older: bool) -> str:
 
 
 def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
-    """Run the real installer in a fake Termux tree; return the finished process and the stub call log.
-
-    `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
-    """
+    """Run the real installer in a fake Termux tree; return the finished process and the stub call log."""
+    # `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
     prefix = tmp_path / "com.termux" / "files" / "usr"
     binaries = prefix / "bin"
     binaries.mkdir(parents=True)

@@ -388,12 +388,12 @@ def _check_current(rendered: str, target: pathlib.Path | None = None) -> int:
 def _collect_all() -> tuple[list, list, list] | None:
     """Rows of the main, the optional and the MCP SDK lock, or None when any package cannot be resolved."""
     collected = []
-    for collect in (
+    for rows_of in (
         partial(_collect_rows, (*DIRECT, *TRANSITIVE)),
         partial(_collect_rows, OPTIONAL, optional=True),
         partial(_collect_rows, MCP, versions=MCP_PYTHON_VERSIONS),
     ):
-        rows = collect()
+        rows = rows_of()
         if rows is None:
             return None
         collected.append(rows)
