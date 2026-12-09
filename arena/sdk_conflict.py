@@ -119,7 +119,7 @@ def install(pins: Sequence[str]) -> int:
     command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--", *pins]
     # An argv list and no shell; the pins are the arguments that the caller of this command gave.
     # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    return subprocess.call(command)  # nosec B603
+    return subprocess.call(command)  # nosec B603 -- fixed argv # nosemgrep: subprocess-call -- fixed argv, no shell
 
 
 def report() -> int:
