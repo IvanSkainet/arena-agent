@@ -24,7 +24,8 @@ def _pins(path):
 @SIMULATED
 def test_a_conflict_the_checker_reports_stops_the_sdk_step(tmp_path):
     """A non-zero checker report stops before Rust and pip, and the install says why (the refusal branch)."""
-    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH, checker_exit=3)
+    result, _, calls = _run_in_simulated_termux(
+        tmp_path, locks=LOCKS, stubs=NEW_ENOUGH, extra_env={"ARENA_SIM_CHECKER_EXIT": "3"})
     assert result.returncode == 0, result.stderr
     assert "another tool in this Python needs a different mcp" in result.stdout
     assert "give the bridge an interpreter of its own" in result.stdout
