@@ -41,8 +41,9 @@ def _sdk(handle_rpc: Any) -> Any:
 def _refusal(handle_rpc: Any, method: str, *arguments: Any) -> Any:
     """Call one of the two callbacks the SDK is given; return the MCP error it raises."""
     async def main() -> Any:
+        callback = getattr(_sdk(handle_rpc), method)
         with pytest.raises(sdk_server.MCPError) as caught:
-            await getattr(_sdk(handle_rpc), method)(None, *arguments)
+            await callback(None, *arguments)
         return caught.value
 
     return asyncio.run(main())
@@ -96,9 +97,10 @@ def test_a_tool_call_over_the_limit_is_answered_while_the_tool_is_still_running(
         return {"jsonrpc": "2.0", "id": 0, "result": {"content": [], "isError": False}}
 
     async def main() -> Any:
+        sdk, params = _sdk(slow), _call()
         try:
             with pytest.raises(sdk_server.MCPError) as caught:
-                await _sdk(slow)._call_tool(None, _call())
+                await sdk._call_tool(None, params)
             still_running.append(not finished.is_set())
         finally:
             release.set()
@@ -120,8 +122,9 @@ def test_a_session_manager_that_cannot_start_fails_every_request_instead_of_hang
         sdk._manager = types.SimpleNamespace(run=_ManagerThatCannotStart)
         errors = []
         for _ in range(2):
+            answer = asyncio.wait_for(sdk.streamable(make_mocked_request("POST", "/mcp")), 2)
             with pytest.raises(RuntimeError) as caught:
-                await asyncio.wait_for(sdk.streamable(make_mocked_request("POST", "/mcp")), 2)
+                await answer
             errors.append(str(caught.value))
         return errors
 
