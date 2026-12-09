@@ -156,6 +156,20 @@ def test_recursion_while_parsing_is_a_parse_error(monkeypatch: pytest.MonkeyPatc
     assert sdk_server._refused(b"[]", require_method=True)["error"]["code"] == -32700
 
 
+def test_a_body_that_is_not_json_is_left_to_the_sdk_which_answers_a_parse_error() -> None:
+    usable = {"jsonrpc": "2.0", "id": 8, "method": "tools/list"}
+
+    async def scenario(client: ClientSession) -> None:
+        async with client.post("/mcp", data="{not json", headers={**AUTH, "Content-Type": "application/json"}) as r:
+            assert r.status == 400
+            assert _body(await r.text())["error"]["code"] == -32700
+        async with client.post("/mcp", json=usable, headers=AUTH) as r:
+            assert r.status == 200
+            assert _body(await r.text())["id"] == 8
+
+    _run(scenario)
+
+
 @pytest.mark.parametrize("body", ["{}", "[]", '{"jsonrpc": "2.0", "id": 1, "result": {}}'])
 def test_messages_refuses_a_body_that_is_not_a_request_or_notification(body: str) -> None:
     async def scenario(client: ClientSession) -> None:
