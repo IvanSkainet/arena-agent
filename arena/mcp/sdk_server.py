@@ -155,7 +155,9 @@ class SdkMcp:
         except asyncio.TimeoutError:
             raise MCPError(-32000, "MCP tools/call timed out in bridge transport; the tool may still be running") from None
         if out is None:
-            raise MCPError(-32603, "bridge returned no answer to tools/call")
+            # The settlement rule of master's `sse_transport.settle`: an answer that never came means the
+            # RPC layer took the message for a notification — said as an invalid request, not as a fault.
+            raise MCPError(-32600, "Invalid Request: this method is a notification, it is not answered and takes no id")
         if "error" in out:
             raise MCPError(out["error"]["code"], out["error"]["message"])
         return CallToolResult.model_validate(out["result"])

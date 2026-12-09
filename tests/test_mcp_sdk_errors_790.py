@@ -61,11 +61,11 @@ def test_tools_list_without_a_catalogue_is_an_internal_error(answer: Any) -> Non
     assert "no catalogue" in error.message
 
 
-def test_a_tool_call_the_dispatcher_does_not_answer_is_an_internal_error() -> None:
-    """None is what the dispatcher returns for a notification; a call must not be answered with it."""
+def test_a_tool_call_the_dispatcher_does_not_answer_is_an_invalid_request() -> None:
+    """None is what the dispatcher returns for a notification: master's settle says so as -32600, not as a fault."""
     error = _refusal(lambda message: None, "_call_tool", _call())
-    assert error.code == -32603
-    assert "no answer to tools/call" in error.message
+    assert error.code == -32600
+    assert "is a notification" in error.message
 
 
 def test_a_tool_call_reaches_the_dispatcher_with_its_name_and_an_object_of_arguments() -> None:

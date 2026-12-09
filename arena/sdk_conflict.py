@@ -77,23 +77,34 @@ def _extras(distribution: Any) -> list[str]:
     return list(get_all("Provides-Extra") or ()) if get_all else []
 
 
+def _requirement_verdict(distribution: Any, requirement: Any, version: str, extras: Iterable[str], installed: str | None) -> str | None:
+    """One requirement line's verdict: the sentence to report, or None when it does not conflict.
+
+    Flat by design: CodeScene counts nested conditionals, and the three checks read in sequence say the
+    same thing as they did inside the loop.
+    """
+    if requirement is None:
+        return None
+    # A direct-URL requirement (`mcp @ https://...whl`) has an empty specifier, which contains every version:
+    # with the URL in the check an incompatible wheel would pass as compatible. An active URL requirement is
+    # a conflict; nothing here resolves the URL to a version.
+    if requirement.url is None and requirement.specifier.contains(version, prereleases=True):
+        return None
+    if not _in_force(requirement, extras, installed):
+        return None
+    target = str(requirement) if requirement.url else f"{requirement.name}{requirement.specifier}"
+    return f"{distribution.metadata['Name']} {distribution.version} requires {target}"
+
+
 def _excluded(distribution: Any, version: str, installed: str | None) -> set[str]:
     """The lines for one distribution; `version` is the pin and `installed` the `mcp` that is there now."""
     requirement_class = _requirement_class()
     extras = _extras(distribution)
     found = set()
     for text in distribution.requires or ():
-        requirement = _on_sdk(requirement_class, text)
-        if requirement is None:
-            continue
-        # A direct-URL requirement (`mcp @ https://...whl`) has an empty specifier, which contains every
-        # version: with the URL in the check an incompatible wheel would pass as compatible. Treat an
-        # active URL requirement as a conflict; nothing here resolves the URL to a version.
-        if requirement.url is None and requirement.specifier.contains(version, prereleases=True):
-            continue
-        if _in_force(requirement, extras, installed):
-            target = str(requirement) if requirement.url else f"{requirement.name}{requirement.specifier}"
-            found.add(f"{distribution.metadata['Name']} {distribution.version} requires {target}")
+        verdict = _requirement_verdict(distribution, _on_sdk(requirement_class, text), version, extras, installed)
+        if verdict is not None:
+            found.add(verdict)
     return found
 
 
