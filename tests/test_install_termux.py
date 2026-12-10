@@ -349,8 +349,8 @@ def python_stub(*, older: bool) -> str:
     return PYTHON_STUB.format(older=int(older), python=sys.executable)
 
 
-def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
-    """Run the real installer in a fake Termux tree; return the finished process and the stub call log."""
+def _simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
+    """Build a fake Termux tree; return the checkout in it, the environment of that phone and the stub call log."""
     # `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
     prefix = tmp_path / "com.termux" / "files" / "usr"
     binaries = prefix / "bin"
@@ -393,12 +393,23 @@ def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env
         "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
         **(extra_env or {}),
     })
+    return bridge_dir, env, binaries / "calls.log"
 
+
+def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
+    """Run the real installer in a fake Termux tree; return the finished process and the stub call log."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, stubs=stubs, locks=locks, extra_env=extra_env)
     result = subprocess.run(["bash", str(SCRIPT)], capture_output=True,
                             text=True, env=env, cwd=str(bridge_dir),
                             timeout=300)
-    log = binaries / "calls.log"
     return result, bridge_dir, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
+
+
+def _bash_in_simulated_termux(command, env, cwd):
+    """Run one command line with bash in the environment of the fake phone, as the user who pastes it would."""
+    # The caller is marked SIMULATED, so there is a bash; the command is one this repository generated.
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
+    return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=300, env=env, cwd=str(cwd), check=False)  # nosec B603 B607
 
 
 @SIMULATED

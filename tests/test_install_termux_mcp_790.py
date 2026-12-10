@@ -2,10 +2,21 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
+import subprocess  # nosec B404 -- this interpreter with a fixed program, never a shell string
+import sys
 
 import pytest
 
-from tests.test_install_termux import LOCKS, LOGGING_STUB, SIMULATED, _run_in_simulated_termux, python_stub
+from tests.test_install_termux import (
+    LOCKS,
+    LOGGING_STUB,
+    SIMULATED,
+    _bash_in_simulated_termux,
+    _run_in_simulated_termux,
+    _simulated_termux,
+    python_stub,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install_termux.sh"
@@ -45,6 +56,36 @@ def test_a_tree_that_cannot_be_checked_for_conflicts_gets_no_sdk(tmp_path, missi
     assert str(bridge_dir / missing) in result.stdout
     assert not [call for call in calls if "requirements-termux-mcp.txt" in call]
     assert not [call for call in calls if "python-cryptography rust" in call]
+
+
+def _refusal_command(bridge_dir, env) -> str:
+    """What the gate of the bridge in `bridge_dir` names as the repair, asked of that checkout itself."""
+    ask = "from arena.mcp import sdk_gate; print(sdk_gate.install_command())"
+    # This interpreter with a fixed program; no shell, no outside input.
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
+    answer = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)  # nosec B603
+    return answer.stdout.strip()
+
+
+@SIMULATED
+def test_the_command_of_the_refusal_repairs_its_own_checkout_from_another_directory(tmp_path):
+    """Run, not compared: the command the gate gives, from elsewhere, with ARENA_BRIDGE_DIR unset and a HOME that has no bridge."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    # The installer's default is $HOME/arena-bridge. Here that is not the checkout, so only the command can name it.
+    del env["ARENA_BRIDGE_DIR"]
+    for name in ("home", "elsewhere"):
+        (tmp_path / name).mkdir()
+    env["HOME"] = str(tmp_path / "home")
+    command = _refusal_command(bridge_dir, env)
+    # The command is what an agent pastes into a shell. Running it IS the test.
+    result = _bash_in_simulated_termux(command, env, tmp_path / "elsewhere")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "host class : android" in result.stdout
+    sdk_step = [call for call in log.read_text(encoding="utf-8").splitlines() if "requirements-termux-mcp.txt" in call]
+    assert sdk_step
+    assert str(bridge_dir / "scripts" / "requirements-termux-mcp.txt") in sdk_step[0]
+    assert (bridge_dir / "token.txt").is_file()
 
 
 def _text() -> str:

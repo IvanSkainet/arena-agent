@@ -154,6 +154,9 @@ def test_a_tool_that_needs_another_sdk_is_named_and_the_refusal_does_not_say_to_
     assert "would break that tool" in error["message"]
     assert "then restart the bridge" not in error["message"]
     assert error["message"].endswith(error["data"]["install"])
+    # The command is the last thing in this answer too: on Windows it says which shell runs it as it is.
+    assert ("this command, run in cmd.exe (in PowerShell, prefix it with &), installs nothing" in error["message"]) == (os.name == "nt")
+    assert ("this command installs nothing" in error["message"]) == (os.name != "nt")
 
 
 def test_in_termux_the_refusal_names_the_installer_not_pip(no_sdk: None, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -63,16 +63,19 @@ def unavailable(exc: BaseException) -> dict[str, Any]:
     install = install_command()
     held_by = sdk_conflict.conflicts(SDK_REQUIREMENTS[0].partition("==")[2])
     what = "the MCP SDK is not installed" if found is None else f"the installed MCP SDK {found} cannot be used"
+    # cmd.exe runs a quoted absolute path as it is; PowerShell takes a leading quoted word for an expression.
+    # Both answers end with the command, so both say where it runs.
+    windows = os.name == "nt"
     if held_by:
+        shell = ", run in cmd.exe (in PowerShell, prefix it with &)," if windows else ""
         how = (
             f"Another tool in the interpreter that runs the bridge does not allow it ({'; '.join(held_by)}), and "
             "installing it there would break that tool. Give the bridge an interpreter of its own (a venv) or remove "
-            "the other tool; until then this command installs nothing and says why"
+            f"the other tool; until then this command{shell} installs nothing and says why"
         )
-    elif os.name == "nt":
-        how = "Run this command in cmd.exe (in PowerShell, prefix it with &), then restart the bridge"
     else:
-        how = "Run this command, then restart the bridge"
+        shell = " in cmd.exe (in PowerShell, prefix it with &)" if windows else ""
+        how = f"Run this command{shell}, then restart the bridge"
     message = f"MCP over HTTP is off: {what}. This bridge needs {SDK_REQUIREMENTS[0]}. {how}: {install}"
     data = {
         "needs": SDK_REQUIREMENTS[0], "found": found, "reason": f"{type(exc).__name__}: {exc}",

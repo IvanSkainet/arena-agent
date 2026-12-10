@@ -22,8 +22,9 @@
     fresh virtual environment the install creates for the bridge has none.
 - Termux: the SDK installs from its own hash-pinned lock
     `scripts/requirements-termux-mcp.txt` as an optional step (Python
-    3.11+, compiles two packages with Rust); a failed step or
-    `ARENA_LITE=1` leaves a working bridge without the SDK.
+    3.11+, compiles two packages with Rust); a failed step leaves a
+    working bridge without the SDK, and `ARENA_LITE=1` skips the step (an
+    SDK that is already in that Python stays and keeps working).
 - The SDK's answer codes: a body that nests too deeply is `400 -32700`,
     a body over 50 MiB is `413 -32600`, a body that is not one JSON-RPC
     message is `400 -32602` on `POST /mcp`, a notification sent with an
