@@ -22,8 +22,9 @@ from arena.web_utils import CORS_HEADERS
 SDK_REQUIREMENTS = ("mcp==2.3.0", "python-multipart>=0.0.32")
 # In Termux a plain `pip install` of the SDK has no Rust to compile two dependencies with and checks no hashes;
 # the installer does both. `install_command` names it by its absolute path so the command runs from any directory;
-# this relative form stays as the fallback when the script is not where the package says it is.
-TERMUX_INSTALL_COMMAND = "bash scripts/install_termux.sh"
+# this relative form stays as the fallback when the script is not where the package says it is. Both forms
+# start with ARENA_LITE=0: a shell that still exports ARENA_LITE=1 would make the installer skip the SDK again.
+TERMUX_INSTALL_COMMAND = "ARENA_LITE=0 bash scripts/install_termux.sh"
 SDK_MODULE = "arena.mcp.sdk_server"
 
 Serve = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -46,7 +47,7 @@ def install_command() -> str:
         # from wherever it is. The checkout travels too — the installer's own default is $HOME/arena-bridge,
         # which is not where a custom install lives.
         termux = scripts / "install_termux.sh"
-        return f'ARENA_BRIDGE_DIR="{bridge}" bash "{termux}"' if termux.is_file() else TERMUX_INSTALL_COMMAND
+        return f'ARENA_LITE=0 ARENA_BRIDGE_DIR="{bridge}" bash "{termux}"' if termux.is_file() else TERMUX_INSTALL_COMMAND
     # The interpreter by its path: `python` on PATH is often another one (`py -3.14`, a venv). The script when
     # the install has it, because `-m arena.sdk_conflict` only finds the package from the install directory.
     script = scripts / "mcp_sdk_conflict.py"

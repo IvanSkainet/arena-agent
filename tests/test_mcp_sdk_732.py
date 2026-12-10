@@ -116,6 +116,24 @@ def test_2026_tools_call_runs_through_the_dispatcher_and_its_errors_reach_the_ca
     _run(scenario)
 
 
+def test_on_2026_only_a_method_the_server_lacks_moves_to_404_and_the_refusals_keep_400() -> None:
+    """What the README says of `MCP-Protocol-Version: 2026-07-28`, asked of the SDK rather than assumed."""
+    async def scenario(client: ClientSession) -> None:
+        headers = {**AUTH, "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "nope/nope", "Content-Type": "application/json"}
+        body = {"jsonrpc": "2.0", "id": 5, "method": "nope/nope", "params": {"_meta": META}}
+        async with client.post("/mcp", json=body, headers=headers) as r:
+            assert r.status == 404
+            assert _body(await r.text())["error"]["code"] == -32601
+        headers["Mcp-Method"] = "tools/list"
+        refused = {'{"jsonrpc": "2.0", "id": null, "method": "tools/list"}': -32600, "{not json": -32700, "[]": -32600}
+        for text, code in refused.items():
+            async with client.post("/mcp", data=text, headers=headers) as r:
+                assert r.status == 400, text
+                assert _body(await r.text())["error"]["code"] == code, text
+
+    _run(scenario)
+
+
 @pytest.mark.parametrize("bad_id", ["{}", "1.5", "NaN", "true", "null", '"' + "x" * 257 + '"'])
 def test_an_id_the_sdk_cannot_answer_is_refused_on_both_endpoints(bad_id: str) -> None:
     refused = f'{{"jsonrpc": "2.0", "id": {bad_id}, "method": "tools/list"}}'

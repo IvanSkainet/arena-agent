@@ -88,6 +88,19 @@ def test_the_command_of_the_refusal_repairs_its_own_checkout_from_another_direct
     assert (bridge_dir / "token.txt").is_file()
 
 
+@SIMULATED
+def test_the_command_of_the_refusal_installs_the_sdk_in_a_shell_that_still_exports_arena_lite(tmp_path):
+    """The install was Lite because the shell exports ARENA_LITE=1. The repair is run in that shell: it must not skip again."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    env["ARENA_LITE"] = "1"
+    result = _bash_in_simulated_termux(_refusal_command(bridge_dir, env), env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MCP SDK: skipped" not in result.stdout
+    assert "MCP SDK: installed and hash-verified" in result.stdout
+    assert [call for call in log.read_text(encoding="utf-8").splitlines() if "requirements-termux-mcp.txt" in call]
+
+
 def _text() -> str:
     return SCRIPT.read_text(encoding="utf-8")
 
@@ -125,7 +138,8 @@ def test_a_failed_sdk_build_does_not_fail_the_install(tmp_path):
     result, bridge_dir, _ = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs={**NEW_ENOUGH, "pip": FAILING_SDK_BUILD})
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: not installed" in result.stdout
-    assert "/mcp and /sse will answer 503" in result.stdout
+    # Conditional: this run installed nothing, and an SDK that was there before it still serves.
+    assert "unless this Python already has the SDK, /mcp and /sse answer 503" in result.stdout
     assert (bridge_dir / "token.txt").is_file()
 
 
@@ -154,6 +168,7 @@ def test_arena_lite_installs_neither_the_sdk_nor_rust(tmp_path):
     result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, extra_env={"ARENA_LITE": "1"})
     assert result.returncode == 0, result.stderr
     assert "MCP SDK: skipped (ARENA_LITE=1)" in result.stdout
+    assert "unless this Python already has the SDK, /mcp and /sse answer 503" in result.stdout
     assert not [call for call in calls if "requirements-termux-mcp.txt" in call]
     assert not [call for call in calls if call.startswith("pkg ") and "rust" in call]
 

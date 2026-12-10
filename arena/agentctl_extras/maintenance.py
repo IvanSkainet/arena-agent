@@ -98,11 +98,13 @@ def cmd_update(args: list[str]) -> int:
         print("To update manually: unpack the new release archive over your existing")
         print("arena-bridge folder, then run update.bat (Windows) or update.sh (Linux).")
 
+    # An installer that refuses (a Python older than the floor, for one) exits non-zero: the update did not happen.
+    installer_exit = 0
     if platform.system() == "Linux":
         installer = ROOT / "scripts" / "install_linux_service.sh"
         if installer.exists():
             print("=== Re-running Linux services installer ===")
-            subprocess.run(["bash", str(installer)], cwd=str(ROOT))
+            installer_exit = subprocess.run(["bash", str(installer)], cwd=str(ROOT)).returncode
         else:
             print("=== Restarting systemd services ===")
             subprocess.run(["systemctl", "--user", "daemon-reload"])
@@ -112,12 +114,15 @@ def cmd_update(args: list[str]) -> int:
         installer = ROOT / "scripts" / "install_windows_service.ps1"
         if installer.exists():
             print("=== Re-running Windows installer ===")
-            subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=str(ROOT))
+            installer_exit = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=str(ROOT)).returncode
         else:
             print("=== Windows services ===")
             print("Run 'update.bat' in the arena-bridge folder to restart all services.")
     else:
         print("Please restart the agent services manually on this platform.")
 
+    if installer_exit:
+        print(f"\nUpdate NOT completed: the installer exited with code {installer_exit}. Read its output above.")
+        return 1
     print("\nUpdate completed successfully!")
     return 0

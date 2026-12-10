@@ -155,6 +155,7 @@ REM >>> requirements selection (tests/test_installers_lite_790.py runs this bloc
 REM The MCP SDK goes into the interpreter that runs the bridge. When another tool there needs a
 REM different "mcp", pip would replace it and that tool would stop working, so the SDK is left out.
 set "FULL_REQ=!REQ_FILE!"
+set "OWNER_LITE=!ARENA_LITE!"
 set "SDK_CONFLICT="
 if defined REQ_FILE if not "!ARENA_LITE!"=="1" if exist "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" (
     !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
@@ -221,13 +222,32 @@ if not defined DEPS_OK (
     )
     set "PYTHON=!BRIDGE_DIR!\.venv\Scripts\python.exe"
     REM >>> venv requirements (tests/test_installers_lite_790.py runs this block)
-    REM The SDK was left out because of a tool in the first Python. The project venv is another
-    REM interpreter: when that tool is not in it, it gets the whole file. SDK_CONFLICT is only set
-    REM when the installer itself chose lite, so an ARENA_LITE=1 given by the owner stays in force.
-    if defined SDK_CONFLICT if defined FULL_REQ (
-        !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" >nul 2>&1
-        if not errorlevel 1 (
-            echo       The project venv does not have that tool: the MCP SDK is installed into it after all
+    REM The project venv is another interpreter, so the question is asked again in it, whatever
+    REM the first Python answered: an existing ".venv" can hold a tool that needs another "mcp"
+    REM when the first Python holds none, and the other way round. OWNER_LITE is the ARENA_LITE
+    REM the owner gave: it stays in force.
+    if not "!OWNER_LITE!"=="1" if defined FULL_REQ if exist "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" (
+        if defined SDK_CONFLICT (
+            !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" >nul 2>&1
+        ) else (
+            !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
+        )
+        set "VENV_CONFLICT_RC=!errorlevel!"
+        if "!VENV_CONFLICT_RC!"=="3" (
+            if not defined SDK_CONFLICT (
+                echo       [WARN] The MCP SDK is NOT installed: the tool named above is in the project venv
+                echo       and needs another version of it; installing it there would break that tool.
+                echo       MCP over HTTP ^(/mcp, /sse, /messages^) will answer 503; the rest of the bridge
+                echo       works. To have both, keep that tool in an environment of its own.
+            )
+            if not defined LITE_REQ (
+                set "LITE_REQ=!TEMP!\arena-requirements-lite-!RANDOM!.txt"
+                findstr /v /b /i /c:"mcp==" /c:"python-multipart" "!FULL_REQ!" > "!LITE_REQ!"
+            )
+            set "REQ_FILE=!LITE_REQ!"
+        )
+        if "!VENV_CONFLICT_RC!"=="0" (
+            if defined SDK_CONFLICT echo       The project venv does not have that tool: the MCP SDK is installed into it after all
             set "REQ_FILE=!FULL_REQ!"
         )
     )

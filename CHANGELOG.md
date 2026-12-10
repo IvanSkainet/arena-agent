@@ -9,10 +9,12 @@
     version is negotiated by the SDK, and `DELETE /mcp` answers `405`.
 - **Behaviour change.** The floor is Python 3.11: `requires-python` in
     `pyproject.toml`, the CI matrix `3.11–3.14`, the installers' version
-    checks and the README badges. A Python 3.10 installation can no longer
-    update into this release (3.10 reached end of life on 1 October 2026). The
-    auto-updater does not check `requires-python`: bring the installation's
-    interpreter to 3.11 before updating it.
+    checks and the README badges. Python 3.10 is no longer supported (it
+    reached end of life on 1 October 2026). The auto-updater does not check
+    `requires-python`, so nothing stops a 3.10 installation from taking this
+    release: bring the installation's interpreter to 3.11 before updating
+    it. `agentctl update` now exits 1, and no longer prints "Update
+    completed successfully!", when the installer it runs refuses.
 - The SDK is optional. Without it the four MCP routes answer `503` with
     the JSON-RPC error `-32000`, whose `data.install` names the
     conflict-aware install command and `data.conflicts` names another
@@ -20,14 +22,22 @@
     everything else. `ARENA_LITE=1` skips the SDK installation step; an SDK
     that is already in the interpreter the bridge runs keeps working — a
     fresh virtual environment the install creates for the bridge has none.
+    `install.sh` and `install.bat` leave the SDK out when another tool in
+    the Python they install into needs a different `mcp`; when they fall
+    back to the project `.venv`, they ask again there, so a tool in an
+    existing `.venv` keeps its `mcp` too.
 - Termux: the SDK installs from its own hash-pinned lock
     `scripts/requirements-termux-mcp.txt` as an optional step (Python
-    3.11+, compiles two packages with Rust); a failed step leaves a
-    working bridge without the SDK, and `ARENA_LITE=1` skips the step (an
-    SDK that is already in that Python stays and keeps working).
-- The SDK's answer codes: a body that nests too deeply is `400 -32700`,
-    a body over 50 MiB is `413 -32600`, a body that is not one JSON-RPC
-    message is `400 -32602` on `POST /mcp`, a notification sent with an
+    3.11+, compiles two packages with Rust). A failed step does not fail
+    the install, and `ARENA_LITE=1` skips the step; either way an SDK that
+    is already in that Python stays and keeps working, and without one MCP
+    over HTTP answers `503`. The command that `503` names starts with
+    `ARENA_LITE=0`, so it installs the SDK from a shell that still exports
+    `ARENA_LITE=1`.
+- The SDK's answer codes: a body that is not valid JSON, or nests too
+    deeply, is `400 -32700`, a body over 50 MiB is `413 -32600`, valid JSON
+    that is not one JSON-RPC message (a batch such as `[]`) is `400 -32602`
+    on `POST /mcp`, a notification sent with an
     `id` is `-32601`, and an unusable `id` is `400 -32600` on `POST /mcp`
     and `POST /messages` before anything runs.
 

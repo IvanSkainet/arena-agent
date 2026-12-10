@@ -64,26 +64,29 @@ def _tree(tmp_path: Path, *, conflicting: str | None = None) -> tuple[Path, dict
 
 def _harness_sh(root: Path, venv: str = "") -> tuple[list[str], str]:
     """The command and the text of a script that runs the block of install.sh and prints the file chosen for pip."""
-    # `venv` adds the fallback to the project venv: "clean" is an interpreter without the other tool, "same" has it.
+    # `venv` adds the fallback to the project venv: "clean" is an interpreter without the other tool, "same" has
+    # it, and "only" is a venv that has it when the first Python does not.
     fallback = ""
+    first = "KEPT_PYTHONPATH=\"${PYTHONPATH:-}\"\nunset PYTHONPATH\n" if venv == "only" else ""
     if venv:
-        forget = "unset PYTHONPATH\n" if venv == "clean" else ""
+        forget = {"clean": "unset PYTHONPATH\n", "only": "export PYTHONPATH=\"$KEPT_PYTHONPATH\"\n"}.get(venv, "")
         fallback = f"{forget}VENV_PY=\"$PY\"\n{_block('install.sh', 'venv requirements')}\n"
     text = ("set -u\ninfo() { echo \"INFO $*\"; }\nwarn() { echo \"WARN $*\"; }\n"
             f"PY='{sys.executable}'\nINSTALL_DIR='{root}'\nREQ_FILE=\"$INSTALL_DIR/requirements.txt\"\n"
-            f"{_block('install.sh')}\n{fallback}echo \"===\"\ncat \"$REQ_FILE\"\n")
+            f"{first}{_block('install.sh')}\n{fallback}echo \"===\"\ncat \"$REQ_FILE\"\n")
     return ["bash"], text
 
 
 def _harness_bat(root: Path, venv: str = "") -> tuple[list[str], str]:
     """The same for install.bat, with the line ends that cmd.exe needs."""
     fallback = ""
+    first = "set \"KEPT_PYTHONPATH=!PYTHONPATH!\"\nset \"PYTHONPATH=\"\n" if venv == "only" else ""
     if venv:
-        forget = "set \"PYTHONPATH=\"\n" if venv == "clean" else ""
+        forget = {"clean": "set \"PYTHONPATH=\"\n", "only": "set \"PYTHONPATH=!KEPT_PYTHONPATH!\"\n"}.get(venv, "")
         fallback = f"{forget}{_block('install.bat', 'venv requirements')}\n"
     text = ("@echo off\nsetlocal enabledelayedexpansion\n"
             f"set \"PYTHON=\"{sys.executable}\"\"\nset \"BRIDGE_DIR={root}\"\nset \"REQ_FILE=!BRIDGE_DIR!\\requirements.txt\"\n"
-            f"{_block('install.bat')}\n{fallback}echo ===\ntype \"!REQ_FILE!\"\n")
+            f"{first}{_block('install.bat')}\n{fallback}echo ===\ntype \"!REQ_FILE!\"\n")
     return ["cmd", "/d", "/c"], text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
@@ -182,9 +185,48 @@ def test_lite_asked_for_by_the_owner_holds_in_the_project_venv(harness, tmp_path
     assert _names(chosen) == _core_names()
 
 
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_project_venv_that_holds_the_other_tool_goes_lite_though_the_first_python_had_none(harness, tmp_path: Path) -> None:
+    """The first Python had nothing against the pin and refused pip; an existing `.venv` holds the tool. It keeps its `mcp`."""
+    _needs_an_interpreter_without_a_real_conflict()
+    output, chosen = _run(functools.partial(harness, venv="only"), tmp_path, conflicting="mcp==1.28.1")
+    assert "other-tool 1.0 requires mcp==1.28.1" in output
+    assert "The MCP SDK is NOT installed" in output
+    assert "project venv" in output
+    assert _names(chosen) == _core_names()
+    assert [line for line in chosen if line.startswith("aiohttp")] == [line for line in _requirement_lines() if line.startswith("aiohttp")]
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_project_venv_with_nothing_against_the_pin_gets_the_whole_file_and_no_warning(harness, tmp_path: Path) -> None:
+    """Neither interpreter objects: the second check changes nothing and says nothing."""
+    _needs_an_interpreter_without_a_real_conflict()
+    output, chosen = _run(functools.partial(harness, venv="clean"), tmp_path)
+    assert "NOT installed" not in output
+    assert "after all" not in output
+    assert _names(chosen) == _names(_requirement_lines())
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_lite_asked_for_by_the_owner_holds_in_a_project_venv_that_was_never_checked(harness, tmp_path: Path) -> None:
+    """With ARENA_LITE=1 the venv is not asked at all: the warning about its tool would be noise, the file stays lite."""
+    output, chosen = _run(functools.partial(harness, venv="only"), tmp_path, lite=True, conflicting="mcp==1.28.1")
+    assert "NOT installed" not in output
+    assert _names(chosen) == _core_names()
+
+
+def test_install_bat_filters_the_sdk_lines_the_same_way_in_both_places() -> None:
+    """cmd.exe has no function to share: the filter is written twice, and the two copies have to stay one filter."""
+    pattern = r"findstr /v /b /i (.+?) \"!(?:REQ_FILE|FULL_REQ)!\""
+    first = re.findall(pattern, _block("install.bat"))
+    second = re.findall(pattern, _block("install.bat", "venv requirements"))
+    assert len(first) == 1
+    assert second == first
+
+
 def test_the_filters_of_both_installers_remove_exactly_the_sdk_lines() -> None:
     """Checked on every platform by reading the two patterns; the tests above run them."""
-    sh = re.search(r"grep -v -i -E '([^']+)' \"\$REQ_FILE\"", _block("install.sh"))
+    sh = re.search(r"grep -v -i -E '([^']+)' \"\$FULL_REQ\"", _block("install.sh"))
     bat = re.findall(r'/c:"([^"]+)"', re.search(r"findstr /v /b /i (.+?) \"!REQ_FILE!\"", _block("install.bat")).group(1))
     assert sh
     assert bat

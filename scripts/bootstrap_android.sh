@@ -212,11 +212,11 @@ install_mcp_sdk() {
     return "$status"
 }
 if [[ "${ARENA_LITE:-0}" = "1" ]]; then
-    say "MCP SDK: skipped (ARENA_LITE=1); /mcp and /sse will answer 503, the rest of the bridge works"
+    say "MCP SDK: skipped (ARENA_LITE=1); unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works."
 elif install_mcp_sdk; then
     say "MCP SDK: installed and hash-verified"
 else
-    say "MCP SDK: not installed; /mcp and /sse will answer 503, the rest of the bridge works. Run this installer again to retry."
+    say "MCP SDK: not installed by this run; unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works. Run this installer again to retry."
 fi
 
 # --------------------------------------------------------------- token
