@@ -5,3 +5,26 @@
 # the lock ratchet checks hash presence and security scanners check advisories.
 exclude_paths:
   - "ci/guarddog/requirements.txt"
+
+# `assert` is the assertion mechanism of this test suite, and Codacy's
+# security engines flag every one of them as "`assert` in non-test code".
+# The claim is false for this repository: the flagged files are all under
+# `tests/`, and the same rule does not fire in the project's own gates
+# because those scope their scan to production code --
+# `.github/workflows/security-scan.yml` passes `arena/` to semgrep and
+# `arena/` to bandit, so tests are outside their reach by construction,
+# not by an inline suppression.
+#
+# Scoped per engine rather than as a global `exclude_paths` entry on
+# purpose. A global exclusion would also drop the tests from duplication,
+# complexity and coverage metrics, where they are wanted; only the two
+# security engines, which cannot tell a test file from a shipped module,
+# need the carve-out. `tests/**` is the whole directory because the rule is
+# a property of the file's role, not of any particular assertion.
+engines:
+  bandit:
+    exclude_paths:
+      - "tests/**"
+  semgrep:
+    exclude_paths:
+      - "tests/**"
