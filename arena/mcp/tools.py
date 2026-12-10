@@ -164,8 +164,62 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
         pass
 
 
-    def call_tool(name: str, args: dict) -> dict:
+    _MCP_AUDIT_HEAVY_ARG_KEYS = frozenset({
+        "content", "data", "base64", "image", "stdin", "body", "bytes",
+        "file_data", "attachment", "script", "source", "patch", "text",
+        "new_content", "old_content", "stdout", "stderr", "result",
+    })
+
+    def _mcp_audit_args(args: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in args.items():
+            if k in _MCP_AUDIT_HEAVY_ARG_KEYS:
+                out[k] = f"<omitted:{len(str(v))} chars>" if v is not None else None
+            elif isinstance(v, str) and len(v) > 2000:
+                out[k] = v[:2000] + f"...<truncated {len(v) - 2000}>"
+            else:
+                out[k] = v
+        return out
+
+    def _audit_mcp_tool_call(name: str, args: dict[str, Any], result: dict[str, Any],
+                             *, transport: str, request_id: Any) -> None:
+        try:
+            is_error = bool(result.get("isError")) if isinstance(result, dict) else True
+            event: dict[str, Any] = {
+                "type": "mcp_tool_call",
+                "tool": name,
+                "transport": transport,
+                "request_id": request_id,
+                "ok": not is_error,
+            }
+            if isinstance(args, dict):
+                event["arg_keys"] = sorted(str(k) for k in args.keys())
+                # Lift cmd/cwd/path to top level so audit sanitizer applies its
+                # cmd-specific hashing/truncation/redaction and the record is
+                # directly greppable by operators (issue #764).
+                for src, dst in (("cmd", "cmd"), ("command", "cmd"), ("cwd", "cwd"), ("path", "path")):
+                    val = args.get(src)
+                    if isinstance(val, str) and val and dst not in event:
+                        event[dst] = val
+                event["arguments"] = _mcp_audit_args(args)
+            if is_error and isinstance(result, dict):
+                content = result.get("content")
+                if isinstance(content, list) and content:
+                    first = content[0]
+                    if isinstance(first, dict) and isinstance(first.get("text"), str):
+                        event["error"] = first["text"][:500]
+            ctx.audit(event)
+        except Exception:
+            # Audit must never break tool dispatch.
+            pass
+
+    def call_tool(name: str, args: dict, *, transport: str = "mcp", request_id: Any = None) -> dict:
         """MCP tool dispatcher."""
+        def _finish(result: dict[str, Any]) -> dict[str, Any]:
+            _audit_mcp_tool_call(name, args if isinstance(args, dict) else {}, result,
+                                 transport=transport, request_id=request_id)
+            return result
+
         try:
             args = _accept_synonyms(name, args)
             # v4.97.0: full agent stop (kill-switch). Read-only tools still
@@ -174,10 +228,10 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             # MCP tools/call AND /v1/extension/execute -- funnels through here.
             _halt_block = _agent_halt_block_for_tool(name)
             if _halt_block is not None:
-                return {"isError": True,
-                        "content": [{"type": "text",
-                                     "text": json.dumps(_halt_block,
-                                                        ensure_ascii=False)}]}
+                return _finish({"isError": True,
+                                "content": [{"type": "text",
+                                             "text": json.dumps(_halt_block,
+                                                                ensure_ascii=False)}]})
             for handler in (
                 # v4.96.0: agent-authored custom tools (self-extending
                 # environment). Resolved first; recursion goes back through
@@ -235,10 +289,10 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             ):
                 result = handler()
                 if result is not None:
-                    return result
+                    return _finish(result)
         except Exception as e:
-            return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {type(e).__name__}: {e}"}]}
-        return {"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]}
+            return _finish({"isError": True, "content": [{"type": "text", "text": f"ERROR: {type(e).__name__}: {e}"}]})
+        return _finish({"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]})
 
 
     def handle_rpc(msg: dict) -> dict | None:
@@ -259,7 +313,16 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             return {"jsonrpc": "2.0", "id": rid, "result": {"tools": tools}}
         if m == "tools/call":
             params = msg.get("params") or {}
-            return {"jsonrpc": "2.0", "id": rid, "result": call_tool(params.get("name", ""), params.get("arguments") or {})}
+            return {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "result": call_tool(
+                    params.get("name", ""),
+                    params.get("arguments") or {},
+                    transport="mcp",
+                    request_id=rid,
+                ),
+            }
         if m == "notifications/initialized":
             return None
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"Method not found: {m}"}}
