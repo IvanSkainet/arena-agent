@@ -85,42 +85,59 @@ def cmd_doctor_fix(_args: list[str]) -> int:
     print("\nAll auto-fixable issues resolved.")
     return 0
 
-def cmd_update(args: list[str]) -> int:
-    has_git = shutil.which("git") is not None
-    if has_git:
-        print("=== Checking updates via Git ===")
-        res = subprocess.run(["git", "pull"], cwd=str(ROOT), capture_output=True, text=True)
-        print(res.stdout)
-        if res.stderr.strip():
-            print("Details:", res.stderr)
-    else:
+def _pull_with_git() -> None:
+    """Fetch the new code when git is there; say how to do it by hand when it is not."""
+    if shutil.which("git") is None:
         print("=== Git not found ===")
         print("To update manually: unpack the new release archive over your existing")
         print("arena-bridge folder, then run update.bat (Windows) or update.sh (Linux).")
+        return
+    print("=== Checking updates via Git ===")
+    res = subprocess.run(["git", "pull"], cwd=str(ROOT), capture_output=True, text=True)
+    print(res.stdout)
+    if res.stderr.strip():
+        print("Details:", res.stderr)
 
+
+def _rerun_linux_installer() -> int:
+    """The exit code of the Linux services installer; 0 when there is none and the services are restarted instead."""
+    installer = ROOT / "scripts" / "install_linux_service.sh"
+    if installer.exists():
+        print("=== Re-running Linux services installer ===")
+        return subprocess.run(["bash", str(installer)], cwd=str(ROOT)).returncode
+    print("=== Restarting systemd services ===")
+    subprocess.run(["systemctl", "--user", "daemon-reload"])
+    services = ["arena-bridge.service", "arena-mcp-stream.service", "arena-mcp-ws.service", "arena-task-runner.service", "arena-web-gateway.service"]
+    subprocess.run(["systemctl", "--user", "restart"] + services)
+    return 0
+
+
+def _rerun_windows_installer() -> int:
+    """The exit code of the Windows installer; 0 when there is none to run."""
+    installer = ROOT / "scripts" / "install_windows_service.ps1"
+    if installer.exists():
+        print("=== Re-running Windows installer ===")
+        return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=str(ROOT)).returncode
+    print("=== Windows services ===")
+    print("Run 'update.bat' in the arena-bridge folder to restart all services.")
+    return 0
+
+
+def _rerun_installer() -> int:
+    """Run the installer of this platform and return its exit code."""
+    system = platform.system()
+    if system == "Linux":
+        return _rerun_linux_installer()
+    if system == "Windows":
+        return _rerun_windows_installer()
+    print("Please restart the agent services manually on this platform.")
+    return 0
+
+
+def cmd_update(args: list[str]) -> int:
+    _pull_with_git()
     # An installer that refuses (a Python older than the floor, for one) exits non-zero: the update did not happen.
-    installer_exit = 0
-    if platform.system() == "Linux":
-        installer = ROOT / "scripts" / "install_linux_service.sh"
-        if installer.exists():
-            print("=== Re-running Linux services installer ===")
-            installer_exit = subprocess.run(["bash", str(installer)], cwd=str(ROOT)).returncode
-        else:
-            print("=== Restarting systemd services ===")
-            subprocess.run(["systemctl", "--user", "daemon-reload"])
-            services = ["arena-bridge.service", "arena-mcp-stream.service", "arena-mcp-ws.service", "arena-task-runner.service", "arena-web-gateway.service"]
-            subprocess.run(["systemctl", "--user", "restart"] + services)
-    elif platform.system() == "Windows":
-        installer = ROOT / "scripts" / "install_windows_service.ps1"
-        if installer.exists():
-            print("=== Re-running Windows installer ===")
-            installer_exit = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=str(ROOT)).returncode
-        else:
-            print("=== Windows services ===")
-            print("Run 'update.bat' in the arena-bridge folder to restart all services.")
-    else:
-        print("Please restart the agent services manually on this platform.")
-
+    installer_exit = _rerun_installer()
     if installer_exit:
         print(f"\nUpdate NOT completed: the installer exited with code {installer_exit}. Read its output above.")
         return 1

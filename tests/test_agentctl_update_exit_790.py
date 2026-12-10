@@ -52,3 +52,27 @@ def test_an_installer_that_succeeds_is_still_a_completed_update(
     assert code == 0
     assert "Update completed successfully!" in output
     assert "NOT completed" not in output
+
+
+@pytest.mark.parametrize(("system", "commands", "says"), [
+    ("Linux", [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "restart"]], "=== Restarting systemd services ==="),
+    ("Windows", [], "Run 'update.bat' in the arena-bridge folder"),
+    ("Darwin", [], "Please restart the agent services manually on this platform."),
+])
+def test_without_an_installer_the_update_does_what_it_did_before_and_completes(
+        system: str, commands: list[list[str]], says: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """Splitting `cmd_update` into steps changed none of them: no installer means a restart or a hint, and exit 0."""
+    ran: list[list[str]] = []
+    monkeypatch.setattr(maintenance, "ROOT", tmp_path)
+    monkeypatch.setattr(maintenance.platform, "system", lambda: system)
+    monkeypatch.setattr(maintenance.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(maintenance.subprocess, "run", lambda argv, **_kwargs: ran.append(argv) or types.SimpleNamespace(returncode=5))
+    code = maintenance.cmd_update([])
+    output = capsys.readouterr().out
+    assert [argv[:len(expected)] for argv, expected in zip(ran, commands)] == commands
+    assert len(ran) == len(commands)
+    assert says in output
+    # The exit code of `systemctl` was never read, and still is not: only an installer can fail the update.
+    assert code == 0
+    assert "Update completed successfully!" in output
