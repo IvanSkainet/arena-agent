@@ -179,7 +179,7 @@ def bounded_argument_keys(args: dict[str, Any]) -> list[str]:
         if index >= _MAX_NODES:
             keys.append("<omitted:node limit>")
             break
-        keys.append(redact_string(str(key))[:256])
+        keys.append(redact_string(key)[:256])
     return sorted(keys)
 
 
@@ -235,7 +235,7 @@ def audit_tool_call(context: ToolCallAuditContext, name: str, args: dict[str, An
     """Emit one sanitized dispatch event without affecting tool execution."""
     try:
         context.audit(_make_audit_event(context, name, args, result))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
         logger.debug("MCP tool audit failed (%s)", type(exc).__name__)
 
 
