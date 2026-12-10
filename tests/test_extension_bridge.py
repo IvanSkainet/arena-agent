@@ -47,6 +47,29 @@ def test_extension_preview_and_execute_runtime():
 
 
 
+def test_extension_tool_call_forwards_transport_and_call_id():
+    seen = []
+    runtime = make_extension_bridge_runtime(ExtensionBridgeRuntimeContext(
+        call_tool=lambda _name, _args: {},
+        audit=lambda _event: None,
+        call_tool_with_metadata=lambda name, args, transport, request_id: seen.append(
+            (name, args, transport, request_id)
+        ) or {"content": [{"type": "text", "text": '{"ok": true}'}]},
+    ))
+    payload = {
+        "site": {"origin": "https://chat.openai.com"},
+        "payload": {"bridge": "arena", "version": 1, "calls": [
+            {"id": "extension-call-42", "tool": "mission.family", "arguments": {}}
+        ]},
+        "mode": {"approve": True},
+    }
+
+    result = runtime.execute_sync(payload)
+
+    assert result["ok"] is True
+    assert seen == [("mission.family", {}, "extension", "extension-call-42")]
+
+
 def test_extension_execute_requires_approval_for_dangerous_call():
     runtime, _seen = _runtime()
     payload = {

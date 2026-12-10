@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import types as _types
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from arena.mcp.tool_asr import handle_asr_tool
 from arena.mcp.tool_audit import handle_audit_tool
 from arena.mcp.tool_browser import handle_browser_tool
 from arena.mcp.tool_browser_headed import handle_browser_headed_tool
+from arena.mcp.tool_call_audit import ToolCallAuditContext, audit_tool_call
 from arena.mcp.tool_capability_gap import handle_capability_gap_tool
 from arena.mcp.tool_code import handle_code_tool
 from arena.mcp.tool_code_artifact import handle_code_artifact_tool
@@ -54,6 +56,8 @@ from arena.mcp.tool_ship import handle_ship_tool
 from arena.mcp.tool_utils import make_run_local, make_run_sd, text_content
 from arena.mcp.tool_watch import handle_watch_tool
 from arena.mcp.tool_workbench import handle_workbench_tool
+
+_AUDIT_REQUEST_ID_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -102,8 +106,8 @@ class McpToolRuntime:
     run_local: Callable[..., tuple[int, str, str]]
     run_sd: Callable[..., tuple[int, str, str]]
     text_content: Callable[[str], dict[str, Any]]
-    call_tool: Callable[[str, dict[str, Any]], dict[str, Any]]
-    handle_rpc: Callable[[dict[str, Any]], dict[str, Any] | None]
+    call_tool: Callable[..., dict[str, Any]]
+    handle_rpc: Callable[..., dict[str, Any] | None]
 
 
 # One concept, one meaning -- whatever the handler happens to call it.
@@ -137,8 +141,10 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
     ns = tool.split(".", 1)[0]
     # Only for namespaces that actually disagree with themselves; elsewhere a
     # "name" and a "project" could legitimately be two different things.
-    if ns not in {"code_project", "code_run", "code_session",
-                  "tool_foundry", "capability_gap", "mission"}:
+    if ns not in {
+        "code_project", "code_run", "code_session",
+        "tool_foundry", "capability_gap", "mission",
+    }:
         return args
     out = dict(args)
     for group in _ARG_SYNONYMS:
@@ -155,69 +161,37 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
 def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
     run_local = make_run_local(ctx.subprocess_kwargs, bin_dir=ctx.bin_dir)
     run_sd = make_run_sd(bin_dir=ctx.bin_dir, subprocess_kwargs=ctx.subprocess_kwargs)
+    audit_context: ContextVar[tuple[str, Any] | None] = ContextVar("mcp_tool_audit_context", default=None)
     # Preserve historical module names for compatibility diagnostics/tests.
-    try:
-        run_local.__module__ = __name__
-        run_sd.__module__ = __name__
-        text_content.__module__ = __name__
-    except Exception:
-        pass
+    run_local.__module__ = __name__
+    run_sd.__module__ = __name__
+    text_content.__module__ = __name__
 
+    def call_tool(
+        name: str,
+        args: dict,
+        *,
+        transport: str | None = None,
+        request_id: Any = _AUDIT_REQUEST_ID_UNSET,
+    ) -> dict:
+        """Dispatch a tool while inheriting audit metadata for nested calls."""
+        parent_context = audit_context.get()
+        if transport is None:
+            transport = parent_context[0] if parent_context is not None else "internal"
+        if request_id is _AUDIT_REQUEST_ID_UNSET:
+            request_id = parent_context[1] if parent_context is not None else None
+        context_token = audit_context.set((transport, request_id))
 
-    _MCP_AUDIT_HEAVY_ARG_KEYS = frozenset({
-        "content", "data", "base64", "image", "stdin", "body", "bytes",
-        "file_data", "attachment", "script", "source", "patch", "text",
-        "new_content", "old_content", "stdout", "stderr", "result",
-    })
-
-    def _mcp_audit_args(args: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for k, v in args.items():
-            if k in _MCP_AUDIT_HEAVY_ARG_KEYS:
-                out[k] = f"<omitted:{len(str(v))} chars>" if v is not None else None
-            elif isinstance(v, str) and len(v) > 2000:
-                out[k] = v[:2000] + f"...<truncated {len(v) - 2000}>"
-            else:
-                out[k] = v
-        return out
-
-    def _audit_mcp_tool_call(name: str, args: dict[str, Any], result: dict[str, Any],
-                             *, transport: str, request_id: Any) -> None:
-        try:
-            is_error = bool(result.get("isError")) if isinstance(result, dict) else True
-            event: dict[str, Any] = {
-                "type": "mcp_tool_call",
-                "tool": name,
-                "transport": transport,
-                "request_id": request_id,
-                "ok": not is_error,
-            }
-            if isinstance(args, dict):
-                event["arg_keys"] = sorted(str(k) for k in args.keys())
-                # Lift cmd/cwd/path to top level so audit sanitizer applies its
-                # cmd-specific hashing/truncation/redaction and the record is
-                # directly greppable by operators (issue #764).
-                for src, dst in (("cmd", "cmd"), ("command", "cmd"), ("cwd", "cwd"), ("path", "path")):
-                    val = args.get(src)
-                    if isinstance(val, str) and val and dst not in event:
-                        event[dst] = val
-                event["arguments"] = _mcp_audit_args(args)
-            if is_error and isinstance(result, dict):
-                content = result.get("content")
-                if isinstance(content, list) and content:
-                    first = content[0]
-                    if isinstance(first, dict) and isinstance(first.get("text"), str):
-                        event["error"] = first["text"][:500]
-            ctx.audit(event)
-        except Exception:
-            # Audit must never break tool dispatch.
-            pass
-
-    def call_tool(name: str, args: dict, *, transport: str = "mcp", request_id: Any = None) -> dict:
-        """MCP tool dispatcher."""
         def _finish(result: dict[str, Any]) -> dict[str, Any]:
-            _audit_mcp_tool_call(name, args if isinstance(args, dict) else {}, result,
-                                 transport=transport, request_id=request_id)
+            try:
+                audit_tool_call(
+                    ToolCallAuditContext(ctx.audit, transport, request_id),
+                    name,
+                    args if isinstance(args, dict) else {},
+                    result,
+                )
+            finally:
+                audit_context.reset(context_token)
             return result
 
         try:
@@ -228,10 +202,13 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             # MCP tools/call AND /v1/extension/execute -- funnels through here.
             _halt_block = _agent_halt_block_for_tool(name)
             if _halt_block is not None:
-                return _finish({"isError": True,
-                                "content": [{"type": "text",
-                                             "text": json.dumps(_halt_block,
-                                                                ensure_ascii=False)}]})
+                return _finish({
+                    "isError": True,
+                    "content": [{
+                        "type": "text",
+                        "text": json.dumps(_halt_block, ensure_ascii=False),
+                    }],
+                })
             for handler in (
                 # v4.96.0: agent-authored custom tools (self-extending
                 # environment). Resolved first; recursion goes back through
@@ -295,10 +272,16 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
         return _finish({"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]})
 
 
-    def handle_rpc(msg: dict) -> dict | None:
-        """JSON-RPC 2.0 handler for MCP."""
+    def handle_rpc(
+        msg: dict,
+        *,
+        transport: str = "mcp",
+        audit_request_id: Any = _AUDIT_REQUEST_ID_UNSET,
+    ) -> dict | None:
+        """Handle JSON-RPC while preserving the actual ingress for audit."""
         m = msg.get("method", "")
         rid = msg.get("id")
+        call_request_id = rid if audit_request_id is _AUDIT_REQUEST_ID_UNSET else audit_request_id
         if m == "initialize":
             return {"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-03-26",
@@ -319,8 +302,8 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
                 "result": call_tool(
                     params.get("name", ""),
                     params.get("arguments") or {},
-                    transport="mcp",
-                    request_id=rid,
+                    transport=transport,
+                    request_id=call_request_id,
                 ),
             }
         if m == "notifications/initialized":

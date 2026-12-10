@@ -15,6 +15,7 @@ from arena.extension_bridge.policy import classify_tool_risk, extension_policy_s
 class ExtensionBridgeRuntimeContext:
     call_tool: Callable[[str, dict[str, Any]], dict[str, Any]]
     audit: Callable[[dict[str, Any]], None]
+    call_tool_with_metadata: Callable[[str, dict[str, Any], str, Any], dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,12 @@ def make_extension_bridge_runtime(ctx: ExtensionBridgeRuntimeContext) -> Extensi
         for call in calls_list:
             raw_args = call.get("arguments")
             call_args: dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
-            raw = ctx.call_tool(str(call.get("tool", "")), call_args)
+            tool_name = str(call.get("tool", ""))
+            call_id = str(call.get("id", "") or "")
+            if ctx.call_tool_with_metadata is not None:
+                raw = ctx.call_tool_with_metadata(tool_name, call_args, "extension", call_id)
+            else:
+                raw = ctx.call_tool(tool_name, call_args)
             result = _normalize_call_tool_result(raw)
             parsed = result.get("parsed") if (isinstance(result, dict) and isinstance(result.get("parsed"), dict)) else {}
             raw_err = raw.get("isError", False) if isinstance(raw, dict) else False

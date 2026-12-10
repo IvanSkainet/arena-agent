@@ -1,4 +1,5 @@
-"""MCP tool calls must leave an audit record (#764).
+"""
+MCP tool calls must leave an audit record (#764).
 
 Measured bug: a command run through MCP (exec.exec / fs.write) produced no
 audit.jsonl record, while the same action over REST did. The MCP dispatcher is
@@ -6,10 +7,12 @@ the single gate (arena.mcp.tools.call_tool) so the audit belongs there.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from arena.mcp import tools as mcp_tools
+from arena.mcp.tool_call_audit import audit_tool_result_ok, sanitize_tool_arguments
 from arena.mcp.tools import McpToolContext, make_mcp_tool_runtime
+from arena.observability.redact import register_literal_secret
 
 
 def _ctx(tmp_path: Path, audit_sink: list[dict]):
@@ -120,7 +123,6 @@ def test_audit_failure_does_not_break_tool_call(tmp_path):
     def boom(_event):
         raise RuntimeError("disk full")
 
-    rt = make_mcp_tool_runtime(_ctx(tmp_path, []))
     # Replace audit with a failing one by rebuilding context manually.
     ctx = _ctx(tmp_path, [])
     ctx = McpToolContext(**{**ctx.__dict__, "audit": boom})
@@ -130,3 +132,97 @@ def test_audit_failure_does_not_break_tool_call(tmp_path):
     # Tool still returns a result; audit failure must not surface.
     assert isinstance(result, dict)
     assert not result.get("isError")
+
+
+def test_nested_arguments_redact_credentials_and_omit_payloads():
+    args = {
+        "auth": {"type": "bearer", "value": "literal-private-token"},
+        "headers": {"X-Api-Key": "header-secret", "Cookie": "session-cookie"},
+        "files": [{"path": "note.txt", "content": "file contents"}],
+        "runs": [{"code": "print('private')"}],
+    }
+
+    sanitized = sanitize_tool_arguments(args)
+
+    assert sanitized["auth"] == "<redacted>"
+    assert sanitized["headers"] == {"X-Api-Key": "<redacted>", "Cookie": "<redacted>"}
+    assert sanitized["files"][0]["content"].startswith("<omitted:")
+    assert sanitized["runs"][0]["code"].startswith("<omitted:")
+
+
+def test_string_is_redacted_before_truncation():
+    secret = "private-secret-value-123456"
+    register_literal_secret(secret, kind="test-secret")
+    sanitized = sanitize_tool_arguments({"description": "x" * 1990 + secret})
+
+    assert secret not in sanitized["description"]
+    assert "<redacted" in sanitized["description"]
+    assert "<truncated" in sanitized["description"]
+
+
+def test_dispatch_event_uses_bounded_recursive_arguments(tmp_path):
+    events: list[dict] = []
+    rt = make_mcp_tool_runtime(_ctx(tmp_path, events))
+    sensitive = "literal-token-for-audit-test"
+
+    rt.call_tool("unknown.audit-test", {
+        "auth": {"value": sensitive},
+        "headers": {"X-Api-Key": sensitive, "Cookie": sensitive},
+        "files": [{"content": "large private file"}],
+    })
+
+    event = events[-1]
+    assert event["transport"] == "internal"
+    assert sensitive not in repr(event)
+    assert event["arguments"]["files"][0]["content"].startswith("<omitted:")
+    assert event["arguments"]["headers"]["Cookie"] == "<redacted>"
+
+
+def test_nested_calls_inherit_transport_and_request_id(tmp_path, monkeypatch):
+    events: list[dict] = []
+    rt = make_mcp_tool_runtime(_ctx(tmp_path, events))
+
+    def nested_dispatch(name, _args, *, ctx):
+        if name == "outer.audit-test":
+            return ctx.call_tool("inner.audit-test", {})
+        if name == "inner.audit-test":
+            return {"content": [{"type": "text", "text": "ok"}]}
+        return None
+
+    monkeypatch.setattr(mcp_tools, "handle_custom_tool", nested_dispatch)
+    rt.call_tool("outer.audit-test", {}, transport="extension", request_id="extension-call-1")
+
+    nested_event, outer_event = events
+    assert nested_event["transport"] == outer_event["transport"] == "extension"
+    assert nested_event["request_id"] == outer_event["request_id"] == "extension-call-1"
+
+
+def test_non_mcp_json_rpc_ingress_preserves_transport_and_external_request_id(tmp_path):
+    events: list[dict] = []
+    rt = make_mcp_tool_runtime(_ctx(tmp_path, events))
+
+    rt.handle_rpc({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "unknown.audit-test", "arguments": {}},
+    }, transport="gateway", audit_request_id="gateway-request-9")
+
+    event = events[-1]
+    assert event["transport"] == "gateway"
+    assert event["request_id"] == "gateway-request-9"
+
+
+def test_exec_nonzero_and_timeout_are_not_audited_as_success():
+    assert not audit_tool_result_ok({
+        "isError": False,
+        "content": [{"type": "text", "text": '{"exit": 7}'}],
+    })
+    assert not audit_tool_result_ok({
+        "isError": False,
+        "content": [{"type": "text", "text": '{"exit": null, "timed_out": true}'}],
+    })
+    assert audit_tool_result_ok({
+        "isError": False,
+        "content": [{"type": "text", "text": '{"exit": 0}'}],
+    })
