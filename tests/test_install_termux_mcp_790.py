@@ -58,13 +58,90 @@ def test_a_tree_that_cannot_be_checked_for_conflicts_gets_no_sdk(tmp_path, missi
     assert not [call for call in calls if "python-cryptography rust" in call]
 
 
-def _refusal_command(bridge_dir, env) -> str:
+def _refusal_command(bridge_dir, env, python=None) -> str:
     """What the gate of the bridge in `bridge_dir` names as the repair, asked of that checkout itself."""
-    ask = "from arena.mcp import sdk_gate; print(sdk_gate.install_command())"
+    # The bridge of the simulated phone runs under `python`, by default the `python3` of that phone. The gate
+    # names the interpreter it runs under, so the question is asked as that one: the real interpreter of the
+    # tests in the command would have the installer run a real pip in it.
+    ask = "import sys; sys.executable = sys.argv[1]; from arena.mcp import sdk_gate; print(sdk_gate.install_command())"
+    python = python or pathlib.Path(env["PREFIX"]) / "bin" / "python3"
     # This interpreter with a fixed program; no shell, no outside input.
     # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    answer = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)  # nosec B603
+    answer = subprocess.run([sys.executable, "-c", ask, str(python)], capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)  # nosec B603
     return answer.stdout.strip()
+
+
+def _another_python(tmp_path, **what):
+    """A second interpreter on the simulated phone, as a venv is: its `python`, its `pip` and their own call log."""
+    binaries = tmp_path / "venv" / "bin"
+    binaries.mkdir(parents=True)
+    for name, script in {"python": LOGGING_STUB + python_stub(**{"older": False, **what}), "pip": LOGGING_STUB + "exit 0\n"}.items():
+        (binaries / name).write_text(script, encoding="utf-8")
+        (binaries / name).chmod(0o755)
+    return binaries / "python", binaries / "calls.log"
+
+
+def _sdk_runs(log):
+    """The calls of the stub `pip` beside `log` that were given the SDK lock."""
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return [call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]
+
+
+@SIMULATED
+def test_the_command_of_a_bridge_in_another_python_installs_the_sdk_into_that_python(tmp_path):
+    """The bridge that refused runs from a venv. Its command, run as given, checks and installs there, not in the `python3` on PATH."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python, its_log = _another_python(tmp_path)
+    result = _bash_in_simulated_termux(_refusal_command(bridge_dir, env, python), env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MCP SDK: installed and hash-verified" in result.stdout
+    there = its_log.read_text(encoding="utf-8").splitlines()
+    assert [call for call in there if call.startswith("python scripts/mcp_sdk_conflict.py")]
+    assert [call for call in there if call.startswith("python -m pip install ")]
+    sdk_run, = _sdk_runs(its_log)
+    assert "--require-hashes" in sdk_run
+    assert f"TMPDIR={tmp_path}/.cache/arena-mcp-build/tmp" in sdk_run
+    # The packages the bridge cannot start without still go where the installer starts the bridge from.
+    assert [call for call in log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
+    assert not _sdk_runs(log)
+
+
+@SIMULATED
+def test_the_python_of_the_bridge_is_the_one_whose_version_decides(tmp_path):
+    """The `python3` on PATH is new enough; the interpreter the command names is not, and it is the one that would import the SDK."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python, its_log = _another_python(tmp_path, older=True)
+    result = _bash_in_simulated_termux(_refusal_command(bridge_dir, env, python), env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"MCP SDK: needs Python 3.11 or newer, {python} is " in result.stdout
+    assert not _sdk_runs(its_log) and not _sdk_runs(log)
+    assert not [call for call in log.read_text(encoding="utf-8").splitlines() if "python-cryptography rust" in call]
+
+
+@SIMULATED
+def test_a_python_that_does_not_see_the_cryptography_of_termux_is_told_so_before_pip_refuses(tmp_path):
+    """Measured on the phone: in a plain venv pip refuses the lock over the unpinned `cryptography`, and a retry changes nothing."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python, its_log = _another_python(tmp_path, blind=True)
+    result = _bash_in_simulated_termux(_refusal_command(bridge_dir, env, python), env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"MCP SDK: {python} does not see the cryptography package that pkg installed" in result.stdout
+    assert "MCP SDK: installed and hash-verified" not in result.stdout
+    assert not _sdk_runs(its_log) and not _sdk_runs(log)
+
+
+@SIMULATED
+def test_an_interpreter_that_cannot_be_run_gets_no_sdk_and_is_named(tmp_path):
+    """ARENA_MCP_PYTHON that points nowhere: the step stops before Rust and says what it was given."""
+    gone = tmp_path / "gone" / "python"
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH, extra_env={"ARENA_MCP_PYTHON": str(gone)})
+    assert result.returncode == 0, result.stderr
+    assert f"MCP SDK: ARENA_MCP_PYTHON={gone} is not a program that can be run" in result.stdout
+    assert "MCP SDK: not installed by this run" in result.stdout
+    assert not [call for call in calls if "requirements-termux-mcp.txt" in call or "python-cryptography rust" in call]
 
 
 @SIMULATED

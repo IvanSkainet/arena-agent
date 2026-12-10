@@ -38,6 +38,18 @@ def installed_sdk_version() -> str | None:
         return None
 
 
+def _posix_word(text: str) -> str:
+    """`text` as one word of a POSIX shell, whatever characters it holds."""
+    # Inside double quotes the shell still expands `$`, a backtick and a backslash: a checkout named
+    # `arena$demo` would name another directory. Single quotes pass everything but the single quote itself.
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def _word(text: str) -> str:
+    """`text` as one word of the shell that runs the command on this host: cmd.exe knows double quotes only."""
+    return f'"{text}"' if os.name == "nt" else _posix_word(text)
+
+
 def install_command() -> str:
     """The command that installs the SDK on this host; it installs nothing when that would break another tool."""
     bridge = Path(sdk_conflict.__file__).resolve().parents[1]
@@ -47,15 +59,20 @@ def install_command() -> str:
         # from wherever it is. The checkout travels too — the installer's own default is $HOME/arena-bridge,
         # which is not where a custom install lives.
         termux = scripts / "install_termux.sh"
-        return f'ARENA_LITE=0 ARENA_BRIDGE_DIR="{bridge}" bash "{termux}"' if termux.is_file() else TERMUX_INSTALL_COMMAND
+        if not termux.is_file():
+            return TERMUX_INSTALL_COMMAND
+        # The interpreter travels as well. The installer's default is the `python3` on PATH; a bridge that
+        # runs from a venv, or from another Python, is not that one, and the SDK would land beside it.
+        where = f"ARENA_BRIDGE_DIR={_posix_word(str(bridge))} ARENA_MCP_PYTHON={_posix_word(sys.executable)}"
+        return f"ARENA_LITE=0 {where} bash {_posix_word(str(termux))}"
     # The interpreter by its path: `python` on PATH is often another one (`py -3.14`, a venv). The script when
     # the install has it, because `-m arena.sdk_conflict` only finds the package from the install directory.
     script = scripts / "mcp_sdk_conflict.py"
-    how = f'"{script}"' if script.is_file() else "-m arena.sdk_conflict"
+    how = _word(str(script)) if script.is_file() else "-m arena.sdk_conflict"
     pins = " ".join(f'"{pin}"' for pin in SDK_REQUIREMENTS)
     # A quoted absolute path runs in cmd.exe, which is what the tests and `shell=True` use. PowerShell reads
     # a leading quoted word as an expression: the refusal says to prefix the command with `&` there.
-    return f'"{sys.executable}" {how} --install {pins}'
+    return f"{_word(sys.executable)} {how} --install {pins}"
 
 
 def _shell(*, conflict: bool) -> str:

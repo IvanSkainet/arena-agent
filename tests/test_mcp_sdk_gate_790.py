@@ -5,6 +5,7 @@ import ast
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -26,6 +27,7 @@ except ModuleNotFoundError:  # pragma: no cover - only before Python 3.11
     import tomli as tomllib
 
 REPO = Path(__file__).resolve().parents[1]
+QUOTE = '"' if os.name == "nt" else "'"  # cmd.exe knows double quotes only; a POSIX shell expands `$` inside them.
 ENDPOINTS = [("POST", "/mcp", "mcp_post"), ("DELETE", "/mcp", "mcp_delete"), ("GET", "/sse", "sse"), ("POST", "/messages", "sse_messages")]
 
 
@@ -131,14 +133,14 @@ def test_the_refusal_carries_the_command_that_installs_every_pin(no_sdk: None, n
 def test_the_command_names_the_interpreter_of_the_bridge_and_the_script_that_checks_first(nothing_objects: None) -> None:
     """`python` on PATH is often another interpreter, and a bare `pip install` would replace another tool's SDK."""
     script = REPO / "scripts" / "mcp_sdk_conflict.py"
-    assert sdk_gate.install_command().startswith(f'"{sys.executable}" "{script}" --install "')
+    assert sdk_gate.install_command().startswith(f'{QUOTE}{sys.executable}{QUOTE} {QUOTE}{script}{QUOTE} --install "')
     assert script.is_file()
 
 
 def test_an_install_without_the_scripts_directory_runs_the_module(nothing_objects: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A wheel has no `scripts/`; the same code is reachable as a module there."""
     monkeypatch.setattr(sdk_gate.sdk_conflict, "__file__", str(tmp_path / "site" / "arena" / "sdk_conflict.py"))
-    assert sdk_gate.install_command().startswith(f'"{sys.executable}" -m arena.sdk_conflict --install "')
+    assert sdk_gate.install_command().startswith(f'{QUOTE}{sys.executable}{QUOTE} -m arena.sdk_conflict --install "')
 
 
 def test_a_tool_that_needs_another_sdk_is_named_and_the_refusal_does_not_say_to_install_over_it(
@@ -164,11 +166,45 @@ def test_in_termux_the_refusal_names_the_installer_not_pip(no_sdk: None, monkeyp
     monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: True)
     error = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]
     installer = REPO / "scripts" / "install_termux.sh"
-    expected = f'ARENA_LITE=0 ARENA_BRIDGE_DIR="{REPO}" bash "{installer}"'
+    expected = f"ARENA_LITE=0 ARENA_BRIDGE_DIR='{REPO}' ARENA_MCP_PYTHON='{sys.executable}' bash '{installer}'"
     assert error["data"]["install"] == expected
     assert error["message"].endswith(expected)
     assert "pip install" not in error["message"]
     assert installer.is_file()
+
+
+def test_in_termux_the_command_names_the_interpreter_of_the_bridge_that_refused(no_sdk: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Termux installer installs into the `python3` on PATH. A bridge in a venv is another Python and says which."""
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: True)
+    monkeypatch.setattr(sdk_gate.sys, "executable", "/data/data/com.termux/files/home/venv/bin/python")
+    command = _body(_answers(_ctx(), ENDPOINTS[:1])[0])["error"]["data"]["install"]
+    assert " ARENA_MCP_PYTHON='/data/data/com.termux/files/home/venv/bin/python' bash " in command
+
+
+AWKWARD = "arena$HOME `id` it's \\n here"  # What a POSIX shell would expand or end a word at, inside double quotes or outside.
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX form of the command; cmd.exe has its own quoting")
+@pytest.mark.parametrize("termux", [True, False])
+def test_a_checkout_whose_path_the_shell_would_expand_reaches_the_command_whole(termux: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Run through `sh`, not compared: the script that the command names says where it is and what it was given."""
+    checkout = tmp_path / AWKWARD
+    (checkout / "scripts").mkdir(parents=True)
+    (checkout / "arena").mkdir()
+    (checkout / "scripts" / "install_termux.sh").write_text('printf "%s\\n" "$0" "$ARENA_BRIDGE_DIR" "$ARENA_MCP_PYTHON"\n', encoding="utf-8")
+    (checkout / "scripts" / "mcp_sdk_conflict.py").write_text("import sys\nprint(*sys.argv, sep='\\n')\n", encoding="utf-8")
+    monkeypatch.setattr(sdk_gate.sdk_conflict, "__file__", str(checkout / "arena" / "sdk_conflict.py"))
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: termux)
+    # In Termux the interpreter is only named, so it can be awkward too; elsewhere it is the one that runs.
+    python = str(checkout / "python") if termux else sys.executable
+    monkeypatch.setattr(sdk_gate.sys, "executable", python)
+    # `sh` from PATH with the command under test and stand-in scripts this test wrote. Running it IS the test.
+    # nosemgrep: dangerous-subprocess-use-audit
+    ran = subprocess.run(["sh", "-c", sdk_gate.install_command()], capture_output=True, text=True, timeout=60, cwd=str(tmp_path), check=False)  # nosec B603 B607
+    assert ran.returncode == 0, ran.stderr
+    script = str(checkout.resolve() / "scripts" / ("install_termux.sh" if termux else "mcp_sdk_conflict.py"))
+    given = [str(checkout.resolve()), python] if termux else ["--install", *sdk_gate.SDK_REQUIREMENTS]
+    assert ran.stdout.splitlines() == [script, *given]
 
 
 def test_an_sdk_with_another_api_is_named_with_its_version(other_sdk: None) -> None:

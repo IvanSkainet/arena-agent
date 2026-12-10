@@ -140,10 +140,21 @@ fi
 # "couldn't create a temp dir" under $PREFIX/tmp; under $HOME it took
 # 150 s.
 MCP_LOCK="$BRIDGE_DIR/scripts/requirements-termux-mcp.txt"
+# The SDK belongs in the interpreter that runs the bridge. This installer
+# starts the bridge with the `python3` on PATH, so that is the default.
+# A bridge someone runs from a venv, or from another Python, is not that
+# interpreter: the command its 503 gives sets ARENA_MCP_PYTHON to it, and
+# the check, the conflict report and pip below all run there (#790 review).
+MCP_PYTHON="${ARENA_MCP_PYTHON:-python3}"
+mcp_pip() {
+    if [[ -n "${ARENA_MCP_PYTHON:-}" ]]; then "$MCP_PYTHON" -m pip "$@"; else pip "$@"; fi
+}
 install_mcp_sdk() {
     [[ -f "$MCP_LOCK" ]] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
-    python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
-        || { say "MCP SDK: needs Python 3.11 or newer, this is $(python3 -V 2>&1)"; return 1; }
+    command -v "$MCP_PYTHON" >/dev/null 2>&1 \
+        || { say "MCP SDK: ARENA_MCP_PYTHON=$MCP_PYTHON is not a program that can be run"; return 1; }
+    "$MCP_PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
+        || { say "MCP SDK: needs Python 3.11 or newer, $MCP_PYTHON is $("$MCP_PYTHON" -V 2>&1)"; return 1; }
     # The desktop installers refuse to replace another tool's SDK; this one must too (#790 review).
     # Report mode exits non-zero when something here needs a different `mcp`, and prints what.
     local conflict_tool="$BRIDGE_DIR/scripts/mcp_sdk_conflict.py"
@@ -154,7 +165,7 @@ install_mcp_sdk() {
         return 1
     fi
     local report
-    if ! report=$(cd "$BRIDGE_DIR" && python3 scripts/mcp_sdk_conflict.py 2>&1); then
+    if ! report=$(cd "$BRIDGE_DIR" && "$MCP_PYTHON" scripts/mcp_sdk_conflict.py 2>&1); then
         say "MCP SDK: not installed; another tool in this Python needs a different mcp:"
         printf '%s\n' "$report"
         say "MCP SDK: give the bridge an interpreter of its own (a venv) or remove that tool, then run this again."
@@ -163,11 +174,16 @@ install_mcp_sdk() {
     say "MCP SDK: installing Rust and building (several minutes the first time)…"
     pkg install -y python-cryptography rust clang >/dev/null 2>&1 \
         || { say "MCP SDK: pkg could not install python-cryptography, rust, clang"; return 1; }
+    # pkg gives `cryptography` to the Python of Termux, and the lock leaves it out for that reason. In an
+    # interpreter that does not see that package pip refuses the lock ("must have their versions pinned"),
+    # and running the installer again changes nothing. Measured on the phone with a plain venv.
+    "$MCP_PYTHON" -c 'import cryptography' >/dev/null 2>&1 \
+        || { say "MCP SDK: $MCP_PYTHON does not see the cryptography package that pkg installed for the Python of Termux (a virtual environment made without --system-site-packages does not)"; return 1; }
     local scratch="$HOME/.cache/arena-mcp-build"
     mkdir -p "$scratch/tmp" "$scratch/cargo" || return 1
     local status=0
     TMPDIR="$scratch/tmp" CARGO_TARGET_DIR="$scratch/cargo" \
-        pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
+        mcp_pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
     rm -rf "$scratch"
     return "$status"
 }
