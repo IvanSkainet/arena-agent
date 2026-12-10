@@ -17,9 +17,9 @@ class ExtensionBridgeRuntimeContext:
     audit: Callable[[dict[str, Any]], None]
     call_tool_with_metadata: Callable[[str, dict[str, Any], str, Any], dict[str, Any]] | None = None
 
-    def dispatch_tool(self, name: str, arguments: dict[str, Any], transport: str, request_id: Any) -> dict[str, Any]:
+    def dispatch_tool(self, name: str, arguments: dict[str, Any], metadata: tuple[str, Any]) -> dict[str, Any]:
         if self.call_tool_with_metadata is not None:
-            return self.call_tool_with_metadata(name, arguments, transport, request_id)
+            return self.call_tool_with_metadata(name, arguments, metadata[0], metadata[1])
         return self.call_tool(name, arguments)
 
 
@@ -140,8 +140,8 @@ def make_extension_bridge_runtime(ctx: ExtensionBridgeRuntimeContext) -> Extensi
             raw_args = call.get("arguments")
             call_args: dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
             tool_name = str(call.get("tool", ""))
-            call_id = str(call.get("id", "") or "")
-            raw = ctx.dispatch_tool(tool_name, call_args, "extension", call_id)
+            call_id = str(call.get("id", ""))
+            raw = ctx.dispatch_tool(tool_name, call_args, ("extension", call_id))
             result = _normalize_call_tool_result(raw)
             parsed = result.get("parsed") if (isinstance(result, dict) and isinstance(result.get("parsed"), dict)) else {}
             raw_err = raw.get("isError", False) if isinstance(raw, dict) else False
