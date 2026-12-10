@@ -400,6 +400,9 @@ def test_without_a_pin_to_check_against_the_helper_does_not_answer_that_nothing_
     monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", without_pin)
     assert sdk_conflict.main([]) == sdk_conflict.NOT_CHECKED
     assert "has no `mcp==<version>` line" in capsys.readouterr().out
+    without_pin.write_bytes(b"mcp==2.3.0\n\xff\xfe not UTF-8\n")
+    assert sdk_conflict.main([]) == sdk_conflict.NOT_CHECKED
+    assert "cannot be read" in capsys.readouterr().out
     assert (sdk_conflict.CONFLICT, sdk_conflict.NOT_CHECKED) == (3, 1)
 
 

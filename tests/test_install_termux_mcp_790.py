@@ -60,12 +60,12 @@ def test_a_checker_that_did_not_run_stops_the_sdk_step_and_is_not_called_a_confl
 
 HOOK_PYTHON = """#!/bin/bash
 echo "$(basename "$0") $*" >> "$(dirname "$0")/calls.log"
-case "$*" in *connect_ex*) exit "${PROBE_EXIT:-1}";; esac
+case "$*" in *connect_ex*) exit "${PROBE_EXIT:-3}";; esac
 exit 0
 """
 
 
-def _written_boot_hook(tmp_path, python):
+def _written_boot_hook(tmp_path, python, port=18779):
     """The autostart hook as the bootstrap writes it for the interpreter `python`, in a directory of this test."""
     text = BOOTSTRAP.read_text(encoding="utf-8")
     start = text.index('cat > "$BOOT_DIR/arena-bridge.sh" <<BOOTEOF')
@@ -74,15 +74,15 @@ def _written_boot_hook(tmp_path, python):
     boot.mkdir()
     (tmp_path / "termux-wake-lock").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     (tmp_path / "termux-wake-lock").chmod(0o755)
-    settings = f"BOOT_DIR='{boot}'\nPORT=18779\nBRIDGE_DIR='{tmp_path}'\nTOKEN_FILE='{tmp_path}/token.txt'\nMCP_PYTHON_WORD='{python}'\n"
+    settings = f"BOOT_DIR='{boot}'\nPORT={port}\nBRIDGE_DIR='{tmp_path}'\nTOKEN_FILE='{tmp_path}/token.txt'\nMCP_PYTHON_WORD='{python}'\n"
     (tmp_path / "write.sh").write_text("set -u\n" + settings + statement, encoding="utf-8")
     return boot / "arena-bridge.sh"
 
 
 @SIMULATED
-@pytest.mark.parametrize(("probe", "ends", "starts"), [("1", 0, True), ("0", 0, False), ("7", 1, False)])
+@pytest.mark.parametrize(("probe", "ends", "starts"), [("3", 0, True), ("0", 0, False), ("1", 1, False), ("127", 1, False)])
 def test_the_boot_hook_starts_the_bridge_only_when_its_own_check_says_the_port_is_free(tmp_path, probe, ends, starts):
-    """The port check runs in the hook's interpreter: 1 is a free port, 0 a bridge that is up, and anything else is not a free port."""
+    """The port check runs in the hook's interpreter: 3 is a free port, 0 a bridge that is up, and anything else is not a free port."""
     _bridge_dir, env, _log = _simulated_termux(tmp_path / "phone")
     python = tmp_path / "python"
     python.write_text(HOOK_PYTHON, encoding="utf-8")
@@ -93,7 +93,18 @@ def test_the_boot_hook_starts_the_bridge_only_when_its_own_check_says_the_port_i
     ran = _bash_in_simulated_termux(f"sh '{hook}'", {**env, "PATH": f"{tmp_path}:/usr/bin:/bin", "PROBE_EXIT": probe}, tmp_path)
     assert ran.returncode == ends, ran.stdout + ran.stderr
     assert bool(_calls(tmp_path / "calls.log", "python unified_bridge.py serve --port 18779")) is starts
-    assert ("the port check could not run" in ran.stderr) is (probe == "7")
+    assert ("the port check could not run" in ran.stderr) is (probe in {"1", "127"})
+
+
+@SIMULATED
+def test_a_port_check_that_raises_is_not_a_free_port(tmp_path):
+    """A port number out of range: the real interpreter raises OverflowError and exits 1, and the hook stops there."""
+    _bridge_dir, env, _log = _simulated_termux(tmp_path / "phone")
+    hook = _written_boot_hook(tmp_path, sys.executable, port=65536)
+    assert _bash_in_simulated_termux("bash write.sh", env, tmp_path).returncode == 0
+    ran = _bash_in_simulated_termux(f"sh '{hook}'", {**env, "PATH": f"{tmp_path}:/usr/bin:/bin"}, tmp_path)
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    assert "the port check could not run" in ran.stderr
 
 
 @SIMULATED

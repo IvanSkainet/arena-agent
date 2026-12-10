@@ -300,12 +300,13 @@ cat > "$BOOT_DIR/arena-bridge.sh" <<BOOTEOF
 # aiohttp died with "[errno 98] address already in use" -- into a log
 # nobody reads, leaving a phone that looked started and served nothing.
 # Exiting 0 on "already running" is correct: the bridge IS up.
-# The check runs in the interpreter that would start the bridge. 0: the port answers. 1: it does not.
-# Anything else: the check itself could not run, and that is not taken for a free port.
-$MCP_PYTHON_WORD -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', $PORT))==0 else 1)" 2>/dev/null
+# The check runs in the interpreter that would start the bridge. 0: the port answers. 3: it does not.
+# Anything else: the check itself could not run, and that is not taken for a free port. 1 is among
+# those on purpose: it is what Python exits with after an exception, a port number out of range included.
+$MCP_PYTHON_WORD -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', $PORT))==0 else 3)" 2>/dev/null
 case \$? in
     0) echo "arena-bridge: port $PORT is already serving; not starting a second copy"; exit 0 ;;
-    1) ;;
+    3) ;;
     *) echo "arena-bridge: the port check could not run; not starting the bridge" >&2; exit 1 ;;
 esac
 termux-wake-lock

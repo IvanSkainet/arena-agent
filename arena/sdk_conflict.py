@@ -142,7 +142,7 @@ def report() -> int:
     """Print the conflicts with the pin of the bridge's requirements.txt; without a pin to check against, say so."""
     try:
         version = pinned_sdk(REQUIREMENTS.read_text(encoding="utf-8"))
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         print(f"The check did not run: {REQUIREMENTS} cannot be read ({error}).")
         return NOT_CHECKED
     if version is None:
