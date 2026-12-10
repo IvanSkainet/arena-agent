@@ -21,6 +21,9 @@ from typing import Any
 
 CONFLICT = 3
 USAGE = 2
+# The report could not be made: there is no pin to check against. Not 0: the installers take 0 for
+# "nothing here objects" and install the SDK, and they leave it out for every other code.
+NOT_CHECKED = 1
 REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
 _PIN = re.compile(r"^mcp==([^\s#;]+)", re.MULTILINE)
 
@@ -136,12 +139,16 @@ def install(pins: Sequence[str]) -> int:
 
 
 def report() -> int:
-    """Print the conflicts with the pin of the bridge's requirements.txt."""
+    """Print the conflicts with the pin of the bridge's requirements.txt; without a pin to check against, say so."""
     try:
         version = pinned_sdk(REQUIREMENTS.read_text(encoding="utf-8"))
-    except OSError:
-        return 0
-    lines = conflicts(version) if version else []
+    except OSError as error:
+        print(f"The check did not run: {REQUIREMENTS} cannot be read ({error}).")
+        return NOT_CHECKED
+    if version is None:
+        print(f"The check did not run: {REQUIREMENTS} has no `mcp==<version>` line.")
+        return NOT_CHECKED
+    lines = conflicts(version)
     for line in lines:
         print(line)
     return CONFLICT if lines else 0

@@ -209,11 +209,18 @@ install_mcp_sdk() {
         [ -f "$BRIDGE_DIR/requirements.txt" ] || say "  $BRIDGE_DIR/requirements.txt"
         return 1
     fi
-    local report
-    if ! report=$(cd "$BRIDGE_DIR" && "$MCP_PYTHON" scripts/mcp_sdk_conflict.py 2>&1); then
+    # 0: nothing objects. 3: a tool is named. Anything else: the check did not run, and its answer is not
+    # taken for a "no" (the desktop installers read the codes the same way).
+    local report conflict_status=0
+    report=$(cd "$BRIDGE_DIR" && "$MCP_PYTHON" scripts/mcp_sdk_conflict.py 2>&1) || conflict_status=$?
+    if [ "$conflict_status" -eq 3 ]; then
         say "MCP SDK: not installed; another tool in this Python needs a different mcp:"
         printf '%s\n' "$report"
         say "MCP SDK: give the bridge an interpreter of its own (a venv) or remove that tool, then run this again."
+        return 1
+    elif [ "$conflict_status" -ne 0 ]; then
+        say "MCP SDK: not installed; the check for a tool that needs another mcp did not run (exit code $conflict_status):"
+        printf '%s\n' "$report"
         return 1
     fi
     say "MCP SDK: installing Rust and building (several minutes the first time)…"
@@ -293,10 +300,14 @@ cat > "$BOOT_DIR/arena-bridge.sh" <<BOOTEOF
 # aiohttp died with "[errno 98] address already in use" -- into a log
 # nobody reads, leaving a phone that looked started and served nothing.
 # Exiting 0 on "already running" is correct: the bridge IS up.
-if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', $PORT))==0 else 1)" 2>/dev/null; then
-    echo "arena-bridge: port $PORT is already serving; not starting a second copy"
-    exit 0
-fi
+# The check runs in the interpreter that would start the bridge. 0: the port answers. 1: it does not.
+# Anything else: the check itself could not run, and that is not taken for a free port.
+$MCP_PYTHON_WORD -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', $PORT))==0 else 1)" 2>/dev/null
+case \$? in
+    0) echo "arena-bridge: port $PORT is already serving; not starting a second copy"; exit 0 ;;
+    1) ;;
+    *) echo "arena-bridge: the port check could not run; not starting the bridge" >&2; exit 1 ;;
+esac
 termux-wake-lock
 cd "$BRIDGE_DIR" || exit 1
 exec $MCP_PYTHON_WORD unified_bridge.py serve --port $PORT \\

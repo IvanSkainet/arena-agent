@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Name what the MCP SDK pin would break in this interpreter (exit 3 when anything); `--install <pin>...` installs when nothing."""
+"""Name what the MCP SDK pin would break here: exit 3 when anything, 1 when there is no pin to check. `--install <pin>...` installs when nothing."""
 from __future__ import annotations
 
 import sys

@@ -171,11 +171,18 @@ install_mcp_sdk() {
         [ -f "$BRIDGE_DIR/requirements.txt" ] || say "  $BRIDGE_DIR/requirements.txt"
         return 1
     fi
-    local report
-    if ! report=$(cd "$BRIDGE_DIR" && "$MCP_PYTHON" scripts/mcp_sdk_conflict.py 2>&1); then
+    # 0: nothing objects. 3: a tool is named. Anything else: the check did not run, and its answer is not
+    # taken for a "no" (the desktop installers read the codes the same way).
+    local report conflict_status=0
+    report=$(cd "$BRIDGE_DIR" && "$MCP_PYTHON" scripts/mcp_sdk_conflict.py 2>&1) || conflict_status=$?
+    if [ "$conflict_status" -eq 3 ]; then
         say "MCP SDK: not installed; another tool in this Python needs a different mcp:"
         printf '%s\n' "$report"
         say "MCP SDK: give the bridge an interpreter of its own (a venv) or remove that tool, then run this again."
+        return 1
+    elif [ "$conflict_status" -ne 0 ]; then
+        say "MCP SDK: not installed; the check for a tool that needs another mcp did not run (exit code $conflict_status):"
+        printf '%s\n' "$report"
         return 1
     fi
     say "MCP SDK: installing Rust and building (several minutes the first time)…"

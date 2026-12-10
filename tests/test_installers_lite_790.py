@@ -389,15 +389,18 @@ def test_the_helper_reads_the_pin_that_the_bridge_needs() -> None:
     assert sdk_gate.SDK_REQUIREMENTS[0] == f"mcp=={sdk_conflict.pinned_sdk(REQUIREMENTS.read_text(encoding='utf-8'))}"
 
 
-def test_the_helper_cannot_block_an_install_by_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A missing file and a file without the pin both answer 0: only a named conflict is 3."""
+def test_without_a_pin_to_check_against_the_helper_does_not_answer_that_nothing_objects(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A missing file and a file without the pin: the check did not run. 0 would let an installer install over another tool's SDK."""
     monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", tmp_path / "absent.txt")
-    assert sdk_conflict.main([]) == 0
+    assert sdk_conflict.main([]) == sdk_conflict.NOT_CHECKED
+    assert "The check did not run" in capsys.readouterr().out
     without_pin = tmp_path / "requirements.txt"
     without_pin.write_text("aiohttp>=3.14.4\n", encoding="utf-8")
     monkeypatch.setattr(sdk_conflict, "REQUIREMENTS", without_pin)
-    assert sdk_conflict.main([]) == 0
-    assert sdk_conflict.CONFLICT == 3
+    assert sdk_conflict.main([]) == sdk_conflict.NOT_CHECKED
+    assert "has no `mcp==<version>` line" in capsys.readouterr().out
+    assert (sdk_conflict.CONFLICT, sdk_conflict.NOT_CHECKED) == (3, 1)
 
 
 def _installing(monkeypatch: pytest.MonkeyPatch, present: list[types.SimpleNamespace], pip_exit: int = 0) -> list[list[str]]:

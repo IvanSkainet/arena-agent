@@ -47,6 +47,67 @@ def test_a_conflict_the_checker_reports_stops_the_sdk_step(tmp_path):
 
 
 @SIMULATED
+def test_a_checker_that_did_not_run_stops_the_sdk_step_and_is_not_called_a_conflict(tmp_path):
+    """Exit 1 is "no pin to check against", not "another tool": no SDK, the code is named, and no advice about a tool that is not there."""
+    result, _, calls = _run_in_simulated_termux(
+        tmp_path, locks=LOCKS, stubs=NEW_ENOUGH, extra_env={"ARENA_SIM_CHECKER_EXIT": "1"})
+    assert result.returncode == 0, result.stderr
+    assert "the check for a tool that needs another mcp did not run (exit code 1)" in result.stdout
+    assert "another tool in this Python needs a different mcp" not in result.stdout
+    assert "MCP SDK: not installed by this run" in result.stdout
+    assert not [call for call in calls if "requirements-termux-mcp.txt" in call or "python-cryptography rust" in call]
+
+
+HOOK_PYTHON = """#!/bin/bash
+echo "$(basename "$0") $*" >> "$(dirname "$0")/calls.log"
+case "$*" in *connect_ex*) exit "${PROBE_EXIT:-1}";; esac
+exit 0
+"""
+
+
+def _written_boot_hook(tmp_path, python):
+    """The autostart hook as the bootstrap writes it for the interpreter `python`, in a directory of this test."""
+    text = BOOTSTRAP.read_text(encoding="utf-8")
+    start = text.index('cat > "$BOOT_DIR/arena-bridge.sh" <<BOOTEOF')
+    statement = text[start:text.index("\nBOOTEOF\n", start) + len("\nBOOTEOF\n")]
+    boot = tmp_path / "boot"
+    boot.mkdir()
+    (tmp_path / "termux-wake-lock").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (tmp_path / "termux-wake-lock").chmod(0o755)
+    settings = f"BOOT_DIR='{boot}'\nPORT=18779\nBRIDGE_DIR='{tmp_path}'\nTOKEN_FILE='{tmp_path}/token.txt'\nMCP_PYTHON_WORD='{python}'\n"
+    (tmp_path / "write.sh").write_text("set -u\n" + settings + statement, encoding="utf-8")
+    return boot / "arena-bridge.sh"
+
+
+@SIMULATED
+@pytest.mark.parametrize(("probe", "ends", "starts"), [("1", 0, True), ("0", 0, False), ("7", 1, False)])
+def test_the_boot_hook_starts_the_bridge_only_when_its_own_check_says_the_port_is_free(tmp_path, probe, ends, starts):
+    """The port check runs in the hook's interpreter: 1 is a free port, 0 a bridge that is up, and anything else is not a free port."""
+    _bridge_dir, env, _log = _simulated_termux(tmp_path / "phone")
+    python = tmp_path / "python"
+    python.write_text(HOOK_PYTHON, encoding="utf-8")
+    python.chmod(0o755)
+    hook = _written_boot_hook(tmp_path, python)
+    written = _bash_in_simulated_termux("bash write.sh", env, tmp_path)
+    assert written.returncode == 0, written.stdout + written.stderr
+    ran = _bash_in_simulated_termux(f"sh '{hook}'", {**env, "PATH": f"{tmp_path}:/usr/bin:/bin", "PROBE_EXIT": probe}, tmp_path)
+    assert ran.returncode == ends, ran.stdout + ran.stderr
+    assert bool(_calls(tmp_path / "calls.log", "python unified_bridge.py serve --port 18779")) is starts
+    assert ("the port check could not run" in ran.stderr) is (probe == "7")
+
+
+@SIMULATED
+def test_a_boot_hook_whose_interpreter_is_gone_does_not_start_anything(tmp_path):
+    """The interpreter the hook was written for no longer exists: the check cannot run, and the hook says so and stops."""
+    _bridge_dir, env, _log = _simulated_termux(tmp_path / "phone")
+    hook = _written_boot_hook(tmp_path, tmp_path / "gone" / "python")
+    assert _bash_in_simulated_termux("bash write.sh", env, tmp_path).returncode == 0
+    ran = _bash_in_simulated_termux(f"sh '{hook}'", {**env, "PATH": f"{tmp_path}:/usr/bin:/bin"}, tmp_path)
+    assert ran.returncode == 1
+    assert "the port check could not run" in ran.stderr
+
+
+@SIMULATED
 @pytest.mark.parametrize("missing", ["scripts/mcp_sdk_conflict.py", "requirements.txt"])
 def test_a_tree_that_cannot_be_checked_for_conflicts_gets_no_sdk(tmp_path, missing):
     """Without the checker or the pin file it reads, the step stops and names the file: it does not install unchecked."""

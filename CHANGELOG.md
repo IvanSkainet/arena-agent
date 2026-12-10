@@ -33,7 +33,9 @@
     the Python they install into needs a different `mcp`; when they fall
     back to the project `.venv`, they ask again there, so a tool in an
     existing `.venv` keeps its `mcp` too. They also leave it out, and say
-    so, when that check itself fails (an exit code other than 0 or 3).
+    so, when that check itself fails (an exit code other than 0 or 3);
+    the check exits 1 when `requirements.txt` cannot be read or has no
+    `mcp==` line, where it used to exit 0.
     `install.sh` refuses an existing `.venv` whose Python is older than
     3.11: `python -m venv` over it keeps the old interpreter.
     The paths in the command of the `503` are in single quotes on Linux,
