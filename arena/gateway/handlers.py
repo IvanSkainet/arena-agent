@@ -22,6 +22,19 @@ class GatewayHandlers:
     tool: Callable[..., Any]
 
 
+def _gateway_tool_rpc(ctx: GatewayHandlerContext, name: str, args: dict[str, Any], request: web.Request) -> dict[str, Any] | None:
+    return ctx.handle_rpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        },
+        transport="gateway",
+        audit_request_id=request.headers.get("X-Request-ID"),
+    )
+
+
 def make_gateway_handlers(ctx: GatewayHandlerContext) -> GatewayHandlers:
     async def handle_gateway_index(request: web.Request) -> web.Response:
         try:
@@ -98,16 +111,7 @@ def make_gateway_handlers(ctx: GatewayHandlerContext) -> GatewayHandlers:
         if not name:
             ctx.record_request(is_error=True, count_request=False)
             return ctx.cors_json_response({"ok": False, "error": "missing tool name"}, status=400)
-        resp = ctx.handle_rpc(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": name, "arguments": args},
-            },
-            transport="gateway",
-            audit_request_id=request.headers.get("X-Request-ID"),
-        )
+        resp = _gateway_tool_rpc(ctx, name, args, request)
         return ctx.cors_json_response({"ok": "error" not in (resp or {}), "response": resp})
 
     return GatewayHandlers(

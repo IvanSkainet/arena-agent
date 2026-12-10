@@ -37,11 +37,11 @@ def resolve_audit_metadata(
     request_id: Any,
     unset_request_id: Any,
 ) -> tuple[str, Any]:
-    if transport is None:
-        transport = parent[0] if parent is not None else "internal"
-    if request_id is unset_request_id:
-        request_id = parent[1] if parent is not None else None
-    return transport, request_id
+    defaults = parent or ("internal", None)
+    return (
+        defaults[0] if transport is None else transport,
+        defaults[1] if request_id is unset_request_id else request_id,
+    )
 
 
 def _normalized_key(key: Any) -> str:

@@ -141,9 +141,7 @@ class SdkMcp:
         return ListToolsResult(tools=[Tool.model_validate(t) for t in out["result"]["tools"]])
 
     async def _call_tool(self, request_context: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
-        request_id = getattr(request_context, "request_id", None)
-        if request_id is None:
-            request_id = 0
+        request_id = getattr(request_context, "request_id", None) or 0
         msg = {
             "jsonrpc": "2.0",
             "id": request_id,
