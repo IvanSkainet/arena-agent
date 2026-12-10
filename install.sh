@@ -272,7 +272,16 @@ fi
 FULL_REQ="$REQ_FILE"
 OWNER_LITE="${ARENA_LITE:-0}"
 SDK_CONFLICT_RC=0
-if [[ -n "$REQ_FILE" && "${ARENA_LITE:-0}" != "1" && -f "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" ]]; then
+# The check answers 0 (nothing objects) or 3 (a tool does, named on stdout). Anything else is a check that did
+# not run to its end, in an incomplete checkout for one: the installer then knows nothing, and leaves the SDK out.
+# A checkout without the script is that case too: Python exits 2 for a file it cannot open.
+sdk_check_failed() {
+    warn "The MCP SDK is NOT installed: the check for a tool that needs another version of it failed in $1"
+    warn "(exit code $2), and without its answer pip could replace that tool's copy. Unless that Python already"
+    warn "has the SDK, MCP over HTTP (/mcp, /sse, /messages) will answer 503; the rest of the bridge works."
+    warn "To see the error, run: \"$3\" \"$INSTALL_DIR/scripts/mcp_sdk_conflict.py\""
+}
+if [[ -n "$REQ_FILE" && "${ARENA_LITE:-0}" != "1" ]]; then
     SDK_CONFLICT="$("$PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" 2>/dev/null)" || SDK_CONFLICT_RC=$?
     if [[ "$SDK_CONFLICT_RC" -eq 3 ]]; then
         warn "The MCP SDK is NOT installed: this Python has a tool that needs another version of it:"
@@ -280,10 +289,14 @@ if [[ -n "$REQ_FILE" && "${ARENA_LITE:-0}" != "1" && -f "$INSTALL_DIR/scripts/mc
         warn "Installing it here would break that tool. MCP over HTTP (/mcp, /sse, /messages) will answer 503;"
         warn "the rest of the bridge works. To have both, run the bridge from its own virtual environment."
         ARENA_LITE=1
+    elif [[ "$SDK_CONFLICT_RC" -ne 0 ]]; then
+        sdk_check_failed "this Python" "$SDK_CONFLICT_RC" "$PY"
+        ARENA_LITE=1
     fi
 fi
 # ARENA_LITE=1: every line of requirements.txt except the two of the MCP SDK, so the version floors of the
-# core packages still apply. MCP over HTTP answers 503 until `pip install -r requirements.txt` is run.
+# core packages still apply. Nothing is removed: an SDK that this Python already has stays and keeps working.
+# Without one, MCP over HTTP answers 503 until the command that the 503 names is run.
 LITE_REQ=""
 use_lite_requirements() {
     [[ -n "$FULL_REQ" ]] || return 0
@@ -294,7 +307,7 @@ use_lite_requirements() {
     REQ_FILE="$LITE_REQ"
 }
 if [[ "${ARENA_LITE:-0}" = "1" ]]; then
-    info "ARENA_LITE=1: installing the core packages only; MCP over HTTP stays off until the SDK is installed"
+    info "ARENA_LITE=1: installing the core packages only; unless this Python already has the SDK, MCP over HTTP answers 503"
     use_lite_requirements
 fi
 # <<< requirements selection
@@ -342,7 +355,7 @@ if [ -z "$DEPS_OK" ]; then
     # The project venv is another interpreter, so the question is asked again in it, whatever the first
     # Python answered: an existing `.venv` can hold a tool that needs another `mcp` when the first Python
     # holds none, and the other way round. OWNER_LITE is the ARENA_LITE the owner gave: it stays in force.
-    if [[ "$OWNER_LITE" != "1" && -n "$FULL_REQ" && -f "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" ]]; then
+    if [[ "$OWNER_LITE" != "1" && -n "$FULL_REQ" ]]; then
         VENV_CONFLICT_RC=0
         VENV_CONFLICT="$("$VENV_PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" 2>/dev/null)" || VENV_CONFLICT_RC=$?
         if [[ "$VENV_CONFLICT_RC" -eq 3 ]]; then
@@ -356,8 +369,13 @@ if [ -z "$DEPS_OK" ]; then
         elif [[ "$VENV_CONFLICT_RC" -eq 0 ]]; then
             if [[ "$SDK_CONFLICT_RC" -eq 3 ]]; then
                 info "The project venv does not have that tool: the MCP SDK is installed into it after all"
+            elif [[ "$SDK_CONFLICT_RC" -ne 0 ]]; then
+                info "The check ran in the project venv and nothing there objects: the MCP SDK is installed into it after all"
             fi
             REQ_FILE="$FULL_REQ"
+        else
+            sdk_check_failed "the project venv" "$VENV_CONFLICT_RC" "$VENV_PY"
+            use_lite_requirements
         fi
     fi
     # <<< venv requirements

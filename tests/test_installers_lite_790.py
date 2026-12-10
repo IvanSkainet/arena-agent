@@ -137,7 +137,8 @@ def test_lite_installs_every_core_line_with_its_floor_and_no_sdk(harness, tmp_pa
     assert _names(chosen) == _core_names()
     assert [line for line in chosen if line.startswith("aiohttp")] == [line for line in _requirement_lines() if line.startswith("aiohttp")]
     assert not SDK_NAMES & set(_names(chosen))
-    assert "ARENA_LITE=1: installing the core packages only" in output
+    # Lite installs nothing and removes nothing: an SDK that is already there keeps answering, and the message says so.
+    assert "ARENA_LITE=1: installing the core packages only; unless this Python already has the SDK, MCP over HTTP answers 503" in output
 
 
 @pytest.mark.parametrize("harness", HARNESSES)
@@ -213,6 +214,73 @@ def test_lite_asked_for_by_the_owner_holds_in_a_project_venv_that_was_never_chec
     output, chosen = _run(functools.partial(harness, venv="only"), tmp_path, lite=True, conflicting="mcp==1.28.1")
     assert "NOT installed" not in output
     assert _names(chosen) == _core_names()
+
+
+def _where_the_check_cannot_run(harness):
+    """The harness, in which the interpreter that has the other tool stops before the check starts (exit code 1)."""
+    def build(root: Path) -> tuple[list[str], str]:
+        # A `sitecustomize` that exits: Python ends with code 1 wherever PYTHONPATH names this directory.
+        (root.parent / "site" / "sitecustomize.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        return harness(root)
+    return build
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_check_that_did_not_run_leaves_the_sdk_out_and_says_so(harness, tmp_path: Path) -> None:
+    """Exit 1 is neither "nothing objects" (0) nor "a tool does" (3): the installer knows nothing, and pip could replace a tool's `mcp`."""
+    output, chosen = _run(_where_the_check_cannot_run(harness), tmp_path, conflicting="mcp>=1.0")
+    assert "The MCP SDK is NOT installed: the check for a tool that needs another version of it" in output
+    assert "failed in this Python" in output
+    assert "exit code 1" in output
+    assert "mcp_sdk_conflict.py" in output
+    assert _names(chosen) == _core_names()
+
+
+def _where_the_checker_is_missing(harness):
+    """The harness, in a checkout that came without `scripts/mcp_sdk_conflict.py`."""
+    def build(root: Path) -> tuple[list[str], str]:
+        (root / "scripts" / "mcp_sdk_conflict.py").unlink()
+        return harness(root)
+    return build
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_checkout_without_the_checker_gets_no_sdk_and_is_told(harness, tmp_path: Path) -> None:
+    """No script is no answer either: Python exits 2 for a file it cannot open, and the SDK stays out."""
+    output, chosen = _run(_where_the_checker_is_missing(harness), tmp_path, conflicting="mcp>=1.0")
+    assert "failed in this Python" in output
+    assert "exit code 2" in output
+    assert _names(chosen) == _core_names()
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_project_venv_of_a_checkout_without_the_checker_gets_no_sdk_and_is_told(harness, tmp_path: Path) -> None:
+    """The fallback asks the venv as well, and there is still nothing to ask with."""
+    output, chosen = _run(_where_the_checker_is_missing(functools.partial(harness, venv="clean")), tmp_path)
+    assert "failed in the project venv" in output
+    assert "exit code 2" in output
+    assert _names(chosen) == _core_names()
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_check_that_did_not_run_in_the_project_venv_leaves_the_sdk_out_of_it(harness, tmp_path: Path) -> None:
+    """The first Python answered that nothing objects and refused pip; the venv could not answer."""
+    _needs_an_interpreter_without_a_real_conflict()
+    output, chosen = _run(_where_the_check_cannot_run(functools.partial(harness, venv="only")), tmp_path, conflicting="mcp>=1.0")
+    assert "failed in this Python" not in output
+    assert "failed in the project venv" in output
+    assert "exit code 1" in output
+    assert _names(chosen) == _core_names()
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+def test_a_project_venv_in_which_the_check_runs_gets_the_sdk_after_a_check_that_did_not(harness, tmp_path: Path) -> None:
+    """A check that failed in the first Python says nothing about the venv: the venv is asked, and its answer decides."""
+    _needs_an_interpreter_without_a_real_conflict()
+    output, chosen = _run(_where_the_check_cannot_run(functools.partial(harness, venv="clean")), tmp_path, conflicting="mcp>=1.0")
+    assert "failed in this Python" in output
+    assert "nothing there objects: the MCP SDK is installed into it after all" in output
+    assert _names(chosen) == _names(_requirement_lines())
 
 
 def test_install_bat_filters_the_sdk_lines_the_same_way_in_both_places() -> None:
