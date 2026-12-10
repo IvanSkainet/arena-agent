@@ -44,7 +44,8 @@
     from a virtual environment or another Python would get the SDK beside
     it. An interpreter that does not see the `cryptography` package of
     Termux (a virtual environment made without `--system-site-packages`)
-    gets no SDK, and the step says why.
+    gets no SDK, and the step says why. The step reports the SDK as
+    installed only after that interpreter imports it.
 - The SDK's answer codes: on `POST /mcp` a body that is not valid JSON,
     or nests too deeply, is `400 -32700`; a body over 50 MiB is `413 -32600`, valid JSON
     that is not one JSON-RPC message (a batch such as `[]`) is `400 -32602`

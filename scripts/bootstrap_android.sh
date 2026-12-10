@@ -225,7 +225,13 @@ install_mcp_sdk() {
     TMPDIR="$scratch/tmp" CARGO_TARGET_DIR="$scratch/cargo" \
         mcp_pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
     rm -rf "$scratch"
-    return "$status"
+    [[ "$status" -eq 0 ]] || return "$status"
+    # pip answered for the Python it belongs to. The bridge needs the SDK in "$MCP_PYTHON", so that one is asked
+    # before anything is called installed: a `pip` on PATH can belong to another interpreter than `python3` does.
+    # `mcp.server`, not `mcp`: the release has a directory named `mcp`, and from the checkout a plain
+    # `import mcp` finds that directory and succeeds without any SDK (seen on the phone).
+    "$MCP_PYTHON" -c 'import mcp.server' >/dev/null 2>&1 \
+        || { say "MCP SDK: pip finished without an error, but $MCP_PYTHON cannot import the SDK"; return 1; }
 }
 if [[ "${ARENA_LITE:-0}" = "1" ]]; then
     say "MCP SDK: skipped (ARENA_LITE=1); unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works."

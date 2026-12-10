@@ -342,14 +342,14 @@ LOCKS = ("requirements-termux.txt", "requirements-termux-optional.txt", "require
 
 # Answers the installer's "is this Python older than 3.11" question as told, and is the real Python otherwise.
 # `-m pip` goes to the stub `pip` next to it: the real one would install into the interpreter that runs the tests.
-PYTHON_STUB = ('#!/bin/bash\ncase "$*" in *"sys.version_info < (3, 11)"*) exit {older};; *"import cryptography"*) exit {blind};; esac\n'
+PYTHON_STUB = ('#!/bin/bash\ncase "$*" in *"sys.version_info < (3, 11)"*) exit {older};; *"import cryptography"*) exit {blind};; *"import mcp.server"*) exit {no_sdk};; esac\n'
                'if [ "$1 $2" = "-m pip" ]; then shift 2; exec "$(dirname "$0")/pip" "$@"; fi\n'
                'exec "{python}" "$@"\n')
 
 
-def python_stub(*, older: bool, blind: bool = False) -> str:
-    """A `python3` for the simulated tree: older than 3.11 or not, and blind to the `cryptography` of Termux or not."""
-    return PYTHON_STUB.format(older=int(older), blind=int(blind), python=sys.executable)
+def python_stub(*, older: bool, blind: bool = False, no_sdk: bool = False) -> str:
+    """A `python3` for the simulated tree: older than 3.11 or not, blind to the `cryptography` of Termux or not, able to import `mcp` or not."""
+    return PYTHON_STUB.format(older=int(older), blind=int(blind), no_sdk=int(no_sdk), python=sys.executable)
 
 
 def _simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import shutil
 import subprocess  # nosec B404 -- this interpreter with a fixed program, never a shell string
 import sys
@@ -131,6 +132,30 @@ def test_a_python_that_does_not_see_the_cryptography_of_termux_is_told_so_before
     assert f"MCP SDK: {python} does not see the cryptography package that pkg installed" in result.stdout
     assert "MCP SDK: installed and hash-verified" not in result.stdout
     assert not _sdk_runs(its_log) and not _sdk_runs(log)
+
+
+@SIMULATED
+def test_an_sdk_that_the_python_of_the_bridge_cannot_import_is_not_called_installed(tmp_path):
+    """pip ended without an error, but in another Python: the `pip` on PATH need not belong to the `python3` there."""
+    stubs = {"python3": python_stub(older=False, no_sdk=True)}
+    result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=stubs)
+    assert result.returncode == 0, result.stderr
+    assert [call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]
+    assert "MCP SDK: pip finished without an error, but python3 cannot import the SDK" in result.stdout
+    assert "MCP SDK: installed and hash-verified" not in result.stdout
+    assert "MCP SDK: not installed by this run" in result.stdout
+
+
+def test_the_directory_named_mcp_in_the_release_is_not_taken_for_the_sdk():
+    """Seen on the phone: from the checkout `import mcp` finds the directory `mcp/` of the release and succeeds without an SDK."""
+    asked = re.search(r"\"\$MCP_PYTHON\" -c '(import mcp[^']*)'", _text())
+    assert asked
+    assert (ROOT / "mcp").is_dir()
+    # `-S` leaves site-packages out: this interpreter as one that has no SDK, in the directory the installer runs in.
+    # nosemgrep: dangerous-subprocess-use-audit
+    answer = subprocess.run([sys.executable, "-S", "-c", asked.group(1)], capture_output=True, text=True, timeout=60, cwd=str(ROOT), check=False)  # nosec B603
+    assert answer.returncode != 0
+    assert "No module named 'mcp.server'" in answer.stderr
 
 
 @SIMULATED
