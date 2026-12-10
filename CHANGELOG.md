@@ -13,7 +13,11 @@
     reached end of life on 1 October 2026). The auto-updater does not check
     `requires-python`, so nothing stops a 3.10 installation from taking this
     release: bring the installation's interpreter to 3.11 before updating
-    it. `python scripts/agentctl_extras.py update` now exits 1, and no
+    it. The Termux installers (`scripts/install_termux.sh`,
+    `scripts/bootstrap_android.sh`) refuse an interpreter older than 3.11
+    before they install anything, as the desktop installers do; they used
+    to install the bridge there without the SDK.
+    `python scripts/agentctl_extras.py update` now exits 1, and no
     longer prints "Update completed successfully!", when the installer it
     runs refuses.
 - The SDK is optional. Without it the four MCP routes answer `503` with

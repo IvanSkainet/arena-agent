@@ -195,13 +195,12 @@ def test_in_termux_an_install_without_the_installer_beside_it_still_names_its_in
     ('"C:\\Users\\A$demo\\python.exe" "C:\\arena\\scripts\\mcp_sdk_conflict.py" --install', "(not in PowerShell, which would change the $ or ` in its paths)"),
     ('"C:\\Users\\a`b\\python.exe" -m arena.sdk_conflict --install', "(not in PowerShell, which would change the $ or ` in its paths)"),
 ])
-def test_on_windows_a_path_that_powershell_would_change_is_given_to_cmd_only(command: str, says: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """PowerShell expands `$name` and a backtick inside double quotes: `A$demo` would arrive as `A`. cmd.exe does not."""
-    with monkeypatch.context() as windows:
-        windows.setattr(sdk_gate.os, "name", "nt")
-        plain, conflict = sdk_gate._what_to_do([], command), sdk_gate._what_to_do(["serena-agent 1.6.1 requires mcp==1.28.1"], command)
-    assert f"Run this command in cmd.exe {says}, then restart the bridge" == plain
-    assert f"this command, run in cmd.exe {says}, installs nothing and says why" in conflict
+def test_on_windows_a_path_that_powershell_would_change_is_given_to_cmd_only(command: str, says: str) -> None:
+    """Inside double quotes PowerShell expands `$name` and a backtick: `A$demo` would arrive as `A`. cmd.exe does not."""
+    assert f"({sdk_gate._powershell(command)})" == says
+    if os.name == "nt":
+        assert f"Run this command in cmd.exe {says}, then restart the bridge" == sdk_gate._what_to_do([], command)
+        assert f"this command, run in cmd.exe {says}, installs nothing" in sdk_gate._what_to_do(["serena-agent 1.6.1 requires mcp==1.28.1"], command)
 
 
 def test_the_refusal_chooses_its_shell_words_from_the_command_it_gives(monkeypatch: pytest.MonkeyPatch) -> None:

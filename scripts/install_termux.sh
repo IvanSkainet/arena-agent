@@ -81,6 +81,11 @@ pkg install -y python git >/dev/null 2>&1 \
 MCP_PYTHON="${ARENA_MCP_PYTHON:-python3}"
 command -v "$MCP_PYTHON" >/dev/null 2>&1 \
     || die "ARENA_MCP_PYTHON=$MCP_PYTHON is not a program that can be run"
+# The floor of this release (requires-python in pyproject.toml). The desktop
+# installers refuse an older interpreter, and so does this one: the pinned
+# packages below are locked for Python 3.11 and newer.
+"$MCP_PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
+    || die "this release needs Python 3.11 or newer, and $MCP_PYTHON is $("$MCP_PYTHON" -V 2>&1)"
 
 python_version="$("$MCP_PYTHON" -V 2>&1)"
 say "Python: $python_version"
@@ -157,8 +162,6 @@ MCP_LOCK="$BRIDGE_DIR/scripts/requirements-termux-mcp.txt"
 # the end all run in it.
 install_mcp_sdk() {
     [[ -f "$MCP_LOCK" ]] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
-    "$MCP_PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
-        || { say "MCP SDK: needs Python 3.11 or newer, $MCP_PYTHON is $("$MCP_PYTHON" -V 2>&1)"; return 1; }
     # The desktop installers refuse to replace another tool's SDK; this one must too (#790 review).
     # Report mode exits non-zero when something here needs a different `mcp`, and prints what.
     local conflict_tool="$BRIDGE_DIR/scripts/mcp_sdk_conflict.py"

@@ -83,10 +83,15 @@ def _another_python(tmp_path, name="python", **what):
     return binaries / name, binaries / "calls.log"
 
 
+def _calls(log, starts, holds=""):
+    """The lines of the call log `log` that start with `starts` and hold `holds`."""
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return [line for line in lines if line.startswith(starts) and holds in line]
+
+
 def _sdk_runs(log):
     """The calls of the stub `pip` beside `log` that were given the SDK lock."""
-    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-    return [call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]
+    return _calls(log, "pip ", "requirements-termux-mcp.txt")
 
 
 @SIMULATED
@@ -98,18 +103,17 @@ def test_the_command_of_a_bridge_in_another_python_installs_the_sdk_into_that_py
     result = _bash_in_simulated_termux(_refusal_command(bridge_dir, env, python), env, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MCP SDK: installed and hash-verified" in result.stdout
-    there = its_log.read_text(encoding="utf-8").splitlines()
-    assert [call for call in there if call.startswith("python scripts/mcp_sdk_conflict.py")]
-    assert [call for call in there if call.startswith("python -m pip install ")]
+    assert _calls(its_log, "python scripts/mcp_sdk_conflict.py")
+    assert _calls(its_log, "python -m pip install ")
     sdk_run, = _sdk_runs(its_log)
     assert "--require-hashes" in sdk_run
     assert f"TMPDIR={tmp_path}/.cache/arena-mcp-build/tmp" in sdk_run
     # One interpreter for the whole run: the packages the bridge cannot start without, the import check and
     # the start command are that Python's too. The `pip` on PATH is not called at all.
-    assert [call for call in there if call.startswith("pip ") and "requirements-termux.txt" in call]
-    assert [call for call in there if call.startswith("python - ")]
+    assert _calls(its_log, "pip ", "requirements-termux.txt")
+    assert _calls(its_log, "python - ")
     assert f"{python} unified_bridge.py serve" in result.stdout
-    assert not [call for call in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) if call.startswith("pip ")]
+    assert not _calls(log, "pip ")
 
 
 @SIMULATED
@@ -126,8 +130,8 @@ def test_without_a_named_interpreter_everything_goes_to_the_pip_of_python3_not_t
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MCP SDK: installed and hash-verified" in result.stdout
     assert len(_sdk_runs(its_log)) == 1
-    assert [call for call in its_log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
-    assert not [call for call in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) if call.startswith("pip ")]
+    assert _calls(its_log, "pip ", "requirements-termux.txt")
+    assert not _calls(log, "pip ")
 
 
 @SIMULATED
@@ -139,30 +143,28 @@ def test_start_runs_the_bridge_with_the_named_interpreter(tmp_path):
     env["ARENA_MCP_PYTHON"] = str(python)
     result = _bash_in_simulated_termux("bash scripts/install_termux.sh --start", env, bridge_dir)
     assert result.returncode == 0, result.stdout + result.stderr
-    served, = [call for call in its_log.read_text(encoding="utf-8").splitlines() if call.startswith("python unified_bridge.py serve ")]
+    served, = _calls(its_log, "python unified_bridge.py serve ")
     assert f"--token-file {bridge_dir}/token.txt --profile cautious --bind 127.0.0.1" in served
 
 
 def test_the_bootstrap_installs_tests_and_starts_with_the_one_interpreter():
     """The bootstrap downloads a release, so it is read, not run: no bare `pip`, and no bridge started by another name."""
-    code = [line for line in BOOTSTRAP.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#")]
-    pip_runs = [line for line in code if "pip install" in line]
-    starts = [line for line in code if "unified_bridge.py serve" in line]
-    assert len(pip_runs) == 4 and all('"$MCP_PYTHON" -m pip install' in line for line in pip_runs)
-    assert len(starts) == 2 and all('"$MCP_PYTHON" unified_bridge.py serve' in line for line in starts)
-    assert '"$MCP_PYTHON" - <<\'PY\' || die "the bridge does not import here' in "\n".join(code)
+    code = "\n".join(line for line in BOOTSTRAP.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+    assert code.count("pip install") == code.count('"$MCP_PYTHON" -m pip install') == 4
+    assert code.count("unified_bridge.py serve") == code.count('"$MCP_PYTHON" unified_bridge.py serve') == 2
+    assert '"$MCP_PYTHON" - <<\'PY\' || die "the bridge does not import here' in code
 
 
 @SIMULATED
 def test_a_refusal_that_a_second_run_would_repeat_does_not_end_with_run_it_again_to_retry(tmp_path):
-    """Another tool's SDK, an old Python, a venv without `cryptography`: the same run again ends the same way."""
+    """Another tool's SDK, a venv without `cryptography`: the same run again ends the same way."""
     bridge_dir, env, _log = _simulated_termux(tmp_path, locks=LOCKS)
     shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
-    python, _its_log = _another_python(tmp_path, older=True)
+    python, _its_log = _another_python(tmp_path, blind=True)
     env["ARENA_MCP_PYTHON"] = str(python)
     result = _bash_in_simulated_termux("bash scripts/install_termux.sh", env, bridge_dir)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "needs Python 3.11 or newer" in result.stdout
+    assert "does not see the cryptography package" in result.stdout
     assert "The lines above say why; run this installer again once that is dealt with." in result.stdout
     assert "again to retry" not in result.stdout
 
@@ -178,15 +180,15 @@ def test_the_simulated_phone_never_reaches_the_pip_of_this_machine(tmp_path):
 
 @SIMULATED
 def test_the_python_of_the_bridge_is_the_one_whose_version_decides(tmp_path):
-    """The `python3` on PATH is new enough; the interpreter the command names is not, and it is the one that would import the SDK."""
+    """The `python3` on PATH is new enough; the interpreter the command names is not, and it is the one the bridge would run in."""
     bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
     shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
     python, its_log = _another_python(tmp_path, older=True)
     result = _bash_in_simulated_termux(_refusal_command(bridge_dir, env, python), env, tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert f"MCP SDK: needs Python 3.11 or newer, {python} is " in result.stdout
-    assert not _sdk_runs(its_log) and not _sdk_runs(log)
-    assert not [call for call in log.read_text(encoding="utf-8").splitlines() if "python-cryptography rust" in call]
+    assert result.returncode != 0
+    assert f"this release needs Python 3.11 or newer, and {python} is " in result.stderr
+    assert not _calls(its_log, "pip ") and not _calls(log, "pip ")
+    assert not _calls(log, "pkg ", "rust")
 
 
 @SIMULATED
@@ -316,22 +318,21 @@ def test_a_failed_sdk_build_does_not_fail_the_install(tmp_path):
 
 
 @SIMULATED
-def test_a_python_older_than_3_11_gets_the_bridge_without_the_sdk_and_without_rust(tmp_path):
-    """The SDK lock is for Python 3.11 and newer; an older one is told so before 621 MB of Rust is installed."""
+def test_a_python_older_than_3_11_is_refused_before_anything_is_installed(tmp_path):
+    """The floor of the release is 3.11, on the phone as on the desktop: an older Python gets no packages and no bridge."""
     result, bridge_dir, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs={"python3": python_stub(older=True)})
-    assert result.returncode == 0, result.stderr
-    assert "MCP SDK: needs Python 3.11 or newer" in result.stdout
-    assert "MCP SDK: not installed" in result.stdout
-    assert not [call for call in calls if "requirements-termux-mcp.txt" in call]
-    assert not [call for call in calls if call.startswith("pkg ") and "rust" in call]
-    assert (bridge_dir / "token.txt").is_file()
+    assert result.returncode != 0
+    assert "this release needs Python 3.11 or newer, and python3 is " in result.stderr
+    assert not [call for call in calls if call.startswith("pip ") or "rust" in call]
+    assert not (bridge_dir / "token.txt").exists()
 
 
 @pytest.mark.parametrize("script", [SCRIPT, BOOTSTRAP], ids=lambda path: path.name)
-def test_the_python_version_is_checked_before_rust_is_installed(script):
-    """Both installers ask first: the toolchain is useless to a Python the lock does not cover."""
-    block = _sdk_block(script)
-    assert block.index("sys.version_info < (3, 11)") < block.index("pkg install -y python-cryptography rust clang")
+def test_the_python_floor_is_asked_before_anything_is_installed(script):
+    """Both installers ask first: no package and no toolchain goes to a Python the locks do not cover."""
+    text = script.read_text(encoding="utf-8")
+    assert text.count("sys.version_info < (3, 11)") == 1
+    assert text.index("sys.version_info < (3, 11)") < text.index("-m pip install")
 
 
 @SIMULATED
