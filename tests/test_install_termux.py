@@ -342,9 +342,12 @@ LOCKS = ("requirements-termux.txt", "requirements-termux-optional.txt", "require
 
 # Answers the installer's "is this Python older than 3.11" question as told, and is the real Python otherwise.
 # `-m pip` goes to the stub `pip` next to it: the real one would install into the interpreter that runs the tests.
-PYTHON_STUB = ('#!/bin/bash\ncase "$*" in *"sys.version_info < (3, 11)"*) exit {older};; *"import cryptography"*) exit {blind};; *"import mcp.server"*) exit {no_sdk};; esac\n'
-               'if [ "$1 $2" = "-m pip" ]; then shift 2; exec "$(dirname "$0")/pip" "$@"; fi\n'
-               'exec "{python}" "$@"\n')
+PYTHON_STUB = "".join((
+    '#!/bin/bash\ncase "$*" in\n',
+    '*"sys.version_info < (3, 11)"*) exit {older};;\n*"import cryptography"*) exit {blind};;\n*"import mcp.server"*) exit {no_sdk};;\nesac\n',
+    'if [ "$1 $2" = "-m pip" ]; then shift 2; exec "$(dirname "$0")/pip" "$@"; fi\n',
+    'exec "{python}" "$@"\n',
+))
 
 
 def python_stub(*, older: bool, blind: bool = False, no_sdk: bool = False) -> str:

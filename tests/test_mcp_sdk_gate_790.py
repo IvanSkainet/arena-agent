@@ -5,7 +5,7 @@ import ast
 import asyncio
 import json
 import os
-import subprocess
+import subprocess  # nosec B404 -- `sh` with the command under test and stand-in scripts, never input from outside
 import sys
 import types
 from pathlib import Path
@@ -199,8 +199,9 @@ def test_a_checkout_whose_path_the_shell_would_expand_reaches_the_command_whole(
     python = str(checkout / "python") if termux else sys.executable
     monkeypatch.setattr(sdk_gate.sys, "executable", python)
     # `sh` from PATH with the command under test and stand-in scripts this test wrote. Running it IS the test.
+    command = ["sh", "-c", sdk_gate.install_command()]
     # nosemgrep: dangerous-subprocess-use-audit
-    ran = subprocess.run(["sh", "-c", sdk_gate.install_command()], capture_output=True, text=True, timeout=60, cwd=str(tmp_path), check=False)  # nosec B603 B607
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=str(tmp_path), check=False)  # nosec B603 B607
     assert ran.returncode == 0, ran.stderr
     script = str(checkout.resolve() / "scripts" / ("install_termux.sh" if termux else "mcp_sdk_conflict.py"))
     given = [str(checkout.resolve()), python] if termux else ["--install", *sdk_gate.SDK_REQUIREMENTS]

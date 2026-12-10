@@ -66,9 +66,10 @@ def _refusal_command(bridge_dir, env, python=None) -> str:
     # tests in the command would have the installer run a real pip in it.
     ask = "import sys; sys.executable = sys.argv[1]; from arena.mcp import sdk_gate; print(sdk_gate.install_command())"
     python = python or pathlib.Path(env["PREFIX"]) / "bin" / "python3"
+    asked_as = [sys.executable, "-c", ask, str(python)]
     # This interpreter with a fixed program; no shell, no outside input.
     # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    answer = subprocess.run([sys.executable, "-c", ask, str(python)], capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)  # nosec B603
+    answer = subprocess.run(asked_as, capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)  # nosec B603
     return answer.stdout.strip()
 
 
@@ -136,7 +137,7 @@ def test_a_python_that_does_not_see_the_cryptography_of_termux_is_told_so_before
 
 @SIMULATED
 def test_an_sdk_that_the_python_of_the_bridge_cannot_import_is_not_called_installed(tmp_path):
-    """pip ended without an error, but in another Python: the `pip` on PATH need not belong to the `python3` there."""
+    """The pip run ended without an error, but in another Python: the `pip` on PATH need not belong to the `python3` there."""
     stubs = {"python3": python_stub(older=False, no_sdk=True)}
     result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=stubs)
     assert result.returncode == 0, result.stderr
