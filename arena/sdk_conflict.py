@@ -126,6 +126,9 @@ def install(pins: Sequence[str]) -> int:
         print('Nothing to install. Usage: mcp_sdk_conflict.py --install "mcp==<version>" [<requirement> ...]')
         return USAGE
     version = next((found for found in map(pinned_sdk, pins) if found), None)
+    if version and _requirement_class() is None:
+        print("The check did not run: this interpreter has neither `packaging` nor pip's copy to borrow; nothing was installed.")
+        return NOT_CHECKED
     lines = conflicts(version) if version else []
     for line in lines:
         print(line)
@@ -147,6 +150,9 @@ def report() -> int:
         return NOT_CHECKED
     if version is None:
         print(f"The check did not run: {REQUIREMENTS} has no `mcp==<version>` line.")
+        return NOT_CHECKED
+    if _requirement_class() is None:
+        print("The check did not run: this interpreter has neither `packaging` nor pip's copy to borrow.")
         return NOT_CHECKED
     lines = conflicts(version)
     for line in lines:

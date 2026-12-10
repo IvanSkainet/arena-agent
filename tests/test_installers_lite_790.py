@@ -406,6 +406,22 @@ def test_without_a_pin_to_check_against_the_helper_does_not_answer_that_nothing_
     assert (sdk_conflict.CONFLICT, sdk_conflict.NOT_CHECKED) == (3, 1)
 
 
+def test_a_parser_that_is_not_there_is_not_a_clean_check(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Neither `packaging` nor pip's copy to borrow: the scan cannot run. A0 here would let an
+    installer install over another tool's SDK, and `--install` would run pip with no check at all."""
+    monkeypatch.setattr(sdk_conflict, "_requirement_class", lambda: None)
+    assert sdk_conflict.main([]) == sdk_conflict.NOT_CHECKED
+    assert "The check did not run" in capsys.readouterr().out
+    ran = _installing(monkeypatch, [])
+    assert sdk_conflict.main(["--install", "mcp==2.3.0"]) == sdk_conflict.NOT_CHECKED
+    assert "nothing was installed" in capsys.readouterr().out
+    assert ran == []
+    # No mcp pin among the pins, so no SDK can be replaced: the install goes ahead unchecking.
+    assert sdk_conflict.main(["--install", "aiohttp==3.14.4"]) == 0
+    assert len(ran) == 1 and ran[0][1:3] == ["-m", "pip"]
+
+
 def _installing(monkeypatch: pytest.MonkeyPatch, present: list[types.SimpleNamespace], pip_exit: int = 0) -> list[list[str]]:
     """Make `present` the installed distributions, and record what would be run instead of running it."""
     ran: list[list[str]] = []
