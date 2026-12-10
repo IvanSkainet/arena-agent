@@ -1,3 +1,74 @@
+## v4.173.0 — unreleased
+
+### MCP on the official SDK, and the Python floor (#732, #766, #790)
+
+- **Behaviour change.** `/mcp`, `/sse` and `/messages` are served by the
+    official MCP Python SDK (the extra `mcp`, pinned to `mcp==2.3.0`)
+    behind the bridge's Bearer token; `GET /sse` needs the token now.
+    Streamable HTTP is stateless (no `Mcp-Session-Id`), the protocol
+    version is negotiated by the SDK, and `DELETE /mcp` answers `405`.
+- **Behaviour change.** The floor is Python 3.11: `requires-python` in
+    `pyproject.toml`, the CI matrix `3.11–3.14`, the installers' version
+    checks and the README badges. Python 3.10 is no longer supported (it
+    reached end of life on 1 October 2026). The auto-updater does not check
+    `requires-python`, so nothing stops a 3.10 installation from taking this
+    release: bring the installation's interpreter to 3.11 before updating
+    it. The Termux installers (`scripts/install_termux.sh`,
+    `scripts/bootstrap_android.sh`) refuse an interpreter older than 3.11
+    before the first pip install, as the desktop installers do; they used
+    to install the bridge there without the SDK. `pkg install` of Python
+    comes before that check, and in the bootstrap so does the download
+    and unpacking of the release.
+    `python scripts/agentctl_extras.py update` now exits 1, and no
+    longer prints "Update completed successfully!", when the installer it
+    runs refuses.
+- The SDK is optional. Without it the four MCP routes answer `503` with
+    the JSON-RPC error `-32000`, whose `data.install` names the
+    conflict-aware install command and `data.conflicts` names another
+    tool's `mcp` when there is one; the bridge starts and serves
+    everything else. `ARENA_LITE=1` skips the SDK installation step; an SDK
+    that is already in the interpreter the bridge runs keeps working — a
+    fresh virtual environment the install creates for the bridge has none.
+    `install.sh` and `install.bat` leave the SDK out when another tool in
+    the Python they install into needs a different `mcp`; when they fall
+    back to the project `.venv`, they ask again there, so a tool in an
+    existing `.venv` keeps its `mcp` too. They also leave it out, and say
+    so, when that check itself fails (an exit code other than 0 or 3);
+    the check exits 1 when `requirements.txt` cannot be read or has no
+    `mcp==` line, where it used to exit 0.
+    `install.sh` refuses an existing `.venv` whose Python is older than
+    3.11: `python -m venv` over it keeps the old interpreter.
+    The paths in the command of the `503` are in single quotes on Linux,
+    macOS and Termux, so a path with `$` in it is passed as it is.
+- Termux: the SDK installs from its own hash-pinned lock
+    `scripts/requirements-termux-mcp.txt` as an optional step (Python
+    3.11+, compiles two packages with Rust). A failed step does not fail
+    the install, and `ARENA_LITE=1` skips the step; either way an SDK that
+    is already in that Python stays and keeps working, and without one MCP
+    over HTTP answers `503`. The command that `503` names starts with
+    `ARENA_LITE=0`, so a shell that still exports `ARENA_LITE=1` does not
+    make it skip the step again; the step still installs nothing when
+    another tool there needs a different `mcp`. That command also sets
+    `ARENA_MCP_PYTHON` to the interpreter of the bridge that answered: the
+    installer's default is the `python3` on `PATH`, and a bridge that runs
+    from a virtual environment or another Python would get the SDK beside
+    it. The Termux installers use that one interpreter for the whole run:
+    the pinned packages and the SDK go to its own `pip` (`-m pip`, not the
+    `pip` on `PATH`), the import check runs in it, and the start command
+    and the autostart hook name it. The printed start command and the
+    hook write its path as one shell word (a space or a `$` in it
+    survives), and the hook gets the absolute path. An interpreter that does not see the `cryptography` package of
+    Termux (a virtual environment made without `--system-site-packages`)
+    gets no SDK, and the step says why. The step reports the SDK as
+    installed only after that interpreter imports it.
+- The SDK's answer codes: on `POST /mcp` a body that is not valid JSON,
+    or nests too deeply, is `400 -32700`; a body over 50 MiB is `413 -32600`, valid JSON
+    that is not one JSON-RPC message (a batch such as `[]`) is `400 -32602`
+    on `POST /mcp` (`400 -32600` when the request carries
+    `MCP-Protocol-Version: 2026-07-28`), a notification sent with an
+    `id` is `-32601`, and an unusable `id` is `400 -32600` on `POST /mcp`
+    and `POST /messages` before anything runs.
+
 ## v4.172.0 — 2026-12-01
 
 ### Desktop: input an agent can time, and waiting on the host

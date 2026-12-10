@@ -37,7 +37,7 @@ from tests._git_budget import git_timeout
 
 try:  # Python >= 3.11
     import tomllib
-except ModuleNotFoundError:  # 3.10 is still in the CI matrix
+except ModuleNotFoundError:  # only pre-3.11 interpreters reach this
     import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

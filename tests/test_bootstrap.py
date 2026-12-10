@@ -106,12 +106,15 @@ def test_ensure_session_env_infers_session_type_and_kde(monkeypatch):
     monkeypatch.setattr(os.path, "exists", lambda p: p in {"/run/user/1000/bus", "/tmp/.X11-unix", "/run/user/1000/wayland-0"})
     monkeypatch.setattr(os, "listdir", lambda p: ["X0"] if p == "/tmp/.X11-unix" else [])
     monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
-    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
-    monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
-    monkeypatch.delenv("DESKTOP_SESSION", raising=False)
+    # setenv, not delenv: `ensure_session_env` assigns these directly, and delenv records nothing when the
+    # variable was absent — the values would leak into every later test in the session (the full suite then
+    # fails in test_query_int_contract when the leaked DISPLAY reaches scrot).
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "")
+    monkeypatch.setenv("DISPLAY", "")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
+    monkeypatch.setenv("DESKTOP_SESSION", "")
 
     import arena.bootstrap_env as be
 

@@ -1,22 +1,16 @@
-"""#753: what the SSE transport takes for a request, what it can write as JSON, and whose sessions `DELETE /mcp` ends."""
+"""#753: what the SSE transport takes for a request, what it can write as JSON, and whose sessions the standalone `DELETE /mcp` ends."""
 # No socket is opened and no timer runs here: the functions of the transport are
-# called with messages, and the two DELETE handlers are built without a connection.
+# called with messages, and the standalone DELETE handler is built without a connection.
 from __future__ import annotations
 
-import asyncio
 import io
 import json
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
 
 import pytest
-from aiohttp import web
-from aiohttp.test_utils import make_mocked_request
 
-from arena.app_keys import APP_MCP_SESSIONS
 from arena.mcp import sse_transport as sse, standalone_http, standalone_sse as tsse
-from arena.mcp.handlers import McpHandlerContext, make_mcp_handlers
 from arena.mcp.standalone_common import SESSIONS
 from arena.observability.redact import register_literal_secret, unregister_literal_secret
 from tests._sse_753 import MARKED_ID, WORD
@@ -136,24 +130,6 @@ def test_delete_forgets_a_session_of_the_streamable_transport_and_leaves_a_strea
     for session in ("post", "stream", "never-made"):
         sse.forget_session(sessions, session)
     assert sessions == {"stream": {"created": 2, "sse": stream}}
-
-
-def test_delete_mcp_on_the_bridge_leaves_an_open_stream_in_the_table() -> None:
-    async def scenario(executor: ThreadPoolExecutor) -> None:
-        app = web.Application()
-        app[APP_MCP_SESSIONS] = {"post": {"created": 1}, "stream": {"created": 2, "sse": sse.SseStream()}}
-        ctx = McpHandlerContext(
-            require_auth=lambda request: None, record_request=mock.Mock(),
-            cors_json_response=lambda body, status=200: web.json_response(body, status=status),
-            handle_rpc=mock.Mock(), log_error=mock.Mock(), executor=executor)
-        delete = make_mcp_handlers(ctx).mcp_delete
-        for session in ("post", "stream"):
-            answered = await delete(make_mocked_request("DELETE", "/mcp", headers={"Mcp-Session-Id": session}, app=app))
-            assert answered.status == 204
-        assert list(app[APP_MCP_SESSIONS]) == ["stream"]
-
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        asyncio.run(scenario(executor))
 
 
 def test_delete_mcp_on_the_standalone_server_leaves_an_open_stream_in_the_table(monkeypatch: pytest.MonkeyPatch) -> None:

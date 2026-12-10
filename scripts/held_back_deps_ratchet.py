@@ -93,8 +93,8 @@ HELD_BACK = [
         max_exclusive="17.0",
         rationale_keyword="3.11",
         why=(
-            "websockets 17.0 requires Python >= 3.11 while this package "
-            "promises requires-python >= 3.10 and tests a 3.10 matrix cell"
+            "websockets 17.0 requires Python >= 3.11; the floor rose to "
+            "3.11 in #790, but the bump stays its own validated change"
         ),
     ),
 ]

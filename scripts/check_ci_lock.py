@@ -19,7 +19,7 @@ LOCK = Path(__file__).resolve().parent.parent / "requirements-ci.txt"
 
 # package name -> a regex its pin line must satisfy (marker guard)
 REQUIRED_MARKER_PINS = {
-    # aiohttp's dep for Python without asyncio.timeout; needed on 3.10 cells
+    # aiohttp's dep for Python without asyncio.timeout; kept by the 3.10-target universal lock
     "async-timeout": r"async-timeout==[\d.]+\s*;\s*python.*<\s*'3\.11'",
     # pytest/hypothesis dep on older interpreters
     "exceptiongroup": r"exceptiongroup==[\d.]+\s*;\s*python.*<\s*'3\.11'",

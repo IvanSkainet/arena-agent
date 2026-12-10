@@ -25,5 +25,7 @@ sys.modules[_spec.name] = _module
 _spec.loader.exec_module(_module)
 
 bridge = _module.bridge
+bridge_without_sdk = _module.bridge_without_sdk
+bridge_with_older_sdk = _module.bridge_with_older_sdk
 
-__all__ = ["bridge"]
+__all__ = ["bridge", "bridge_with_older_sdk", "bridge_without_sdk"]

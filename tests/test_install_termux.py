@@ -330,26 +330,45 @@ def test_the_installer_has_no_carriage_returns():
         "will fail with `syntax error near unexpected token $'do\\r'`")
 
 
-@pytest.mark.skipif(
+SIMULATED = pytest.mark.skipif(
     not _bash_actually_runs() or not sys.platform.startswith("linux"),
     reason="needs a POSIX shell on a Linux host: the installer's own "
            "self-check refuses to call a Darwin or Windows machine Android, "
            "which is correct behaviour and not something to stub out")
-def test_it_runs_end_to_end_against_a_simulated_termux(tmp_path):
-    """Execute it, do not just read it.
+# Each stub appends its arguments, and the build directories it was given, to a log next to it.
+LOGGING_STUB = '#!/bin/bash\necho "$(basename "$0") $* TMPDIR=${TMPDIR:-} CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}" >> "$(dirname "$0")/calls.log"\n'
+LOCKS = ("requirements-termux.txt", "requirements-termux-optional.txt", "requirements-termux-mcp.txt")
 
-    Builds a fake Termux tree -- a `com.termux` PREFIX, stub `pkg` and
-    `pip` on PATH, ANDROID_ROOT set -- and runs the real script against
-    a real copy of the bridge. This is the closest thing to a phone that
-    CI can offer, and it caught a duplicated `--bind` flag in the
-    Tailscale hint that reading the script had missed.
-    """
+
+# Answers the installer's "is this Python older than 3.11" question as told, and is the real Python otherwise.
+# `-m pip` goes to the stub `pip` next to it: the real one would install into the interpreter that runs the tests.
+# It does not serve: `--start` ends in `exec <python> unified_bridge.py serve`, and a test must not leave a bridge behind.
+PYTHON_STUB = "".join((
+    '#!/bin/bash\ncase "$*" in\n',
+    '*"sys.version_info < (3, 11)"*) exit {older};;\n*"import cryptography"*) exit {blind};;\n*"import mcp.server"*) exit {no_sdk};;\n',
+    '*"unified_bridge.py serve"*) exit 0;;\nesac\n',
+    'if [ "$1 $2" = "-m pip" ]; then shift 2; exec "$(dirname "$0")/pip" "$@"; fi\n',
+    'exec "{python}" "$@"\n',
+))
+
+
+def python_stub(*, older: bool, blind: bool = False, no_sdk: bool = False) -> str:
+    """A `python3` for the simulated tree: older than 3.11 or not, blind to the `cryptography` of Termux or not, able to import `mcp` or not."""
+    return PYTHON_STUB.format(older=int(older), blind=int(blind), no_sdk=int(no_sdk), python=sys.executable)
+
+
+def _simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
+    """Build a fake Termux tree; return the checkout in it, the environment of that phone and the stub call log."""
+    # `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
+    # `python3` is a stand-in too, always: the installer runs `python3 -m pip` for the SDK, and the `python3` of
+    # the machine would run the real pip, download and build the SDK and install it into the test interpreter.
     prefix = tmp_path / "com.termux" / "files" / "usr"
     binaries = prefix / "bin"
     binaries.mkdir(parents=True)
-    for stub in ("pkg", "pip"):
-        path = binaries / stub
-        path.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    succeeds = LOGGING_STUB + "exit 0\n"
+    for name, script in {"pkg": succeeds, "pip": succeeds, "python3": python_stub(older=False), **(stubs or {})}.items():
+        path = binaries / name
+        path.write_text(script, encoding="utf-8")
         path.chmod(0o755)
 
     bridge_dir = tmp_path / "arena-bridge"
@@ -359,13 +378,23 @@ def test_it_runs_end_to_end_against_a_simulated_termux(tmp_path):
         encoding="utf-8")
     shutil.copytree(ROOT / "arena", bridge_dir / "arena",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    # The release ships the pinned requirements file and the installer
-    # refuses to run without it, so the simulated tree must have it too.
+    # The release ships the pinned requirements files and the installer
+    # refuses to run without the main one, so the simulated tree has them too.
     (bridge_dir / "scripts").mkdir()
-    shutil.copy2(ROOT / "scripts" / "requirements-termux.txt",
-                 bridge_dir / "scripts" / "requirements-termux.txt")
+    for lock in locks:
+        shutil.copy2(ROOT / "scripts" / lock, bridge_dir / "scripts" / lock)
+    # A release ships the conflict checker and the pin file it reads; the SDK step fails closed without them.
+    # The checker itself is stubbed: these tests are the installation path, and the real checker reads the
+    # test interpreter's installed distributions, which would make the result depend on the machine.
+    (bridge_dir / "requirements.txt").write_text((ROOT / "requirements.txt").read_text(encoding="utf-8"), encoding="utf-8")
+    (bridge_dir / "scripts" / "mcp_sdk_conflict.py").write_text(
+        "# simulated install: the checker answers with the status the test's environment asks for\n"
+        "import os\n"
+        "raise SystemExit(int(os.environ.get('ARENA_SIM_CHECKER_EXIT', '0')))\n", encoding="utf-8")
 
     env = dict(os.environ)
+    for inherited in ("ARENA_LITE", "ARENA_MCP_PYTHON"):
+        env.pop(inherited, None)
     env.update({
         "PREFIX": str(prefix),
         "ANDROID_ROOT": "/system",
@@ -373,11 +402,41 @@ def test_it_runs_end_to_end_against_a_simulated_termux(tmp_path):
         "HOME": str(tmp_path),
         "ARENA_BRIDGE_DIR": str(bridge_dir),
         "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
+        # For the day a stand-in is bypassed: a real pip that is reached after all downloads and builds nothing.
+        "PIP_NO_INDEX": "1",
+        **(extra_env or {}),
     })
+    return bridge_dir, env, binaries / "calls.log"
 
+
+def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
+    """Run the real installer in a fake Termux tree; return the finished process and the stub call log."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, stubs=stubs, locks=locks, extra_env=extra_env)
     result = subprocess.run(["bash", str(SCRIPT)], capture_output=True,
                             text=True, env=env, cwd=str(bridge_dir),
                             timeout=300)
+    return result, bridge_dir, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
+
+
+def _bash_in_simulated_termux(command, env, cwd):
+    """Run one command line with bash in the environment of the fake phone, as the user who pastes it would."""
+    # The caller is marked SIMULATED, so there is a bash; the command is one this repository generated.
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- a command this repository generated, in a simulated phone
+    return subprocess.run(  # nosec B603 B607 -- `bash` from PATH is the shell the command is written for; no outside input
+        ["bash", "-c", command], capture_output=True, text=True, timeout=300, env=env, cwd=str(cwd), check=False)
+
+
+@SIMULATED
+def test_it_runs_end_to_end_against_a_simulated_termux(tmp_path):
+    """Execute it, do not just read it.
+
+    Builds a fake Termux tree -- a `com.termux` PREFIX, stub `pkg` and
+    `pip` on PATH, ANDROID_ROOT set -- and runs the real script against
+    a real copy of the bridge. This is the closest thing to a phone that
+    CI can offer, and it caught a duplicated `--bind` flag in the
+    Tailscale hint that reading the script had missed.
+    """
+    result, bridge_dir, _ = _run_in_simulated_termux(tmp_path)
     assert result.returncode == 0, (
         f"installer failed\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
 

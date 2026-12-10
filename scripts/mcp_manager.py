@@ -26,6 +26,14 @@ def http_json(path, payload=None, headers=None, timeout=20):
     req=urllib.request.Request(STREAM+path, data=data, headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream', **(headers or {})}, method='POST' if payload is not None else 'GET')
     with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 -- local bridge MCP stream endpoint from operator config
         return r.status, dict(r.headers), r.read().decode('utf-8','replace')
+async def _call_tool(session, tool_name, tool_args):
+    if not tool_name:
+        raise SystemExit('a tool name is required for call')
+    args=json.loads(tool_args) if tool_args else {}
+    res=await session.call_tool(tool_name, arguments=args)
+    for c in res.content:
+        print(c.text if c.type=='text' else f'[{c.type} content]')
+
 async def run_mcp_client(server_name, action, tool_name=None, tool_args=None):
     from mcp.client.stdio import stdio_client
 
@@ -42,12 +50,9 @@ async def run_mcp_client(server_name, action, tool_name=None, tool_args=None):
             await session.initialize()
             if action == 'tools':
                 tools=await session.list_tools()
-                print(json.dumps([{'name':t.name,'description':t.description,'schema':t.inputSchema} for t in tools.tools], indent=2))
+                print(json.dumps([{'name':t.name,'description':t.description,'schema':t.input_schema} for t in tools.tools], indent=2))
             elif action == 'call':
-                args=json.loads(tool_args) if tool_args else {}
-                res=await session.call_tool(tool_name, arguments=args)
-                for c in res.content:
-                    print(c.text if c.type=='text' else f'[{c.type} content]')
+                await _call_tool(session, tool_name, tool_args)
 def stream_health():
     st,h,b=http_json('/health')
     print(b)

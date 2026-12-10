@@ -70,7 +70,24 @@ say "Installing packages (python, git)…"
 pkg install -y python git >/dev/null 2>&1 \
     || die "pkg install failed. Run 'pkg update' first, then retry."
 
-python_version="$(python3 -V 2>&1)"
+# The interpreter of the bridge. Everything below uses this one: the pinned
+# dependencies and the SDK are installed into it, the import check runs in
+# it, and the start command names it. The default is the `python3` on
+# PATH. A bridge someone runs from a venv, or from another Python, is not
+# that interpreter: the command its 503 gives sets ARENA_MCP_PYTHON to it.
+# pip is always its `-m pip`, never the `pip` on PATH: on the phone that
+# one belonged to another venv than `python3` did, and the SDK went there
+# (#790 review).
+MCP_PYTHON="${ARENA_MCP_PYTHON:-python3}"
+command -v "$MCP_PYTHON" >/dev/null 2>&1 \
+    || die "ARENA_MCP_PYTHON=$MCP_PYTHON is not a program that can be run"
+# The floor of this release (requires-python in pyproject.toml). The desktop
+# installers refuse an older interpreter, and so does this one: the pinned
+# packages below are locked for Python 3.11 and newer.
+"$MCP_PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
+    || die "this release needs Python 3.11 or newer, and $MCP_PYTHON is $("$MCP_PYTHON" -V 2>&1)"
+
+python_version="$("$MCP_PYTHON" -V 2>&1)"
 say "Python: $python_version"
 
 # Dependencies are installed from a hash-pinned requirements file, not
@@ -88,13 +105,13 @@ REQUIREMENTS="$BRIDGE_DIR/scripts/requirements-termux.txt"
     || die "missing $REQUIREMENTS -- unpack the full release, not just the bridge"
 
 say "Installing pinned dependencies (hash-verified)…"
-if ! pip install --quiet --require-hashes -r "$REQUIREMENTS"; then
+if ! "$MCP_PYTHON" -m pip install --quiet --require-hashes -r "$REQUIREMENTS"; then
     say "Wheels unavailable -- installing build tools and retrying."
     # These come from Termux's own signed package repository, which is
     # the trust root for the whole userland; pinning them here would
     # duplicate pkg's job and rot on every Termux release.
     pkg install -y clang libffi openssl >/dev/null 2>&1 || true
-    pip install --quiet --require-hashes -r "$REQUIREMENTS" \
+    "$MCP_PYTHON" -m pip install --quiet --require-hashes -r "$REQUIREMENTS" \
         || die "dependency install failed. If pip reported a HASH MISMATCH,
 do NOT work around it -- that is the check doing its job. Refresh the
 pins on a trusted machine with:
@@ -119,10 +136,82 @@ say "Dependencies installed and hash-verified."
 # Keep the optional pip install separate so it cannot abort core setup.
 OPTIONAL="$BRIDGE_DIR/scripts/requirements-termux-optional.txt"
 if [ -f "$OPTIONAL" ] \
-   && pip install --quiet --require-hashes -r "$OPTIONAL" >/dev/null 2>&1; then
+   && "$MCP_PYTHON" -m pip install --quiet --require-hashes -r "$OPTIONAL" >/dev/null 2>&1; then
     say "psutil: installed (richer metrics)"
 else
     say "psutil: unavailable, continuing without optional metrics"
+fi
+
+# The MCP SDK goes in its own pip run too, after everything the bridge
+# cannot run without (#732, #790). It is optional: without it the bridge
+# starts and serves everything except /mcp, /sse and /messages, which
+# answer 503 and say what is missing.
+#
+# Two of its dependencies, pydantic-core and rpds-py, have no Android
+# wheel and are compiled on the phone. That needs Rust: 132 MB to
+# download and 621 MB on disk, measured on a POCO F7 Pro. ARENA_LITE=1
+# skips all of it.
+#
+# TMPDIR and CARGO_TARGET_DIR point under $HOME on purpose. With the
+# defaults the first build on that phone failed after 359 s with
+# "couldn't create a temp dir" under $PREFIX/tmp; under $HOME it took
+# 150 s.
+MCP_LOCK="$BRIDGE_DIR/scripts/requirements-termux-mcp.txt"
+# The SDK belongs in the interpreter that runs the bridge, MCP_PYTHON
+# above: the version check, the conflict report, pip and the import at
+# the end all run in it.
+install_mcp_sdk() {
+    [[ -f "$MCP_LOCK" ]] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
+    # The desktop installers refuse to replace another tool's SDK; this one must too (#790 review).
+    # Report mode exits non-zero when something here needs a different `mcp`, and prints what.
+    local conflict_tool="$BRIDGE_DIR/scripts/mcp_sdk_conflict.py"
+    if [ ! -f "$conflict_tool" ] || [ ! -f "$BRIDGE_DIR/requirements.txt" ]; then
+        say "MCP SDK: cannot check for conflicts; missing:"
+        [ -f "$conflict_tool" ] || say "  $conflict_tool"
+        [ -f "$BRIDGE_DIR/requirements.txt" ] || say "  $BRIDGE_DIR/requirements.txt"
+        return 1
+    fi
+    # 0: nothing objects. 3: a tool is named. Anything else: the check did not run, and its answer is not
+    # taken for a "no" (the desktop installers read the codes the same way).
+    local report conflict_status=0
+    report=$(cd "$BRIDGE_DIR" && "$MCP_PYTHON" scripts/mcp_sdk_conflict.py 2>&1) || conflict_status=$?
+    if [ "$conflict_status" -eq 3 ]; then
+        say "MCP SDK: not installed; another tool in this Python needs a different mcp:"
+        printf '%s\n' "$report"
+        say "MCP SDK: give the bridge an interpreter of its own (a venv) or remove that tool, then run this again."
+        return 1
+    elif [ "$conflict_status" -ne 0 ]; then
+        say "MCP SDK: not installed; the check for a tool that needs another mcp did not run (exit code $conflict_status):"
+        printf '%s\n' "$report"
+        return 1
+    fi
+    say "MCP SDK: installing Rust and building (several minutes the first time)…"
+    pkg install -y python-cryptography rust clang >/dev/null 2>&1 \
+        || { say "MCP SDK: pkg could not install python-cryptography, rust, clang"; return 1; }
+    # pkg gives `cryptography` to the Python of Termux, and the lock leaves it out for that reason. In an
+    # interpreter that does not see that package pip refuses the lock ("must have their versions pinned"),
+    # and running the installer again changes nothing. Measured on the phone with a plain venv.
+    "$MCP_PYTHON" -c 'import cryptography' >/dev/null 2>&1 \
+        || { say "MCP SDK: $MCP_PYTHON does not see the cryptography package that pkg installed for the Python of Termux. A virtual environment sees it when it was made with --system-site-packages; make this one again that way, or run the bridge with the Python of Termux"; return 1; }
+    local scratch="$HOME/.cache/arena-mcp-build"
+    mkdir -p "$scratch/tmp" "$scratch/cargo" || return 1
+    local status=0
+    TMPDIR="$scratch/tmp" CARGO_TARGET_DIR="$scratch/cargo" \
+        "$MCP_PYTHON" -m pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
+    rm -rf "$scratch"
+    [[ "$status" -eq 0 ]] || return "$status"
+    # Asked, not assumed: the SDK is called installed when the interpreter that got it can load it.
+    # `mcp.server`, not `mcp`: the release has a directory named `mcp`, and from the checkout a plain
+    # `import mcp` finds that directory and succeeds without any SDK (seen on the phone).
+    "$MCP_PYTHON" -c 'import mcp.server' >/dev/null 2>&1 \
+        || { say "MCP SDK: pip finished without an error, but $MCP_PYTHON cannot import the SDK"; return 1; }
+}
+if [[ "${ARENA_LITE:-0}" = "1" ]]; then
+    say "MCP SDK: skipped (ARENA_LITE=1); unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works."
+elif install_mcp_sdk; then
+    say "MCP SDK: installed and hash-verified"
+else
+    say "MCP SDK: not installed by this run; unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works. The lines above say why; run this installer again once that is dealt with."
 fi
 
 # ---------------------------------------------------------------- token
@@ -131,7 +220,7 @@ if [ -f "$TOKEN_FILE" ]; then
     say "Reusing existing token: $TOKEN_FILE"
 else
     say "Generating a token…"
-    python3 -c "import secrets; print('qaz_' + secrets.token_urlsafe(32))" > "$TOKEN_FILE"
+    "$MCP_PYTHON" -c "import secrets; print('qaz_' + secrets.token_urlsafe(32))" > "$TOKEN_FILE"
     chmod 600 "$TOKEN_FILE"
 fi
 
@@ -139,7 +228,7 @@ fi
 # "Green != works": prove the thing imports on THIS device before
 # claiming success, rather than trusting that the install steps passed.
 say "Verifying the bridge imports on this device…"
-python3 - <<'PY' || die "the bridge does not import here; see the traceback above"
+"$MCP_PYTHON" - <<'PY' || die "the bridge does not import here; see the traceback above"
 import sys
 sys.path.insert(0, ".")
 import unified_bridge  # noqa: F401
@@ -156,7 +245,9 @@ PY
 say "Import check passed."
 
 # ------------------------------------------------------------------ run
-BASE_CMD="python3 unified_bridge.py serve --port 8765 --token-file $TOKEN_FILE --profile cautious"
+# Printed to be pasted into a shell: the interpreter and the token file are written as one word each,
+# so a path with a space or a `$` in it reaches the shell whole.
+BASE_CMD="$(printf '%q' "$MCP_PYTHON") unified_bridge.py serve --port 8765 --token-file $(printf '%q' "$TOKEN_FILE") --profile cautious"
 RUN_CMD="$BASE_CMD --bind 127.0.0.1"
 
 cat <<EOF
@@ -184,5 +275,6 @@ EOF
 
 if [ "$START_NOW" -eq 1 ]; then
     say "Starting the bridge…"
-    exec $RUN_CMD
+    # The words of RUN_CMD, each as one argument: a path with a space in it stays one word.
+    exec "$MCP_PYTHON" unified_bridge.py serve --port 8765 --token-file "$TOKEN_FILE" --profile cautious --bind 127.0.0.1
 fi

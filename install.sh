@@ -243,14 +243,20 @@ done
 
 # --- Step 2: Check Python ---
 PY=""
-for cand in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
+for cand in python3.14 python3.13 python3.12 python3.11 python3 python; do
     if command -v "$cand" >/dev/null 2>&1; then PY="$(command -v "$cand")"; break; fi
 done
 if [ -z "$PY" ]; then
-    err "Python 3.10+ not found. Install it first."
+    err "Python 3.11+ not found. Install it first."
     exit 1
 fi
 PYVER=$("$PY" --version 2>&1 | cut -d' ' -f2)
+# >>> python floor (tests/test_installers_floor_790.py runs this block)
+if ! "$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    err "Python $PYVER found, but this release needs 3.11+. Install Python 3.11+ and run this again."
+    exit 1
+fi
+# <<< python floor
 ok "Python $PYVER found"
 
 # --- Step 3: Install dependencies (cross-platform, PEP 668 aware) ---
@@ -260,6 +266,51 @@ if [ ! -f "$REQ_FILE" ]; then
     # Emergency inline list so we can still bootstrap without the checked-in file.
     REQ_FILE=""
 fi
+# >>> requirements selection (tests/test_installers_lite_790.py runs this block)
+# The MCP SDK goes into the interpreter that runs the bridge. When another tool there needs a different
+# `mcp`, pip would replace it and that tool would stop working, so the SDK is left out instead.
+FULL_REQ="$REQ_FILE"
+OWNER_LITE="${ARENA_LITE:-0}"
+SDK_CONFLICT_RC=0
+# The check answers 0 (nothing objects) or 3 (a tool does, named on stdout). Anything else is a check that did
+# not run to its end, in an incomplete checkout for one: the installer then knows nothing, and leaves the SDK out.
+# A checkout without the script is that case too: Python exits 2 for a file it cannot open.
+sdk_check_failed() {
+    warn "The MCP SDK is NOT installed: the check for a tool that needs another version of it failed in $1"
+    warn "(exit code $2), and without its answer pip could replace that tool's copy. Unless that Python already"
+    warn "has the SDK, MCP over HTTP (/mcp, /sse, /messages) will answer 503; the rest of the bridge works."
+    warn "To see the error, run: \"$3\" \"$INSTALL_DIR/scripts/mcp_sdk_conflict.py\""
+}
+if [[ -n "$REQ_FILE" && "${ARENA_LITE:-0}" != "1" ]]; then
+    SDK_CONFLICT="$("$PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" 2>/dev/null)" || SDK_CONFLICT_RC=$?
+    if [[ "$SDK_CONFLICT_RC" -eq 3 ]]; then
+        warn "The MCP SDK is NOT installed: this Python has a tool that needs another version of it:"
+        printf '%s\n' "$SDK_CONFLICT" | sed 's/^/         /'
+        warn "Installing it here would break that tool. MCP over HTTP (/mcp, /sse, /messages) will answer 503;"
+        warn "the rest of the bridge works. To have both, run the bridge from its own virtual environment."
+        ARENA_LITE=1
+    elif [[ "$SDK_CONFLICT_RC" -ne 0 ]]; then
+        sdk_check_failed "this Python" "$SDK_CONFLICT_RC" "$PY"
+        ARENA_LITE=1
+    fi
+fi
+# ARENA_LITE=1: every line of requirements.txt except the two of the MCP SDK, so the version floors of the
+# core packages still apply. Nothing is removed: an SDK that this Python already has stays and keeps working.
+# Without one, MCP over HTTP answers 503 until the command that the 503 names is run.
+LITE_REQ=""
+use_lite_requirements() {
+    [[ -n "$FULL_REQ" ]] || return 0
+    if [[ -z "$LITE_REQ" ]]; then
+        LITE_REQ="$(mktemp 2>/dev/null || mktemp -t arena-lite)"
+        grep -v -i -E '^(mcp|python-multipart)([^A-Za-z0-9_.-]|$)' "$FULL_REQ" > "$LITE_REQ"
+    fi
+    REQ_FILE="$LITE_REQ"
+}
+if [[ "${ARENA_LITE:-0}" = "1" ]]; then
+    info "ARENA_LITE=1: installing the core packages only; unless this Python already has the SDK, MCP over HTTP answers 503"
+    use_lite_requirements
+fi
+# <<< requirements selection
 
 # Try installation strategies in order; keep the first one that succeeds. We
 # never silently swallow errors here — after the loop we verify the import
@@ -300,6 +351,43 @@ if [ -z "$DEPS_OK" ]; then
         err "venv was created but no python found under $VENV_DIR"
         exit 1
     fi
+    # >>> venv floor (tests/test_installers_floor_790.py runs this block)
+    # `python -m venv` over a `.venv` that is already there keeps the interpreter that venv was made with:
+    # its `bin/python` is a link, and venv does not replace a link. A `.venv` from a Python 3.10 install
+    # would run the bridge on 3.10 after the check above accepted a newer Python.
+    if ! "$VENV_PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+        err "The project venv $VENV_DIR runs $("$VENV_PY" -V 2>&1), and this release needs 3.11+. Remove or rename that directory and run this again."
+        exit 1
+    fi
+    # <<< venv floor
+    # >>> venv requirements (tests/test_installers_lite_790.py runs this block)
+    # The project venv is another interpreter, so the question is asked again in it, whatever the first
+    # Python answered: an existing `.venv` can hold a tool that needs another `mcp` when the first Python
+    # holds none, and the other way round. OWNER_LITE is the ARENA_LITE the owner gave: it stays in force.
+    if [[ "$OWNER_LITE" != "1" && -n "$FULL_REQ" ]]; then
+        VENV_CONFLICT_RC=0
+        VENV_CONFLICT="$("$VENV_PY" "$INSTALL_DIR/scripts/mcp_sdk_conflict.py" 2>/dev/null)" || VENV_CONFLICT_RC=$?
+        if [[ "$VENV_CONFLICT_RC" -eq 3 ]]; then
+            if [[ "$SDK_CONFLICT_RC" -ne 3 ]]; then
+                warn "The MCP SDK is NOT installed: the project venv has a tool that needs another version of it:"
+                printf '%s\n' "$VENV_CONFLICT" | sed 's/^/         /'
+                warn "Installing it there would break that tool. MCP over HTTP (/mcp, /sse, /messages) will answer 503;"
+                warn "the rest of the bridge works. To have both, keep that tool in an environment of its own."
+            fi
+            use_lite_requirements
+        elif [[ "$VENV_CONFLICT_RC" -eq 0 ]]; then
+            if [[ "$SDK_CONFLICT_RC" -eq 3 ]]; then
+                info "The project venv does not have that tool: the MCP SDK is installed into it after all"
+            elif [[ "$SDK_CONFLICT_RC" -ne 0 ]]; then
+                info "The check ran in the project venv and nothing there objects: the MCP SDK is installed into it after all"
+            fi
+            REQ_FILE="$FULL_REQ"
+        else
+            sdk_check_failed "the project venv" "$VENV_CONFLICT_RC" "$VENV_PY"
+            use_lite_requirements
+        fi
+    fi
+    # <<< venv requirements
     if [ -n "$REQ_FILE" ]; then
         "$VENV_PY" -m pip install --quiet -r "$REQ_FILE" 2>&1 | tail -3 || { err "venv pip install failed"; exit 1; }
     else
@@ -309,6 +397,8 @@ if [ -z "$DEPS_OK" ]; then
     DEPS_OK="venv:$VENV_DIR"
     ok "Using project venv: $VENV_DIR"
 fi
+
+if [[ -n "$LITE_REQ" ]]; then rm -f "$LITE_REQ"; fi
 
 # Verify the import actually works — the previous installer silently ignored
 # pip failures and told users everything was fine even when the bridge could
