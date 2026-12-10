@@ -49,8 +49,9 @@ def _run(harness, tmp_path: Path, minor: int) -> str:
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     # `bash` or `cmd` from PATH with a script this test wrote; no shell, no outside input. Running it IS the test.
     argv = [*command, str(script)]
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)  # nosec B603 B607
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- a script this test wrote, the environment of this test
+    result = subprocess.run(  # nosec B603 B607 -- `bash` or `cmd` from PATH with a script this test wrote; no outside input
+        argv, capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)
     return result.stdout + result.stderr
 
 

@@ -24,7 +24,6 @@ SDK_REQUIREMENTS = ("mcp==2.3.0", "python-multipart>=0.0.32")
 # the installer does both. `install_command` names it by its absolute path so the command runs from any directory;
 # this relative form stays as the fallback when the script is not where the package says it is. Both forms
 # start with ARENA_LITE=0: a shell that still exports ARENA_LITE=1 would make the installer skip the SDK again.
-TERMUX_INSTALL_COMMAND = "ARENA_LITE=0 bash scripts/install_termux.sh"
 SDK_MODULE = "arena.mcp.sdk_server"
 
 Serve = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -59,11 +58,13 @@ def install_command() -> str:
         # from wherever it is. The checkout travels too — the installer's own default is $HOME/arena-bridge,
         # which is not where a custom install lives.
         termux = scripts / "install_termux.sh"
-        if not termux.is_file():
-            return TERMUX_INSTALL_COMMAND
         # The interpreter travels as well. The installer's default is the `python3` on PATH; a bridge that
         # runs from a venv, or from another Python, is not that one, and the SDK would land beside it.
-        where = f"ARENA_BRIDGE_DIR={_posix_word(str(bridge))} ARENA_MCP_PYTHON={_posix_word(sys.executable)}"
+        python = _posix_word(sys.executable)
+        if not termux.is_file():
+            # An install without the script beside the package (a wheel): the reader runs it from a checkout.
+            return f"ARENA_LITE=0 ARENA_MCP_PYTHON={python} bash scripts/install_termux.sh"
+        where = f"ARENA_BRIDGE_DIR={_posix_word(str(bridge))} ARENA_MCP_PYTHON={python}"
         return f"ARENA_LITE=0 {where} bash {_posix_word(str(termux))}"
     # The interpreter by its path: `python` on PATH is often another one (`py -3.14`, a venv). The script when
     # the install has it, because `-m arena.sdk_conflict` only finds the package from the install directory.

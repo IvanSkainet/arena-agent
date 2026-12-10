@@ -181,6 +181,15 @@ def test_in_termux_the_command_names_the_interpreter_of_the_bridge_that_refused(
     assert " ARENA_MCP_PYTHON='/data/data/com.termux/files/home/venv/bin/python' bash " in command
 
 
+def test_in_termux_an_install_without_the_installer_beside_it_still_names_its_interpreter(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A wheel has no `scripts/` beside the package: the command is the relative one, and it still says which Python."""
+    (tmp_path / "arena").mkdir()
+    monkeypatch.setattr(sdk_gate.sdk_conflict, "__file__", str(tmp_path / "arena" / "sdk_conflict.py"))
+    monkeypatch.setattr(sdk_gate.hostplatform, "is_termux", lambda: True)
+    monkeypatch.setattr(sdk_gate.sys, "executable", "/data/venv/bin/python")
+    assert sdk_gate.install_command() == "ARENA_LITE=0 ARENA_MCP_PYTHON='/data/venv/bin/python' bash scripts/install_termux.sh"
+
+
 AWKWARD = "arena$HOME `id` it's \\n here"  # What a POSIX shell would expand or end a word at, inside double quotes or outside.
 
 
@@ -200,8 +209,9 @@ def test_a_checkout_whose_path_the_shell_would_expand_reaches_the_command_whole(
     monkeypatch.setattr(sdk_gate.sys, "executable", python)
     # `sh` from PATH with the command under test and stand-in scripts this test wrote. Running it IS the test.
     command = ["sh", "-c", sdk_gate.install_command()]
-    # nosemgrep: dangerous-subprocess-use-audit
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=str(tmp_path), check=False)  # nosec B603 B607
+    # nosemgrep: dangerous-subprocess-use-audit -- the command under test, which names stand-in scripts this test wrote
+    ran = subprocess.run(  # nosec B603 B607 -- `sh` from PATH is the shell the command is written for; no outside input
+        command, capture_output=True, text=True, timeout=60, cwd=str(tmp_path), check=False)
     assert ran.returncode == 0, ran.stderr
     script = str(checkout.resolve() / "scripts" / ("install_termux.sh" if termux else "mcp_sdk_conflict.py"))
     given = [str(checkout.resolve()), python] if termux else ["--install", *sdk_gate.SDK_REQUIREMENTS]

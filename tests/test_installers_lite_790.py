@@ -100,8 +100,9 @@ def _run(harness, tmp_path: Path, *, lite: bool = False, conflicting: str | None
     script.write_text(text, encoding="utf-8", newline="")
     # `bash` or `cmd` from PATH with a script this test wrote; no shell, no outside input. Running it IS the test.
     argv = [*command, str(script)]
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)  # nosec B603 B607
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- a script this test wrote, the environment of this test
+    result = subprocess.run(  # nosec B603 B607 -- `bash` or `cmd` from PATH with a script this test wrote; no outside input
+        argv, capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     output, _, chosen = result.stdout.partition("===\n")
     return output, chosen.splitlines()
@@ -469,8 +470,9 @@ def _shell(command: str, env: dict[str, str], cwd: Path) -> subprocess.Completed
     """Run the command the way an agent that read it in the 503 would: as one string, through the shell."""
     # On Windows a string is handed to CreateProcess as it is; this is the line that `shell=True` builds there.
     argv: str | list[str] = f'{os.environ.get("COMSPEC", "cmd.exe")} /d /s /c "{command}"' if os.name == "nt" else ["sh", "-c", command]
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    return subprocess.run(argv, capture_output=True, text=True, timeout=120, env=env, cwd=str(cwd), check=False)  # nosec B603 B607
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- the command the gate built, the environment of this test
+    return subprocess.run(  # nosec B603 B607 -- the shell is the thing under test: the command is written to be pasted into it
+        argv, capture_output=True, text=True, timeout=120, env=env, cwd=str(cwd), check=False)
 
 
 def test_the_command_of_the_refusal_installs_the_pins_when_run_through_a_shell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

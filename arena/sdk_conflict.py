@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
-import subprocess  # nosec B404
+import subprocess  # nosec B404 -- pip of this interpreter with an argv list, never a shell string
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -131,8 +131,7 @@ def install(pins: Sequence[str]) -> int:
         print("Give the bridge an interpreter of its own (a venv), or remove the other tool, and run this again.")
         return CONFLICT
     command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--", *pins]
-    # An argv list and no shell; the pins are the arguments that the caller of this command gave.
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- an argv list, no shell; the pins are the caller's arguments
     return subprocess.call(command)  # nosec B603 -- fixed argv # nosemgrep: python_exec_rule-subprocess-call, subprocess-call -- fixed argv, no shell
 
 

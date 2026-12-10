@@ -415,8 +415,9 @@ def _run_in_simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env
 def _bash_in_simulated_termux(command, env, cwd):
     """Run one command line with bash in the environment of the fake phone, as the user who pastes it would."""
     # The caller is marked SIMULATED, so there is a bash; the command is one this repository generated.
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=300, env=env, cwd=str(cwd), check=False)  # nosec B603 B607
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- a command this repository generated, in a simulated phone
+    return subprocess.run(  # nosec B603 B607 -- `bash` from PATH is the shell the command is written for; no outside input
+        ["bash", "-c", command], capture_output=True, text=True, timeout=300, env=env, cwd=str(cwd), check=False)
 
 
 @SIMULATED

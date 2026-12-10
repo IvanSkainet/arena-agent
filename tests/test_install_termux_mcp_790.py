@@ -67,20 +67,20 @@ def _refusal_command(bridge_dir, env, python=None) -> str:
     ask = "import sys; sys.executable = sys.argv[1]; from arena.mcp import sdk_gate; print(sdk_gate.install_command())"
     python = python or pathlib.Path(env["PREFIX"]) / "bin" / "python3"
     asked_as = [sys.executable, "-c", ask, str(python)]
-    # This interpreter with a fixed program; no shell, no outside input.
-    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
-    answer = subprocess.run(asked_as, capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)  # nosec B603
+    # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args -- a program fixed above, the environment of the simulated phone
+    answer = subprocess.run(  # nosec B603 -- this interpreter with a program fixed above; no shell, no outside input
+        asked_as, capture_output=True, text=True, timeout=60, env=env, cwd=str(bridge_dir), check=True)
     return answer.stdout.strip()
 
 
-def _another_python(tmp_path, **what):
+def _another_python(tmp_path, name="python", **what):
     """A second interpreter on the simulated phone, as a venv is: its `python`, its `pip` and their own call log."""
     binaries = tmp_path / "venv" / "bin"
     binaries.mkdir(parents=True)
-    for name, script in {"python": LOGGING_STUB + python_stub(**{"older": False, **what}), "pip": LOGGING_STUB + "exit 0\n"}.items():
-        (binaries / name).write_text(script, encoding="utf-8")
-        (binaries / name).chmod(0o755)
-    return binaries / "python", binaries / "calls.log"
+    for program, script in {name: LOGGING_STUB + python_stub(**{"older": False, **what}), "pip": LOGGING_STUB + "exit 0\n"}.items():
+        (binaries / program).write_text(script, encoding="utf-8")
+        (binaries / program).chmod(0o755)
+    return binaries / name, binaries / "calls.log"
 
 
 def _sdk_runs(log):
@@ -107,6 +107,38 @@ def test_the_command_of_a_bridge_in_another_python_installs_the_sdk_into_that_py
     # The packages the bridge cannot start without still go where the installer starts the bridge from.
     assert [call for call in log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
     assert not _sdk_runs(log)
+
+
+@SIMULATED
+def test_without_a_named_interpreter_the_sdk_goes_to_the_pip_of_python3_not_to_the_pip_on_path(tmp_path):
+    """Measured on the phone: `pip` on PATH belonged to one venv and `python3` to another, and the SDK went to the first."""
+    bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python3, its_log = _another_python(tmp_path, name="python3")
+    # The first directory on PATH has `pkg` and `pip` and no `python3`: that one is found in the next directory.
+    first, rest = env["PATH"].split(":", 1)
+    assert not (pathlib.Path(first) / "python3").exists()
+    env["PATH"] = f"{first}:{python3.parent}:{rest}"
+    result = _bash_in_simulated_termux("bash scripts/install_termux.sh", env, bridge_dir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MCP SDK: installed and hash-verified" in result.stdout
+    assert len(_sdk_runs(its_log)) == 1
+    assert not _sdk_runs(log)
+    assert [call for call in log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
+
+
+@SIMULATED
+def test_a_refusal_that_a_second_run_would_repeat_does_not_end_with_run_it_again_to_retry(tmp_path):
+    """Another tool's SDK, an old Python, a venv without `cryptography`: the same run again ends the same way."""
+    bridge_dir, env, _log = _simulated_termux(tmp_path, locks=LOCKS)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python, _its_log = _another_python(tmp_path, older=True)
+    env["ARENA_MCP_PYTHON"] = str(python)
+    result = _bash_in_simulated_termux("bash scripts/install_termux.sh", env, bridge_dir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "needs Python 3.11 or newer" in result.stdout
+    assert "The lines above say why; run this installer again once that is dealt with." in result.stdout
+    assert "again to retry" not in result.stdout
 
 
 @SIMULATED
@@ -137,7 +169,7 @@ def test_a_python_that_does_not_see_the_cryptography_of_termux_is_told_so_before
 
 @SIMULATED
 def test_an_sdk_that_the_python_of_the_bridge_cannot_import_is_not_called_installed(tmp_path):
-    """The pip run ended without an error, but in another Python: the `pip` on PATH need not belong to the `python3` there."""
+    """The pip run ended without an error and the interpreter still cannot load the SDK: that is not "installed"."""
     stubs = {"python3": python_stub(older=False, no_sdk=True)}
     result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=stubs)
     assert result.returncode == 0, result.stderr
@@ -153,8 +185,10 @@ def test_the_directory_named_mcp_in_the_release_is_not_taken_for_the_sdk():
     assert asked
     assert (ROOT / "mcp").is_dir()
     # `-S` leaves site-packages out: this interpreter as one that has no SDK, in the directory the installer runs in.
-    # nosemgrep: dangerous-subprocess-use-audit
-    answer = subprocess.run([sys.executable, "-S", "-c", asked.group(1)], capture_output=True, text=True, timeout=60, cwd=str(ROOT), check=False)  # nosec B603
+    argv = [sys.executable, "-S", "-c", asked.group(1)]
+    # nosemgrep: dangerous-subprocess-use-audit -- this interpreter; the program is one line of the installer of this repository
+    answer = subprocess.run(  # nosec B603 -- this interpreter with a program read from this repository; no shell
+        argv, capture_output=True, text=True, timeout=60, cwd=str(ROOT), check=False)
     assert answer.returncode != 0
     assert "No module named 'mcp.server'" in answer.stderr
 
@@ -210,7 +244,7 @@ def _text() -> str:
 
 def _sdk_block(script):
     text = script.read_text(encoding="utf-8")
-    return text[text.index('MCP_LOCK="$BRIDGE_DIR'):text.index("Run this installer again to retry.")]
+    return text[text.index('MCP_LOCK="$BRIDGE_DIR'):text.index("run this installer again once that is dealt with.")]
 
 
 @SIMULATED

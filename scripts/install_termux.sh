@@ -143,12 +143,12 @@ MCP_LOCK="$BRIDGE_DIR/scripts/requirements-termux-mcp.txt"
 # The SDK belongs in the interpreter that runs the bridge. This installer
 # starts the bridge with the `python3` on PATH, so that is the default.
 # A bridge someone runs from a venv, or from another Python, is not that
-# interpreter: the command its 503 gives sets ARENA_MCP_PYTHON to it, and
-# the check, the conflict report and pip below all run there (#790 review).
+# interpreter: the command its 503 gives sets ARENA_MCP_PYTHON to it.
+# The version check, the conflict report, pip and the import at the end
+# all run in that one interpreter. pip is its `-m pip`, never the `pip`
+# on PATH: on the phone that one belonged to another venv than `python3`
+# did, and the SDK went there (#790 review).
 MCP_PYTHON="${ARENA_MCP_PYTHON:-python3}"
-mcp_pip() {
-    if [[ -n "${ARENA_MCP_PYTHON:-}" ]]; then "$MCP_PYTHON" -m pip "$@"; else pip "$@"; fi
-}
 install_mcp_sdk() {
     [[ -f "$MCP_LOCK" ]] || { say "MCP SDK: $MCP_LOCK is missing"; return 1; }
     command -v "$MCP_PYTHON" >/dev/null 2>&1 \
@@ -183,11 +183,10 @@ install_mcp_sdk() {
     mkdir -p "$scratch/tmp" "$scratch/cargo" || return 1
     local status=0
     TMPDIR="$scratch/tmp" CARGO_TARGET_DIR="$scratch/cargo" \
-        mcp_pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
+        "$MCP_PYTHON" -m pip install --quiet --require-hashes -r "$MCP_LOCK" || status=$?
     rm -rf "$scratch"
     [[ "$status" -eq 0 ]] || return "$status"
-    # pip answered for the Python it belongs to. The bridge needs the SDK in "$MCP_PYTHON", so that one is asked
-    # before anything is called installed: a `pip` on PATH can belong to another interpreter than `python3` does.
+    # Asked, not assumed: the SDK is called installed when the interpreter that got it can load it.
     # `mcp.server`, not `mcp`: the release has a directory named `mcp`, and from the checkout a plain
     # `import mcp` finds that directory and succeeds without any SDK (seen on the phone).
     "$MCP_PYTHON" -c 'import mcp.server' >/dev/null 2>&1 \
@@ -198,7 +197,7 @@ if [[ "${ARENA_LITE:-0}" = "1" ]]; then
 elif install_mcp_sdk; then
     say "MCP SDK: installed and hash-verified"
 else
-    say "MCP SDK: not installed by this run; unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works. Run this installer again to retry."
+    say "MCP SDK: not installed by this run; unless this Python already has the SDK, /mcp and /sse answer 503. The rest of the bridge works. The lines above say why; run this installer again once that is dealt with."
 fi
 
 # ---------------------------------------------------------------- token
