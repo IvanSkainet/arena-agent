@@ -1,4 +1,5 @@
-"""`agentctl update` reports what the installer it ran reported (#790)."""
+"""`scripts/agentctl_extras.py update` reports what the installer it ran reported (#790)."""
+# `agentctl` itself has no `update` command: `bin/agentctl update` answers "Unknown namespace: update".
 # The Windows installer now refuses a Python older than 3.11 with exit code 1. The update command used to
 # ignore that code and print "Update completed successfully!".
 from __future__ import annotations

@@ -13,8 +13,9 @@
     reached end of life on 1 October 2026). The auto-updater does not check
     `requires-python`, so nothing stops a 3.10 installation from taking this
     release: bring the installation's interpreter to 3.11 before updating
-    it. `agentctl update` now exits 1, and no longer prints "Update
-    completed successfully!", when the installer it runs refuses.
+    it. `python scripts/agentctl_extras.py update` now exits 1, and no
+    longer prints "Update completed successfully!", when the installer it
+    runs refuses.
 - The SDK is optional. Without it the four MCP routes answer `503` with
     the JSON-RPC error `-32000`, whose `data.install` names the
     conflict-aware install command and `data.conflicts` names another
@@ -25,19 +26,30 @@
     `install.sh` and `install.bat` leave the SDK out when another tool in
     the Python they install into needs a different `mcp`; when they fall
     back to the project `.venv`, they ask again there, so a tool in an
-    existing `.venv` keeps its `mcp` too.
+    existing `.venv` keeps its `mcp` too. They also leave it out, and say
+    so, when that check itself fails (an exit code other than 0 or 3).
+    The paths in the command of the `503` are in single quotes on Linux,
+    macOS and Termux, so a path with `$` in it is passed as it is.
 - Termux: the SDK installs from its own hash-pinned lock
     `scripts/requirements-termux-mcp.txt` as an optional step (Python
     3.11+, compiles two packages with Rust). A failed step does not fail
     the install, and `ARENA_LITE=1` skips the step; either way an SDK that
     is already in that Python stays and keeps working, and without one MCP
     over HTTP answers `503`. The command that `503` names starts with
-    `ARENA_LITE=0`, so it installs the SDK from a shell that still exports
-    `ARENA_LITE=1`.
-- The SDK's answer codes: a body that is not valid JSON, or nests too
-    deeply, is `400 -32700`, a body over 50 MiB is `413 -32600`, valid JSON
+    `ARENA_LITE=0`, so a shell that still exports `ARENA_LITE=1` does not
+    make it skip the step again; the step still installs nothing when
+    another tool there needs a different `mcp`. That command also sets
+    `ARENA_MCP_PYTHON` to the interpreter of the bridge that answered: the
+    installer's default is the `python3` on `PATH`, and a bridge that runs
+    from a virtual environment or another Python would get the SDK beside
+    it. An interpreter that does not see the `cryptography` package of
+    Termux (a virtual environment made without `--system-site-packages`)
+    gets no SDK, and the step says why.
+- The SDK's answer codes: on `POST /mcp` a body that is not valid JSON,
+    or nests too deeply, is `400 -32700`; a body over 50 MiB is `413 -32600`, valid JSON
     that is not one JSON-RPC message (a batch such as `[]`) is `400 -32602`
-    on `POST /mcp`, a notification sent with an
+    on `POST /mcp` (`400 -32600` when the request carries
+    `MCP-Protocol-Version: 2026-07-28`), a notification sent with an
     `id` is `-32601`, and an unusable `id` is `400 -32600` on `POST /mcp`
     and `POST /messages` before anything runs.
 
