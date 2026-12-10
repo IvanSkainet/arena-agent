@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 _MAX_DEPTH = 8
 _MAX_NODES = 256
 _MAX_STRING = 2000
+_NODE_LIMIT = "<omitted:node limit>"
 _HEAVY_KEYS = frozenset({
     "content", "data", "base64", "image", "stdin", "body", "bytes",
     "filedata", "attachment", "script", "source", "patch", "text", "code",
@@ -85,7 +86,7 @@ class _ArgumentSanitizer:
 
     def visit(self, value: Any, key: str = "", depth: int = 0) -> Any:
         if not self._consume():
-            return "<omitted:node limit>"
+            return _NODE_LIMIT
         normalized = _normalized_key(key) if key else ""
         if key and _sensitive_argument_key(key):
             return "<redacted>"
@@ -112,7 +113,7 @@ class _ArgumentSanitizer:
         out: dict[str, Any] = {}
         for index, (key, item) in enumerate(value.items()):
             if index >= _MAX_NODES or self.remaining <= 0:
-                out["<omitted>"] = "<omitted:node limit>"
+                out["<omitted>"] = _NODE_LIMIT
                 break
             raw_key = str(key)
             safe_key = _safe_argument_key(raw_key, out, index)
@@ -126,7 +127,7 @@ class _ArgumentSanitizer:
         out = []
         for index, item in enumerate(value):
             if index >= _MAX_NODES or self.remaining <= 0:
-                out.append("<omitted:node limit>")
+                out.append(_NODE_LIMIT)
                 break
             out.append(self.visit(item, depth=depth + 1))
         return out
@@ -177,7 +178,7 @@ def bounded_argument_keys(args: dict[str, Any]) -> list[str]:
     keys = []
     for index, key in enumerate(args):
         if index >= _MAX_NODES:
-            keys.append("<omitted:node limit>")
+            keys.append(_NODE_LIMIT)
             break
         keys.append(redact_string(key)[:256])
     return sorted(keys)
