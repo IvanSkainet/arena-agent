@@ -190,6 +190,30 @@ def test_in_termux_an_install_without_the_installer_beside_it_still_names_its_in
     assert sdk_gate.install_command() == "ARENA_LITE=0 ARENA_MCP_PYTHON='/data/venv/bin/python' bash scripts/install_termux.sh"
 
 
+@pytest.mark.parametrize(("command", "says"), [
+    ('"C:\\Python314\\python.exe" "C:\\arena\\scripts\\mcp_sdk_conflict.py" --install', "(in PowerShell, prefix it with &)"),
+    ('"C:\\Users\\A$demo\\python.exe" "C:\\arena\\scripts\\mcp_sdk_conflict.py" --install', "(not in PowerShell, which would change the $ or ` in its paths)"),
+    ('"C:\\Users\\a`b\\python.exe" -m arena.sdk_conflict --install', "(not in PowerShell, which would change the $ or ` in its paths)"),
+])
+def test_on_windows_a_path_that_powershell_would_change_is_given_to_cmd_only(command: str, says: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PowerShell expands `$name` and a backtick inside double quotes: `A$demo` would arrive as `A`. cmd.exe does not."""
+    with monkeypatch.context() as windows:
+        windows.setattr(sdk_gate.os, "name", "nt")
+        plain, conflict = sdk_gate._what_to_do([], command), sdk_gate._what_to_do(["serena-agent 1.6.1 requires mcp==1.28.1"], command)
+    assert f"Run this command in cmd.exe {says}, then restart the bridge" == plain
+    assert f"this command, run in cmd.exe {says}, installs nothing and says why" in conflict
+
+
+def test_the_refusal_chooses_its_shell_words_from_the_command_it_gives(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sentence about cmd.exe and PowerShell is written for the command in the same answer, not for an empty one."""
+    seen = []
+    monkeypatch.setattr(sdk_gate, "install_command", lambda: "THE-COMMAND")
+    monkeypatch.setattr(sdk_gate, "_what_to_do", lambda held_by, command: seen.append(command) or "Do this")
+    error = sdk_gate.unavailable(ImportError("no SDK"))["error"]
+    assert seen == ["THE-COMMAND"]
+    assert error["message"].endswith("Do this: THE-COMMAND")
+
+
 AWKWARD = "arena$HOME `id` it's \\n here"  # What a POSIX shell would expand or end a word at, inside double quotes or outside.
 
 

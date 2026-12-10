@@ -351,6 +351,15 @@ if [ -z "$DEPS_OK" ]; then
         err "venv was created but no python found under $VENV_DIR"
         exit 1
     fi
+    # >>> venv floor (tests/test_installers_floor_790.py runs this block)
+    # `python -m venv` over a `.venv` that is already there keeps the interpreter that venv was made with:
+    # its `bin/python` is a link, and venv does not replace a link. A `.venv` from a Python 3.10 install
+    # would run the bridge on 3.10 after the check above accepted a newer Python.
+    if ! "$VENV_PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+        err "The project venv $VENV_DIR runs $("$VENV_PY" -V 2>&1), and this release needs 3.11+. Remove or rename that directory and run this again."
+        exit 1
+    fi
+    # <<< venv floor
     # >>> venv requirements (tests/test_installers_lite_790.py runs this block)
     # The project venv is another interpreter, so the question is asked again in it, whatever the first
     # Python answered: an existing `.venv` can hold a tool that needs another `mcp` when the first Python

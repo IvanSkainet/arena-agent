@@ -91,7 +91,7 @@ def _sdk_runs(log):
 
 @SIMULATED
 def test_the_command_of_a_bridge_in_another_python_installs_the_sdk_into_that_python(tmp_path):
-    """The bridge that refused runs from a venv. Its command, run as given, checks and installs there, not in the `python3` on PATH."""
+    """The bridge that refused runs from a venv. Its command, run as given, installs, checks and tests there, not in the `python3` on PATH."""
     bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH)
     shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
     python, its_log = _another_python(tmp_path)
@@ -104,13 +104,16 @@ def test_the_command_of_a_bridge_in_another_python_installs_the_sdk_into_that_py
     sdk_run, = _sdk_runs(its_log)
     assert "--require-hashes" in sdk_run
     assert f"TMPDIR={tmp_path}/.cache/arena-mcp-build/tmp" in sdk_run
-    # The packages the bridge cannot start without still go where the installer starts the bridge from.
-    assert [call for call in log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
-    assert not _sdk_runs(log)
+    # One interpreter for the whole run: the packages the bridge cannot start without, the import check and
+    # the start command are that Python's too. The `pip` on PATH is not called at all.
+    assert [call for call in there if call.startswith("pip ") and "requirements-termux.txt" in call]
+    assert [call for call in there if call.startswith("python - ")]
+    assert f"{python} unified_bridge.py serve" in result.stdout
+    assert not [call for call in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) if call.startswith("pip ")]
 
 
 @SIMULATED
-def test_without_a_named_interpreter_the_sdk_goes_to_the_pip_of_python3_not_to_the_pip_on_path(tmp_path):
+def test_without_a_named_interpreter_everything_goes_to_the_pip_of_python3_not_to_the_pip_on_path(tmp_path):
     """Measured on the phone: `pip` on PATH belonged to one venv and `python3` to another, and the SDK went to the first."""
     bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS)
     shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
@@ -123,8 +126,31 @@ def test_without_a_named_interpreter_the_sdk_goes_to_the_pip_of_python3_not_to_t
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MCP SDK: installed and hash-verified" in result.stdout
     assert len(_sdk_runs(its_log)) == 1
-    assert not _sdk_runs(log)
-    assert [call for call in log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
+    assert [call for call in its_log.read_text(encoding="utf-8").splitlines() if call.startswith("pip ") and "requirements-termux.txt" in call]
+    assert not [call for call in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) if call.startswith("pip ")]
+
+
+@SIMULATED
+def test_start_runs_the_bridge_with_the_named_interpreter(tmp_path):
+    """`--start` with ARENA_MCP_PYTHON: the bridge is started by the Python that got the packages, not by `python3`."""
+    bridge_dir, env, _log = _simulated_termux(tmp_path, locks=LOCKS)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python, its_log = _another_python(tmp_path)
+    env["ARENA_MCP_PYTHON"] = str(python)
+    result = _bash_in_simulated_termux("bash scripts/install_termux.sh --start", env, bridge_dir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    served, = [call for call in its_log.read_text(encoding="utf-8").splitlines() if call.startswith("python unified_bridge.py serve ")]
+    assert f"--token-file {bridge_dir}/token.txt --profile cautious --bind 127.0.0.1" in served
+
+
+def test_the_bootstrap_installs_tests_and_starts_with_the_one_interpreter():
+    """The bootstrap downloads a release, so it is read, not run: no bare `pip`, and no bridge started by another name."""
+    code = [line for line in BOOTSTRAP.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#")]
+    pip_runs = [line for line in code if "pip install" in line]
+    starts = [line for line in code if "unified_bridge.py serve" in line]
+    assert len(pip_runs) == 4 and all('"$MCP_PYTHON" -m pip install' in line for line in pip_runs)
+    assert len(starts) == 2 and all('"$MCP_PYTHON" unified_bridge.py serve' in line for line in starts)
+    assert '"$MCP_PYTHON" - <<\'PY\' || die "the bridge does not import here' in "\n".join(code)
 
 
 @SIMULATED
@@ -203,14 +229,14 @@ def test_the_directory_named_mcp_in_the_release_is_not_taken_for_the_sdk():
 
 
 @SIMULATED
-def test_an_interpreter_that_cannot_be_run_gets_no_sdk_and_is_named(tmp_path):
-    """ARENA_MCP_PYTHON that points nowhere: the step stops before Rust and says what it was given."""
+def test_an_interpreter_that_cannot_be_run_stops_the_install_and_is_named(tmp_path):
+    """ARENA_MCP_PYTHON that points nowhere: there is no bridge to install for; the run stops before pip and says what it was given."""
     gone = tmp_path / "gone" / "python"
     result, _, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs=NEW_ENOUGH, extra_env={"ARENA_MCP_PYTHON": str(gone)})
-    assert result.returncode == 0, result.stderr
-    assert f"MCP SDK: ARENA_MCP_PYTHON={gone} is not a program that can be run" in result.stdout
-    assert "MCP SDK: not installed by this run" in result.stdout
-    assert not [call for call in calls if "requirements-termux-mcp.txt" in call or "python-cryptography rust" in call]
+    assert result.returncode != 0
+    assert f"ARENA_MCP_PYTHON={gone} is not a program that can be run" in result.stderr
+    assert "Import check passed" not in result.stdout
+    assert not [call for call in calls if call.startswith("pip ") or "python-cryptography rust" in call]
 
 
 @SIMULATED

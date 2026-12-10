@@ -342,9 +342,11 @@ LOCKS = ("requirements-termux.txt", "requirements-termux-optional.txt", "require
 
 # Answers the installer's "is this Python older than 3.11" question as told, and is the real Python otherwise.
 # `-m pip` goes to the stub `pip` next to it: the real one would install into the interpreter that runs the tests.
+# It does not serve: `--start` ends in `exec <python> unified_bridge.py serve`, and a test must not leave a bridge behind.
 PYTHON_STUB = "".join((
     '#!/bin/bash\ncase "$*" in\n',
-    '*"sys.version_info < (3, 11)"*) exit {older};;\n*"import cryptography"*) exit {blind};;\n*"import mcp.server"*) exit {no_sdk};;\nesac\n',
+    '*"sys.version_info < (3, 11)"*) exit {older};;\n*"import cryptography"*) exit {blind};;\n*"import mcp.server"*) exit {no_sdk};;\n',
+    '*"unified_bridge.py serve"*) exit 0;;\nesac\n',
     'if [ "$1 $2" = "-m pip" ]; then shift 2; exec "$(dirname "$0")/pip" "$@"; fi\n',
     'exec "{python}" "$@"\n',
 ))

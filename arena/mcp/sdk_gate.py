@@ -76,23 +76,32 @@ def install_command() -> str:
     return f"{_word(sys.executable)} {how} --install {pins}"
 
 
-def _shell(*, conflict: bool) -> str:
+def _powershell(command: str) -> str:
+    """What the refusal says about PowerShell for this command."""
+    # cmd.exe runs a quoted absolute path as it is; PowerShell takes a leading quoted word for an expression,
+    # hence `&`. Inside double quotes PowerShell also expands `$name` and reads a backtick as an escape:
+    # `C:\Users\A$demo\python.exe` would reach it as `C:\Users\A\python.exe`. Such a command is for cmd.exe only.
+    if "$" in command or "`" in command:
+        return "not in PowerShell, which would change the $ or ` in its paths"
+    return "in PowerShell, prefix it with &"
+
+
+def _shell(command: str, *, conflict: bool) -> str:
     """On Windows, the words that say where the command of the refusal runs; nothing elsewhere."""
-    # cmd.exe runs a quoted absolute path as it is; PowerShell takes a leading quoted word for an expression.
     # Both answers end with the command, so both say where it runs.
     if os.name != "nt":
         return ""
-    return ", run in cmd.exe (in PowerShell, prefix it with &)," if conflict else " in cmd.exe (in PowerShell, prefix it with &)"
+    return f", run in cmd.exe ({_powershell(command)})," if conflict else f" in cmd.exe ({_powershell(command)})"
 
 
-def _what_to_do(held_by: list[str]) -> str:
+def _what_to_do(held_by: list[str], command: str) -> str:
     """The sentence of the refusal that the command follows."""
     if not held_by:
-        return f"Run this command{_shell(conflict=False)}, then restart the bridge"
+        return f"Run this command{_shell(command, conflict=False)}, then restart the bridge"
     return (
         f"Another tool in the interpreter that runs the bridge does not allow it ({'; '.join(held_by)}), and "
         "installing it there would break that tool. Give the bridge an interpreter of its own (a venv) or remove "
-        f"the other tool; until then this command{_shell(conflict=True)} installs nothing and says why"
+        f"the other tool; until then this command{_shell(command, conflict=True)} installs nothing and says why"
     )
 
 
@@ -102,7 +111,7 @@ def unavailable(exc: BaseException) -> dict[str, Any]:
     install = install_command()
     held_by = sdk_conflict.conflicts(SDK_REQUIREMENTS[0].partition("==")[2])
     what = "the MCP SDK is not installed" if found is None else f"the installed MCP SDK {found} cannot be used"
-    how = _what_to_do(held_by)
+    how = _what_to_do(held_by, install)
     message = f"MCP over HTTP is off: {what}. This bridge needs {SDK_REQUIREMENTS[0]}. {how}: {install}"
     data = {
         "needs": SDK_REQUIREMENTS[0], "found": found, "reason": f"{type(exc).__name__}: {exc}",

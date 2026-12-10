@@ -28,6 +28,8 @@
     back to the project `.venv`, they ask again there, so a tool in an
     existing `.venv` keeps its `mcp` too. They also leave it out, and say
     so, when that check itself fails (an exit code other than 0 or 3).
+    `install.sh` refuses an existing `.venv` whose Python is older than
+    3.11: `python -m venv` over it keeps the old interpreter.
     The paths in the command of the `503` are in single quotes on Linux,
     macOS and Termux, so a path with `$` in it is passed as it is.
 - Termux: the SDK installs from its own hash-pinned lock
@@ -42,7 +44,10 @@
     `ARENA_MCP_PYTHON` to the interpreter of the bridge that answered: the
     installer's default is the `python3` on `PATH`, and a bridge that runs
     from a virtual environment or another Python would get the SDK beside
-    it. An interpreter that does not see the `cryptography` package of
+    it. The Termux installers use that one interpreter for the whole run:
+    the pinned packages and the SDK go to its own `pip` (`-m pip`, not the
+    `pip` on `PATH`), the import check runs in it, and the start command
+    and the autostart hook name it. An interpreter that does not see the `cryptography` package of
     Termux (a virtual environment made without `--system-site-packages`)
     gets no SDK, and the step says why. The step reports the SDK as
     installed only after that interpreter imports it.

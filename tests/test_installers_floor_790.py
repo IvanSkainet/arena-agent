@@ -34,6 +34,13 @@ def _harness_bat() -> tuple[list[str], str]:
     return ["cmd", "/d", "/c"], text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
+def _harness_venv_sh() -> tuple[list[str], str]:
+    """The same for the block of install.sh that asks the project venv it fell back to."""
+    text = ('set -u\nerr() { echo "ERR $*"; }\n'
+            f"VENV_PY='{sys.executable}'\nVENV_DIR=/the/project/.venv\n{_block('install.sh', 'venv floor')}\necho WENT-ON\n")
+    return ["bash"], text
+
+
 HARNESSES = [
     pytest.param(_harness_sh, id="install.sh", marks=pytest.mark.skipif(not bash_actually_runs(), reason="needs a working bash")),
     pytest.param(_harness_bat, id="install.bat", marks=pytest.mark.skipif(sys.platform != "win32", reason="needs cmd.exe")),
@@ -70,6 +77,16 @@ def test_the_floor_itself_and_a_newer_python_go_on(harness, tmp_path: Path, mino
     output = _run(harness, tmp_path, minor)
     assert "WENT-ON" in output
     assert "3.11+" not in output
+
+
+@pytest.mark.skipif(not bash_actually_runs(), reason="needs a working bash")
+def test_a_project_venv_that_is_already_there_and_older_than_3_11_is_refused(tmp_path: Path) -> None:
+    """`python -m venv` over an existing `.venv` keeps its interpreter, so the floor is asked of the venv too."""
+    output = _run(_harness_venv_sh, tmp_path, 10)
+    assert "ERR The project venv /the/project/.venv runs Python" in output
+    assert "needs 3.11+" in output
+    assert "WENT-ON" not in output
+    assert "WENT-ON" in _run(_harness_venv_sh, tmp_path, 11)
 
 
 def test_the_service_installer_stops_on_a_python_older_than_3_11() -> None:

@@ -241,7 +241,7 @@ def test_boot_script_refuses_to_start_a_second_copy() -> None:
     )
     assert "already serving" in heredoc
     # The check has to come before the exec, or it proves nothing.
-    assert heredoc.index("connect_ex") < heredoc.index("exec python3")
+    assert heredoc.index("connect_ex") < heredoc.index('exec "$MCP_PYTHON"')
 
 
 def test_boot_script_port_check_behaves_both_ways(tmp_path: Path) -> None:
