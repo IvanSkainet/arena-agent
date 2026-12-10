@@ -318,6 +318,8 @@ def test_the_sdk_lock_is_selected_for_python_311_and_newer(monkeypatch) -> None:
         refresh.collect("demo", refresh.MCP_PYTHON_VERSIONS)
     with pytest.raises(RuntimeError, match="3.11, 3.12"):
         refresh.collect("demo")
+    # The two matrices are the same today, so only a matrix of the caller's shows that it is the one used.
+    assert refresh.collect("demo", ("3.12", "3.13")) == ("3.0", ["e" * 64])
 
 
 def test_the_sdk_packages_are_not_in_the_mandatory_lists() -> None:

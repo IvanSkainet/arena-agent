@@ -251,10 +251,12 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 PYVER=$("$PY" --version 2>&1 | cut -d' ' -f2)
+# >>> python floor (tests/test_installers_floor_790.py runs this block)
 if ! "$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
     err "Python $PYVER found, but this release needs 3.11+. Install Python 3.11+ and run this again."
     exit 1
 fi
+# <<< python floor
 ok "Python $PYVER found"
 
 # --- Step 3: Install dependencies (cross-platform, PEP 668 aware) ---

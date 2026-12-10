@@ -60,6 +60,7 @@ if not defined PYTHON (
 )
 for /f "delims=" %%v in ('!PYTHON! --version 2^>^&1') do echo       %%v found
 
+REM >>> python floor (tests/test_installers_floor_790.py runs this block)
 !PYTHON! -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
 if errorlevel 1 (
     echo.
@@ -68,6 +69,7 @@ if errorlevel 1 (
     echo.
     goto :end
 )
+REM <<< python floor
 
 REM --- Read version via helper ---
 set "VERSION=unknown"

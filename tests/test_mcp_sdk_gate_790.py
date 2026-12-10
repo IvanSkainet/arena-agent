@@ -176,6 +176,20 @@ def test_an_sdk_with_another_api_is_named_with_its_version(other_sdk: None) -> N
     assert error["data"]["reason"].startswith("AttributeError")
 
 
+def _cannot_start(ctx: McpHandlerContext) -> None:
+    raise RuntimeError("the session manager could not be built")
+
+
+def test_an_sdk_that_fails_in_any_other_way_is_the_refusal_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not only import and API errors: a pinned SDK whose server cannot be built answers 503 with the reason, not 500."""
+    monkeypatch.setitem(sys.modules, "arena_broken_sdk_790", types.SimpleNamespace(SdkMcp=_cannot_start))
+    monkeypatch.setattr(sdk_gate, "SDK_MODULE", "arena_broken_sdk_790")
+    monkeypatch.setattr(sdk_gate, "installed_sdk_version", lambda: "2.3.0")
+    answer = _answers(_ctx(), ENDPOINTS[:1])[0]
+    assert answer.status == 503
+    assert _body(answer)["error"]["data"]["reason"] == "RuntimeError: the session manager could not be built"
+
+
 def test_the_reason_is_logged_once_however_many_requests_are_refused(no_sdk: None) -> None:
     """The failed load is remembered: the import is not retried and the log is not flooded."""
     ctx = _ctx()

@@ -33,6 +33,20 @@ def test_a_conflict_the_checker_reports_stops_the_sdk_step(tmp_path):
     assert not [call for call in calls if "python-cryptography rust" in call]
 
 
+@SIMULATED
+@pytest.mark.parametrize("missing", ["scripts/mcp_sdk_conflict.py", "requirements.txt"])
+def test_a_tree_that_cannot_be_checked_for_conflicts_gets_no_sdk(tmp_path, missing):
+    """Without the checker or the pin file it reads, the step stops and names the file: it does not install unchecked."""
+    # The mandatory step runs pip before the SDK step: this pip also takes the file away, as a release without it would.
+    loses_the_file = LOGGING_STUB + f'rm -f "$ARENA_BRIDGE_DIR/{missing}"\nexit 0\n'
+    result, bridge_dir, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS, stubs={**NEW_ENOUGH, "pip": loses_the_file})
+    assert result.returncode == 0, result.stderr
+    assert "MCP SDK: cannot check for conflicts; missing:" in result.stdout
+    assert str(bridge_dir / missing) in result.stdout
+    assert not [call for call in calls if "requirements-termux-mcp.txt" in call]
+    assert not [call for call in calls if "python-cryptography rust" in call]
+
+
 def _text() -> str:
     return SCRIPT.read_text(encoding="utf-8")
 

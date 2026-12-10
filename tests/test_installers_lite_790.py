@@ -258,6 +258,21 @@ def test_only_a_requirement_on_mcp_that_excludes_the_pin_is_a_conflict(requires:
     assert sdk_conflict.conflicts("2.3.0", [_distribution("tool", *requires)]) == expected
 
 
+def test_a_direct_url_requirement_on_mcp_is_a_conflict_named_with_its_url() -> None:
+    """`mcp @ https://...whl` has an empty specifier, which contains every version; the URL does not say which one it is."""
+    url = "https://example.invalid/mcp-1.28.1-py3-none-any.whl"
+    found = sdk_conflict.conflicts("2.3.0", [_distribution("tool", f"mcp @ {url}")])
+    assert len(found) == 1
+    assert found[0].startswith("tool 1.0 requires mcp")
+    assert found[0].endswith(url)
+
+
+def test_a_direct_url_requirement_that_is_not_in_force_is_not_a_conflict() -> None:
+    """The marker is still read: a URL requirement for another platform holds nothing here."""
+    requirement = 'mcp @ https://example.invalid/mcp-1.28.1-py3-none-any.whl ; sys_platform == "no-such-platform"'
+    assert sdk_conflict.conflicts("2.3.0", [_distribution("tool", requirement)]) == []
+
+
 def test_the_helper_reads_the_pin_that_the_bridge_needs() -> None:
     """One pin: the helper takes it from the requirements.txt beside it, the gate names the same one."""
     assert sdk_conflict.REQUIREMENTS == REQUIREMENTS
