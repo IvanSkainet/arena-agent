@@ -82,11 +82,15 @@ def test_the_floor_itself_and_a_newer_python_go_on(harness, tmp_path: Path, mino
 @pytest.mark.skipif(not bash_actually_runs(), reason="needs a working bash")
 def test_a_project_venv_that_is_already_there_and_older_than_3_11_is_refused(tmp_path: Path) -> None:
     """`python -m venv` over an existing `.venv` keeps its interpreter, so the floor is asked of the venv too."""
-    output = _run(_harness_venv_sh, tmp_path, 10)
+    # A directory for each run: the two `sitecustomize.py` have the same size, and written within one second
+    # the second would be read from the bytecode cache of the first (seen on Windows).
+    (tmp_path / "older").mkdir()
+    (tmp_path / "floor").mkdir()
+    output = _run(_harness_venv_sh, tmp_path / "older", 10)
     assert "ERR The project venv /the/project/.venv runs Python" in output
     assert "needs 3.11+" in output
     assert "WENT-ON" not in output
-    assert "WENT-ON" in _run(_harness_venv_sh, tmp_path, 11)
+    assert "WENT-ON" in _run(_harness_venv_sh, tmp_path / "floor", 11)
 
 
 def test_the_service_installer_stops_on_a_python_older_than_3_11() -> None:
