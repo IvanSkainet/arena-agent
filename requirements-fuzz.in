@@ -21,4 +21,4 @@
 # (cubic caught that the first version only passed --constraint by hand).
 -c requirements-ci.txt
 
-schemathesis==4.25.2
+schemathesis==4.34.4
