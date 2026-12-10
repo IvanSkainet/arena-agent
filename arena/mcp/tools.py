@@ -232,17 +232,28 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
         context_token = audit_context.set((transport, request_id))
 
         def _finish(result: dict[str, Any]) -> dict[str, Any]:
-            try:
-                audit_tool_call(
-                    ToolCallAuditContext(ctx.audit, transport, request_id),
-                    name,
-                    args if isinstance(args, dict) else {},
-                    result,
-                )
-            finally:
-                audit_context.reset(context_token)
+            audit_tool_call(
+                ToolCallAuditContext(ctx.audit, transport, request_id),
+                name,
+                args if isinstance(args, dict) else {},
+                result,
+            )
             return result
 
+        try:
+            return _dispatch(name, args, _finish)
+        finally:
+            # `except Exception` below cannot see `BaseException`, and neither
+            # can this reset if it lives next to the audit call inside a
+            # handler's happy path: a `KeyboardInterrupt` or `SystemExit`
+            # unwinds past every `_finish`. `finally` is the only place that
+            # is certain, and it must stay last -- a stale context would make
+            # the next, unrelated call inherit this call's transport and
+            # request id, which is a fabricated provenance record rather than
+            # a missing one.
+            audit_context.reset(context_token)
+
+    def _dispatch(name: str, args: dict, _finish: Callable[[dict[str, Any]], dict[str, Any]]) -> dict:
         try:
             args = _accept_synonyms(name, args)
             # v4.97.0: full agent stop (kill-switch). Read-only tools still

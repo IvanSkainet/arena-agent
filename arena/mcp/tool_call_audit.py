@@ -150,10 +150,34 @@ def _structured_payload(text: Any) -> dict[str, Any] | None:
 
 
 def _payload_succeeded(payload: dict[str, Any]) -> bool:
-    if payload.get("ok") is False:
+    """Decide a payload's outcome only where the payload's shape says it states one.
+
+    Tool content is opaque text. `fs.read` returns a file's bytes, and a file
+    whose contents happen to be `{"ok": false}` or `{"exit": 1}` is not a
+    failed call -- reading it succeeded. Inferring failure from any key that
+    looks like a verdict therefore turns the audit log into a liars' contest
+    with the file system, which is worse than the imprecision it removes.
+
+    So two shapes are trusted, and only these:
+
+    * an error envelope -- `ok: false` together with `error`, the shape the
+      handlers use to report a refusal or a failed precondition;
+    * a process record -- a non-zero `exit`/`exit_code` next to `stdout` and
+      `stderr` keys, which is what `exec_answer` always emits, empty streams
+      included, so a silent failing command still carries both.
+
+    A file deliberately forged as a process record is still misreported as a
+    failed call. That residue is accepted: it needs three exact keys, while
+    the shapes rejected here are ordinary JSON documents.
+    """
+    if payload.get("ok") is False and "error" in payload:
+        return False
+    if not {"stdout", "stderr"} <= payload.keys():
+        return True
+    if payload.get("timed_out") is True:
         return False
     for key in ("exit", "exit_code"):
-        if key in payload and payload[key] != 0:
+        if key in payload and payload[key] not in (0, None):
             return False
     return True
 
@@ -199,10 +223,15 @@ def _argument_audit_fields(args: dict[str, Any]) -> dict[str, Any]:
         "arg_keys": bounded_argument_keys(args),
         "arguments": sanitize_tool_arguments(args),
     }
+    # These lifted fields are searchable next to the event, which is the point
+    # of lifting them -- and also why they cannot be the one place a secret
+    # survives: `cmd` may carry `export TOKEN=ghp_...`, the arguments copy is
+    # redacted while this shortcut would not have been. Same treatment, same
+    # bound, one helper.
     for source, destination in (("cmd", "cmd"), ("command", "cmd"), ("cwd", "cwd"), ("path", "path")):
         value = args.get(source)
         if isinstance(value, str) and value:
-            fields.setdefault(destination, value)
+            fields.setdefault(destination, _bounded_string(value))
     return fields
 
 

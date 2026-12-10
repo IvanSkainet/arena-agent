@@ -209,15 +209,70 @@ def test_non_mcp_json_rpc_ingress_preserves_transport_and_external_request_id(tm
 
 
 def test_exec_nonzero_and_timeout_are_not_audited_as_success():
+    # `exec_answer` always emits both streams, empty ones included, so the
+    # process-record shape is present on every real exec result.
     assert not audit_tool_result_ok({
         "isError": False,
-        "content": [{"type": "text", "text": '{"exit": 7}'}],
+        "content": [{"type": "text", "text": '{"exit": 7, "stdout": "", "stderr": "boom"}'}],
     })
     assert not audit_tool_result_ok({
         "isError": False,
-        "content": [{"type": "text", "text": '{"exit": null, "timed_out": true}'}],
+        "content": [{"type": "text", "text": '{"exit": null, "stdout": "", "stderr": "", "timed_out": true}'}],
     })
     assert audit_tool_result_ok({
         "isError": False,
-        "content": [{"type": "text", "text": '{"exit": 0}'}],
+        "content": [{"type": "text", "text": '{"exit": 0, "stdout": "hi", "stderr": ""}'}],
     })
+
+
+def test_file_contents_that_look_like_status_are_not_audited_as_failures():
+    # A successful read of a JSON file must stay successful: the file's keys
+    # are data, not a verdict about the read.
+    for text in ('{"ok": false}', '{"exit": 1}', '{"ok": false, "exit": 2}'):
+        assert audit_tool_result_ok({
+            "isError": False,
+            "content": [{"type": "text", "text": text}],
+        }), text
+
+
+def test_error_envelope_without_isError_is_audited_as_failure():
+    assert not audit_tool_result_ok({
+        "isError": False,
+        "content": [{"type": "text", "text": '{"ok": false, "error": "not found"}'}],
+    })
+
+
+def test_lifted_cmd_and_path_fields_are_redacted_and_bounded():
+    events: list[dict] = []
+    rt = make_mcp_tool_runtime(_ctx(tmp_path=Path("/tmp"), audit_sink=events))
+    secret = secrets.token_urlsafe(24)
+    register_literal_secret(secret, kind="test-secret")
+
+    rt.call_tool("exec.exec", {"cmd": f"echo {secret}", "cwd": "x" * 2100})
+
+    event = events[-1]
+    assert secret not in repr(event)
+    assert event["cmd"].startswith("echo ") and "<redacted" in event["cmd"]
+    assert "<truncated" in event["cwd"]
+    assert len(event["cwd"]) < 2100
+
+
+def test_audit_context_is_reset_when_a_handler_raises_base_exception(tmp_path, monkeypatch):
+    events: list[dict] = []
+    rt = make_mcp_tool_runtime(_ctx(tmp_path, events))
+
+    def boom(name, args, *, ctx):
+        if name == "outer.ledger-test":
+            raise KeyboardInterrupt
+        return None
+
+    monkeypatch.setattr(mcp_tools, "handle_custom_tool", boom)
+    try:
+        rt.call_tool("outer.ledger-test", {}, transport="extension", request_id="ext-7")
+    except KeyboardInterrupt:
+        pass
+
+    rt.call_tool("unknown.ledger-test", {})
+
+    assert events[-1]["transport"] == "internal"
+    assert events[-1]["request_id"] is None
