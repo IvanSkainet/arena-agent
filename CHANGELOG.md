@@ -15,8 +15,10 @@
     release: bring the installation's interpreter to 3.11 before updating
     it. The Termux installers (`scripts/install_termux.sh`,
     `scripts/bootstrap_android.sh`) refuse an interpreter older than 3.11
-    before they install anything, as the desktop installers do; they used
-    to install the bridge there without the SDK.
+    before the first pip install, as the desktop installers do; they used
+    to install the bridge there without the SDK. `pkg install` of Python
+    comes before that check, and in the bootstrap so does the download
+    and unpacking of the release.
     `python scripts/agentctl_extras.py update` now exits 1, and no
     longer prints "Update completed successfully!", when the installer it
     runs refuses.
@@ -51,7 +53,9 @@
     it. The Termux installers use that one interpreter for the whole run:
     the pinned packages and the SDK go to its own `pip` (`-m pip`, not the
     `pip` on `PATH`), the import check runs in it, and the start command
-    and the autostart hook name it. An interpreter that does not see the `cryptography` package of
+    and the autostart hook name it. The printed start command and the
+    hook write its path as one shell word (a space or a `$` in it
+    survives), and the hook gets the absolute path. An interpreter that does not see the `cryptography` package of
     Termux (a virtual environment made without `--system-site-packages`)
     gets no SDK, and the step says why. The step reports the SDK as
     installed only after that interpreter imports it.

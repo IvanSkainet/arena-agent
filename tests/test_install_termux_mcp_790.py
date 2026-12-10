@@ -18,6 +18,7 @@ from tests.test_install_termux import (
     _simulated_termux,
     python_stub,
 )
+from tests.test_installers_lite_790 import _block
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install_termux.sh"
@@ -73,9 +74,9 @@ def _refusal_command(bridge_dir, env, python=None) -> str:
     return answer.stdout.strip()
 
 
-def _another_python(tmp_path, name="python", **what):
+def _another_python(tmp_path, name="python", venv="venv", **what):
     """A second interpreter on the simulated phone, as a venv is: its `python`, its `pip` and their own call log."""
-    binaries = tmp_path / "venv" / "bin"
+    binaries = tmp_path / venv / "bin"
     binaries.mkdir(parents=True)
     for program, script in {name: LOGGING_STUB + python_stub(**{"older": False, **what}), "pip": LOGGING_STUB + "exit 0\n"}.items():
         (binaries / program).write_text(script, encoding="utf-8")
@@ -147,11 +148,63 @@ def test_start_runs_the_bridge_with_the_named_interpreter(tmp_path):
     assert f"--token-file {bridge_dir}/token.txt --profile cautious --bind 127.0.0.1" in served
 
 
+@SIMULATED
+def test_the_printed_start_command_runs_an_interpreter_whose_path_has_a_space_and_a_dollar(tmp_path):
+    """The command is printed to be pasted: pasted, it starts the named interpreter, whatever its path holds."""
+    bridge_dir, env, _log = _simulated_termux(tmp_path, locks=LOCKS)
+    shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
+    python, its_log = _another_python(tmp_path, venv="my $HOME venv")
+    env["ARENA_MCP_PYTHON"] = str(python)
+    result = _bash_in_simulated_termux("bash scripts/install_termux.sh", env, bridge_dir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    printed, = [line.strip() for line in result.stdout.splitlines() if line.rstrip().endswith("--profile cautious --bind 127.0.0.1")]
+    assert not _calls(its_log, "python unified_bridge.py serve ")
+    pasted = _bash_in_simulated_termux(printed, env, bridge_dir)
+    assert pasted.returncode == 0, pasted.stdout + pasted.stderr
+    assert len(_calls(its_log, "python unified_bridge.py serve ", f"--token-file {bridge_dir}/token.txt")) == 1
+
+
+BOOT_HOOK = """set -u
+MCP_PYTHON={given}
+{block}
+cat > hook.sh <<EOF
+exec $MCP_PYTHON_WORD -c pass
+EOF
+"""
+
+
+def _boot_hook(tmp_path, given, env):
+    """Write the autostart line as the bootstrap does for the interpreter `given`, then run it as a boot would."""
+    made = tmp_path / "made-in"
+    made.mkdir()
+    (made / "make.sh").write_text(BOOT_HOOK.format(given=given, block=_block("scripts/bootstrap_android.sh", "boot interpreter")), encoding="utf-8")
+    written = _bash_in_simulated_termux("bash make.sh", env, made)
+    assert written.returncode == 0, written.stdout + written.stderr
+    # Boot: another directory, a PATH without the venv, and a variable named like the one in the path.
+    boot = {**env, "PATH": "/usr/bin:/bin", "X": "/somewhere/else"}
+    return _bash_in_simulated_termux(f"sh '{made}/hook.sh'", boot, tmp_path)
+
+
+@SIMULATED
+@pytest.mark.parametrize("how", ["absolute", "found on PATH"])
+def test_the_boot_hook_starts_the_interpreter_the_install_used(tmp_path, how):
+    """A path with a space and `$X` in it, and a bare name found through PATH: at boot both are that one program."""
+    _bridge_dir, env, _log = _simulated_termux(tmp_path)
+    python, its_log = _another_python(tmp_path, name="venv-python", venv="my $X venv")
+    env["PATH"] = f"{python.parent}:{env['PATH']}"
+    given = {"absolute": "'" + str(python) + "'", "found on PATH": "venv-python"}[how]
+    ran = _boot_hook(tmp_path, given, env)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert len(_calls(its_log, "venv-python -c pass")) == 1
+
+
 def test_the_bootstrap_installs_tests_and_starts_with_the_one_interpreter():
     """The bootstrap downloads a release, so it is read, not run: no bare `pip`, and no bridge started by another name."""
     code = "\n".join(line for line in BOOTSTRAP.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
     assert code.count("pip install") == code.count('"$MCP_PYTHON" -m pip install') == 4
-    assert code.count("unified_bridge.py serve") == code.count('"$MCP_PYTHON" unified_bridge.py serve') == 2
+    assert code.count("unified_bridge.py serve") == 2
+    assert 'nohup "$MCP_PYTHON" unified_bridge.py serve' in code
+    assert "exec $MCP_PYTHON_WORD unified_bridge.py serve" in code
     assert '"$MCP_PYTHON" - <<\'PY\' || die "the bridge does not import here' in code
 
 

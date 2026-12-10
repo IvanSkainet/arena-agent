@@ -274,6 +274,16 @@ PY
 # the app later then Just Works, and an unused script costs nothing.
 BOOT_DIR="$HOME/.termux/boot"
 mkdir -p "$BOOT_DIR"
+# The hook runs at boot, with another PATH and from another directory, and its text is read by a shell
+# once more. So it gets the interpreter by its absolute path, written as one shell word: a name that
+# was found through PATH, a path with a space and a path with a `$` in it all start the same program
+# then. The path is the one found, not what a link in it points to: the `bin/python` of a venv is a
+# link, and following it would leave the venv.
+# >>> boot interpreter (tests/test_install_termux_mcp_790.py runs this block)
+MCP_PYTHON_PATH="$(command -v "$MCP_PYTHON")"
+case "$MCP_PYTHON_PATH" in /*) ;; *) MCP_PYTHON_PATH="$PWD/$MCP_PYTHON_PATH" ;; esac
+MCP_PYTHON_WORD="$(printf '%q' "$MCP_PYTHON_PATH")"
+# <<< boot interpreter
 cat > "$BOOT_DIR/arena-bridge.sh" <<BOOTEOF
 #!/data/data/com.termux/files/usr/bin/sh
 # Auto-start the Arena bridge at boot.
@@ -289,7 +299,7 @@ if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(
 fi
 termux-wake-lock
 cd "$BRIDGE_DIR" || exit 1
-exec "$MCP_PYTHON" unified_bridge.py serve --port $PORT \\
+exec $MCP_PYTHON_WORD unified_bridge.py serve --port $PORT \\
     --token-file "$TOKEN_FILE" --profile cautious --bind 127.0.0.1
 BOOTEOF
 chmod +x "$BOOT_DIR/arena-bridge.sh"

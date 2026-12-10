@@ -238,7 +238,9 @@ PY
 say "Import check passed."
 
 # ------------------------------------------------------------------ run
-BASE_CMD="$MCP_PYTHON unified_bridge.py serve --port 8765 --token-file $TOKEN_FILE --profile cautious"
+# Printed to be pasted into a shell: the interpreter and the token file are written as one word each,
+# so a path with a space or a `$` in it reaches the shell whole.
+BASE_CMD="$(printf '%q' "$MCP_PYTHON") unified_bridge.py serve --port 8765 --token-file $(printf '%q' "$TOKEN_FILE") --profile cautious"
 RUN_CMD="$BASE_CMD --bind 127.0.0.1"
 
 cat <<EOF
