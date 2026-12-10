@@ -408,8 +408,7 @@ def test_without_a_pin_to_check_against_the_helper_does_not_answer_that_nothing_
 
 def test_a_parser_that_is_not_there_is_not_a_clean_check(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Neither `packaging` nor pip's copy to borrow: the scan cannot run. A0 here would let an
-    installer install over another tool's SDK, and `--install` would run pip with no check at all."""
+    """Neither `packaging` nor pip's copy: the check did not run, so neither report() nor --install may say that it passed."""
     monkeypatch.setattr(sdk_conflict, "_requirement_class", lambda: None)
     assert sdk_conflict.main([]) == sdk_conflict.NOT_CHECKED
     assert "The check did not run" in capsys.readouterr().out
