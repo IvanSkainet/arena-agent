@@ -104,7 +104,7 @@ def _rerun_linux_installer() -> int:
     installer = ROOT / "scripts" / "install_linux_service.sh"
     if installer.exists():
         print("=== Re-running Linux services installer ===")
-        return subprocess.run(["bash", str(installer)], cwd=str(ROOT)).returncode
+        return subprocess.run(["bash", str(installer)], cwd=str(ROOT), check=False).returncode
     print("=== Restarting systemd services ===")
     subprocess.run(["systemctl", "--user", "daemon-reload"])
     services = ["arena-bridge.service", "arena-mcp-stream.service", "arena-mcp-ws.service", "arena-task-runner.service", "arena-web-gateway.service"]
@@ -117,7 +117,7 @@ def _rerun_windows_installer() -> int:
     installer = ROOT / "scripts" / "install_windows_service.ps1"
     if installer.exists():
         print("=== Re-running Windows installer ===")
-        return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=str(ROOT)).returncode
+        return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=str(ROOT), check=False).returncode
     print("=== Windows services ===")
     print("Run 'update.bat' in the arena-bridge folder to restart all services.")
     return 0

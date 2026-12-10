@@ -1,8 +1,6 @@
-"""`agentctl update` reports what the installer it ran reported (#790).
-
-The Windows installer now refuses a Python older than 3.11 with exit code 1. The update command used to
-ignore that code and print "Update completed successfully!".
-"""
+"""`agentctl update` reports what the installer it ran reported (#790)."""
+# The Windows installer now refuses a Python older than 3.11 with exit code 1. The update command used to
+# ignore that code and print "Update completed successfully!".
 from __future__ import annotations
 
 import types
@@ -54,15 +52,19 @@ def test_an_installer_that_succeeds_is_still_a_completed_update(
     assert "NOT completed" not in output
 
 
-@pytest.mark.parametrize(("system", "commands", "says"), [
-    ("Linux", [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "restart"]], "=== Restarting systemd services ==="),
-    ("Windows", [], "Run 'update.bat' in the arena-bridge folder"),
-    ("Darwin", [], "Please restart the agent services manually on this platform."),
-])
+# What `cmd_update` runs and says on a platform when the install has no installer script.
+WITHOUT_AN_INSTALLER = {
+    "Linux": ([["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "restart"]], "=== Restarting systemd services ==="),
+    "Windows": ([], "Run 'update.bat' in the arena-bridge folder"),
+    "Darwin": ([], "Please restart the agent services manually on this platform."),
+}
+
+
+@pytest.mark.parametrize("system", sorted(WITHOUT_AN_INSTALLER))
 def test_without_an_installer_the_update_does_what_it_did_before_and_completes(
-        system: str, commands: list[list[str]], says: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-        capsys: pytest.CaptureFixture[str]) -> None:
+        system: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Splitting `cmd_update` into steps changed none of them: no installer means a restart or a hint, and exit 0."""
+    commands, says = WITHOUT_AN_INSTALLER[system]
     ran: list[list[str]] = []
     monkeypatch.setattr(maintenance, "ROOT", tmp_path)
     monkeypatch.setattr(maintenance.platform, "system", lambda: system)
