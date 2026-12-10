@@ -115,9 +115,9 @@ def test_without_a_named_interpreter_the_sdk_goes_to_the_pip_of_python3_not_to_t
     bridge_dir, env, log = _simulated_termux(tmp_path, locks=LOCKS)
     shutil.copy2(SCRIPT, bridge_dir / "scripts" / "install_termux.sh")
     python3, its_log = _another_python(tmp_path, name="python3")
-    # The first directory on PATH has `pkg` and `pip` and no `python3`: that one is found in the next directory.
+    # The first directory on PATH keeps `pkg` and `pip` and loses its `python3`: that one is found in the next directory.
     first, rest = env["PATH"].split(":", 1)
-    assert not (pathlib.Path(first) / "python3").exists()
+    (pathlib.Path(first) / "python3").unlink()
     env["PATH"] = f"{first}:{python3.parent}:{rest}"
     result = _bash_in_simulated_termux("bash scripts/install_termux.sh", env, bridge_dir)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -139,6 +139,15 @@ def test_a_refusal_that_a_second_run_would_repeat_does_not_end_with_run_it_again
     assert "needs Python 3.11 or newer" in result.stdout
     assert "The lines above say why; run this installer again once that is dealt with." in result.stdout
     assert "again to retry" not in result.stdout
+
+
+@SIMULATED
+def test_the_simulated_phone_never_reaches_the_pip_of_this_machine(tmp_path):
+    """No stand-in is asked for, the SDK lock is the real one: the SDK run still ends in the stand-in `pip`."""
+    result, _bridge_dir, calls = _run_in_simulated_termux(tmp_path, locks=LOCKS)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MCP SDK: installed and hash-verified" in result.stdout
+    assert len([call for call in calls if call.startswith("pip ") and "requirements-termux-mcp.txt" in call]) == 1
 
 
 @SIMULATED

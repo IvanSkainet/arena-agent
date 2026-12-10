@@ -358,11 +358,13 @@ def python_stub(*, older: bool, blind: bool = False, no_sdk: bool = False) -> st
 def _simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
     """Build a fake Termux tree; return the checkout in it, the environment of that phone and the stub call log."""
     # `stubs` maps a command name to the script that stands in for it; `pkg` and `pip` succeed unless replaced.
+    # `python3` is a stand-in too, always: the installer runs `python3 -m pip` for the SDK, and the `python3` of
+    # the machine would run the real pip, download and build the SDK and install it into the test interpreter.
     prefix = tmp_path / "com.termux" / "files" / "usr"
     binaries = prefix / "bin"
     binaries.mkdir(parents=True)
     succeeds = LOGGING_STUB + "exit 0\n"
-    for name, script in {"pkg": succeeds, "pip": succeeds, **(stubs or {})}.items():
+    for name, script in {"pkg": succeeds, "pip": succeeds, "python3": python_stub(older=False), **(stubs or {})}.items():
         path = binaries / name
         path.write_text(script, encoding="utf-8")
         path.chmod(0o755)
@@ -398,6 +400,8 @@ def _simulated_termux(tmp_path, *, stubs=None, locks=LOCKS[:1], extra_env=None):
         "HOME": str(tmp_path),
         "ARENA_BRIDGE_DIR": str(bridge_dir),
         "PATH": f"{binaries}{os.pathsep}{os.environ.get('PATH', '')}",
+        # For the day a stand-in is bypassed: a real pip that is reached after all downloads and builds nothing.
+        "PIP_NO_INDEX": "1",
         **(extra_env or {}),
     })
     return bridge_dir, env, binaries / "calls.log"
