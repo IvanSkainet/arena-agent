@@ -16,7 +16,11 @@ from arena.mcp.tool_asr import handle_asr_tool
 from arena.mcp.tool_audit import handle_audit_tool
 from arena.mcp.tool_browser import handle_browser_tool
 from arena.mcp.tool_browser_headed import handle_browser_headed_tool
-from arena.mcp.tool_call_audit import ToolCallAuditContext, audit_tool_call
+from arena.mcp.tool_call_audit import (
+    ToolCallAuditContext,
+    audit_tool_call,
+    resolve_audit_metadata,
+)
 from arena.mcp.tool_capability_gap import handle_capability_gap_tool
 from arena.mcp.tool_code import handle_code_tool
 from arena.mcp.tool_code_artifact import handle_code_artifact_tool
@@ -167,6 +171,53 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
     run_sd.__module__ = __name__
     text_content.__module__ = __name__
 
+    def _tool_handlers(name: str, args: dict) -> tuple[Callable[[], dict[str, Any] | None], ...]:
+        return (
+            lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
+            lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
+            lambda: handle_fs_tool(name, args, ctx=ctx),
+            lambda: handle_fs_search_tool(name, args, ctx=ctx),
+            lambda: handle_fs_tree_diff_tool(name, args, ctx=ctx),
+            lambda: handle_memory_export_import_tool(name, args, ctx=ctx),
+            lambda: handle_git_tool(name, args, ctx=ctx),
+            lambda: handle_relay_tool(name, args, ctx=ctx),
+            lambda: handle_browser_tool(name, args, ctx=ctx, run_local=run_local, run_sd=run_sd),
+            lambda: handle_memory_tool(name, args, ctx=ctx, run_local=run_local),
+            lambda: handle_plan_tool(name, args, ctx=ctx),
+            lambda: handle_watch_tool(name, args, ctx=ctx),
+            lambda: handle_agentic_tool(name, args, ctx=ctx),
+            lambda: handle_desktop_input_tool(name, args, ctx=ctx),
+            lambda: handle_desktop_app_tool(name, args, ctx=ctx),
+            lambda: handle_desktop_tool(name, args, ctx=ctx),
+            lambda: handle_mobile_ext_tool(name, args, ctx=ctx),
+            lambda: handle_mobile_tool(name, args, ctx=ctx),
+            lambda: handle_emulator_tool(name, args, ctx=ctx),
+            lambda: handle_capability_gap_tool(name, args, ctx=ctx),
+            lambda: handle_net_tool(name, args, ctx=ctx, run_sd=run_sd),
+            lambda: handle_asr_tool(name, args, ctx=ctx),
+            lambda: handle_ocr_tool(name, args, ctx=ctx),
+            lambda: handle_document_tool(name, args, ctx=ctx),
+            lambda: handle_image_tool(name, args, ctx=ctx),
+            lambda: handle_mcp_ext_tool(name, args, ctx=ctx),
+            lambda: handle_code_tool(name, args, ctx=ctx),
+            lambda: handle_runtime_tool(name, args, ctx=ctx),
+            lambda: handle_code_project_tool(name, args, ctx=ctx),
+            lambda: handle_code_artifact_tool(name, args, ctx=ctx),
+            lambda: handle_code_matrix_tool(name, args, ctx=ctx),
+            lambda: handle_code_session_tool(name, args, ctx=ctx),
+            lambda: handle_workbench_tool(name, args, ctx=ctx),
+            lambda: handle_mcp_server_foundry_tool(name, args, ctx=ctx),
+            lambda: handle_ship_tool(name, args, ctx=ctx),
+            lambda: handle_service_tool(name, args, ctx=ctx),
+            lambda: handle_foundry_tool(name, args, ctx=ctx),
+            lambda: handle_browser_headed_tool(name, args, ctx=ctx),
+            lambda: handle_mission_tool(name, args, ctx=ctx),
+            lambda: handle_scenario_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
+            lambda: handle_audit_tool(name, args, ctx=ctx),
+            lambda: handle_input_helper_tool(name, args, ctx=ctx),
+            lambda: handle_misc_tool(name, args, ctx=ctx, run_local=run_local),
+        )
+
     def call_tool(
         name: str,
         args: dict,
@@ -175,11 +226,9 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
         request_id: Any = _AUDIT_REQUEST_ID_UNSET,
     ) -> dict:
         """Dispatch a tool while inheriting audit metadata for nested calls."""
-        parent_context = audit_context.get()
-        if transport is None:
-            transport = parent_context[0] if parent_context is not None else "internal"
-        if request_id is _AUDIT_REQUEST_ID_UNSET:
-            request_id = parent_context[1] if parent_context is not None else None
+        transport, request_id = resolve_audit_metadata(
+            audit_context.get(), transport, request_id, _AUDIT_REQUEST_ID_UNSET
+        )
         context_token = audit_context.set((transport, request_id))
 
         def _finish(result: dict[str, Any]) -> dict[str, Any]:
@@ -209,61 +258,7 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
                         "text": json.dumps(_halt_block, ensure_ascii=False),
                     }],
                 })
-            for handler in (
-                # v4.96.0: agent-authored custom tools (self-extending
-                # environment). Resolved first; recursion goes back through
-                # this same call_tool (via the ctx, like scenarios) so the
-                # wrapped built-in call keeps its own policy/risk handling.
-                lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
-                lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
-                lambda: handle_fs_tool(name, args, ctx=ctx),
-                lambda: handle_fs_search_tool(name, args, ctx=ctx),
-                lambda: handle_fs_tree_diff_tool(name, args, ctx=ctx),
-                lambda: handle_memory_export_import_tool(name, args, ctx=ctx),
-                lambda: handle_git_tool(name, args, ctx=ctx),
-                lambda: handle_relay_tool(name, args, ctx=ctx),
-                lambda: handle_browser_tool(name, args, ctx=ctx, run_local=run_local, run_sd=run_sd),
-                lambda: handle_memory_tool(name, args, ctx=ctx, run_local=run_local),
-                lambda: handle_plan_tool(name, args, ctx=ctx),
-                lambda: handle_watch_tool(name, args, ctx=ctx),
-                lambda: handle_agentic_tool(name, args, ctx=ctx),
-                lambda: handle_desktop_input_tool(name, args, ctx=ctx),
-                lambda: handle_desktop_app_tool(name, args, ctx=ctx),
-                lambda: handle_desktop_tool(name, args, ctx=ctx),
-                lambda: handle_mobile_ext_tool(name, args, ctx=ctx),
-                lambda: handle_mobile_tool(name, args, ctx=ctx),
-                lambda: handle_emulator_tool(name, args, ctx=ctx),
-                lambda: handle_capability_gap_tool(name, args, ctx=ctx),
-                lambda: handle_net_tool(name, args, ctx=ctx, run_sd=run_sd),
-                lambda: handle_asr_tool(name, args, ctx=ctx),
-                lambda: handle_ocr_tool(name, args, ctx=ctx),
-                lambda: handle_document_tool(name, args, ctx=ctx),
-                lambda: handle_image_tool(name, args, ctx=ctx),
-                lambda: handle_mcp_ext_tool(name, args, ctx=ctx),
-                lambda: handle_code_tool(name, args, ctx=ctx),
-                lambda: handle_runtime_tool(name, args, ctx=ctx),
-                lambda: handle_code_project_tool(name, args, ctx=ctx),
-                lambda: handle_code_artifact_tool(name, args, ctx=ctx),
-                lambda: handle_code_matrix_tool(name, args, ctx=ctx),
-                lambda: handle_code_session_tool(name, args, ctx=ctx),
-                lambda: handle_workbench_tool(name, args, ctx=ctx),
-                lambda: handle_mcp_server_foundry_tool(name, args, ctx=ctx),
-                lambda: handle_ship_tool(name, args, ctx=ctx),
-                lambda: handle_service_tool(name, args, ctx=ctx),
-                lambda: handle_foundry_tool(name, args, ctx=ctx),
-                lambda: handle_browser_headed_tool(name, args, ctx=ctx),
-                lambda: handle_mission_tool(name, args, ctx=ctx),
-                # v4.54.0: scenario orchestration. The scenarios
-                # runtime needs to invoke OTHER tools (including
-                # other scenarios) from within a step, so we pass
-                # a proxy ctx that carries the same call_tool
-                # closure we're building here. types.SimpleNamespace
-                # keeps the frozen-dataclass ctx immutable.
-                lambda: handle_scenario_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
-                lambda: handle_audit_tool(name, args, ctx=ctx),
-                lambda: handle_input_helper_tool(name, args, ctx=ctx),
-                lambda: handle_misc_tool(name, args, ctx=ctx, run_local=run_local),
-            ):
+            for handler in _tool_handlers(name, args):
                 result = handler()
                 if result is not None:
                     return _finish(result)

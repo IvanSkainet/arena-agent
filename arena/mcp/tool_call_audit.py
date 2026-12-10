@@ -1,4 +1,4 @@
-"""Bounded, privacy-preserving audit data for MCP tool dispatch."""
+"""MCP tool-call audit helpers."""
 from __future__ import annotations
 
 import json
@@ -19,6 +19,7 @@ _HEAVY_KEYS = frozenset({
     "filedata", "attachment", "script", "source", "patch", "text", "code",
     "newcontent", "oldcontent", "stdout", "stderr", "result",
 })
+_SENSITIVE_KEY_MARKERS = ("cookie", "auth", "token", "secret", "password", "apikey", "credential")
 
 
 @dataclass(frozen=True)
@@ -30,75 +31,137 @@ class ToolCallAuditContext:
     request_id: Any
 
 
+def resolve_audit_metadata(
+    parent: tuple[str, Any] | None,
+    transport: str | None,
+    request_id: Any,
+    unset_request_id: Any,
+) -> tuple[str, Any]:
+    if transport is None:
+        transport = parent[0] if parent is not None else "internal"
+    if request_id is unset_request_id:
+        request_id = parent[1] if parent is not None else None
+    return transport, request_id
+
+
 def _normalized_key(key: Any) -> str:
     return "".join(ch for ch in str(key).casefold() if ch.isalnum())
 
 
+def _sensitive_argument_key(key: str) -> bool:
+    normalized = _normalized_key(key)
+    return is_sensitive_key(key) or any(marker in normalized for marker in _SENSITIVE_KEY_MARKERS)
+
+
 def _omitted(value: Any) -> str:
-    if isinstance(value, (str, bytes, bytearray)):
-        return f"<omitted:{len(value)} {'chars' if isinstance(value, str) else 'bytes'}>"
+    if isinstance(value, str):
+        return f"<omitted:{len(value)} chars>"
+    if isinstance(value, (bytes, bytearray)):
+        return f"<omitted:{len(value)} bytes>"
     return "<omitted:payload>"
 
 
-def sanitize_tool_arguments(args: dict[str, Any]) -> dict[str, Any]:
-    """Copy an argument tree with bounded size and secret-aware redaction.
+def _safe_argument_key(key: Any, existing: dict[str, Any], index: int) -> str:
+    safe = redact_string(str(key))[:256]
+    return f"{safe}#{index}" if safe in existing else safe
 
-    Redaction is applied to complete strings before truncation, so slicing can
-    never expose a credential prefix that the shared scrubber would otherwise
-    recognize in the full value.
-    """
-    remaining = [_MAX_NODES]
 
-    def visit(value: Any, *, key: str = "", depth: int = 0) -> Any:
-        remaining[0] -= 1
-        if remaining[0] < 0:
+def _bounded_string(value: str) -> str:
+    clean = redact_string(value)
+    if len(clean) <= _MAX_STRING:
+        return clean
+    return clean[:_MAX_STRING] + f"...<truncated {len(clean) - _MAX_STRING}>"
+
+
+class _ArgumentSanitizer:
+    """Walk an argument tree under explicit depth and node budgets."""
+
+    def __init__(self) -> None:
+        self.remaining = _MAX_NODES
+
+    def _consume(self) -> bool:
+        self.remaining -= 1
+        return self.remaining >= 0
+
+    def visit(self, value: Any, key: str = "", depth: int = 0) -> Any:
+        if not self._consume():
             return "<omitted:node limit>"
         normalized = _normalized_key(key) if key else ""
-        if key and (is_sensitive_key(str(key)) or any(
-            marker in normalized for marker in ("cookie", "auth", "token", "secret", "password", "apikey", "credential")
-        )):
+        if key and _sensitive_argument_key(key):
             return "<redacted>"
         if key and normalized in _HEAVY_KEYS:
             return _omitted(value)
         if depth >= _MAX_DEPTH and isinstance(value, (dict, list, tuple)):
             return "<omitted:depth limit>"
+        return self._visit_value(value, normalized, depth)
+
+    def _visit_value(self, value: Any, parent_key: str, depth: int) -> Any:
         if isinstance(value, str):
-            clean = redact_string(value)
-            if len(clean) > _MAX_STRING:
-                return clean[:_MAX_STRING] + f"...<truncated {len(clean) - _MAX_STRING}>"
-            return clean
+            return _bounded_string(value)
         if isinstance(value, (bytes, bytearray)):
             return f"<omitted:{len(value)} bytes>"
         if isinstance(value, dict):
-            out: dict[str, Any] = {}
-            for index, (child_key, child_value) in enumerate(value.items()):
-                if index >= _MAX_NODES or remaining[0] <= 0:
-                    out["<omitted>"] = "<omitted:node limit>"
-                    break
-                raw_key = str(child_key)
-                safe_key = redact_string(raw_key)[:256]
-                if safe_key in out:
-                    safe_key = f"{safe_key}#{index}"
-                # Header names are useful context, but their values can contain
-                # arbitrary credentials (including Cookie and private API keys).
-                if normalized == "headers":
-                    out[safe_key] = "<redacted>"
-                else:
-                    out[safe_key] = visit(child_value, key=raw_key, depth=depth + 1)
-            return out
+            return self._mapping(value, parent_key, depth)
         if isinstance(value, (list, tuple)):
-            out = []
-            for index, child in enumerate(value):
-                if index >= _MAX_NODES or remaining[0] <= 0:
-                    out.append("<omitted:node limit>")
-                    break
-                out.append(visit(child, depth=depth + 1))
-            return out
+            return self._sequence(value, depth)
         if value is None or isinstance(value, (bool, int, float)):
             return value
         return f"<omitted:{type(value).__name__}>"
 
-    return visit(args)
+    def _mapping(self, value: dict[Any, Any], parent_key: str, depth: int) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= _MAX_NODES or self.remaining <= 0:
+                out["<omitted>"] = "<omitted:node limit>"
+                break
+            raw_key = str(key)
+            safe_key = _safe_argument_key(raw_key, out, index)
+            if parent_key == "headers":
+                out[safe_key] = "<redacted>"
+            else:
+                out[safe_key] = self.visit(item, raw_key, depth + 1)
+        return out
+
+    def _sequence(self, value: list[Any] | tuple[Any, ...], depth: int) -> list[Any]:
+        out = []
+        for index, item in enumerate(value):
+            if index >= _MAX_NODES or self.remaining <= 0:
+                out.append("<omitted:node limit>")
+                break
+            out.append(self.visit(item, depth=depth + 1))
+        return out
+
+
+def sanitize_tool_arguments(args: dict[str, Any]) -> dict[str, Any]:
+    """Return a bounded copy with complete-string redaction before clipping."""
+    result = _ArgumentSanitizer().visit(args)
+    return result if isinstance(result, dict) else {}
+
+
+def _structured_payload(text: Any) -> dict[str, Any] | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _payload_succeeded(payload: dict[str, Any]) -> bool:
+    if payload.get("ok") is False:
+        return False
+    for key in ("exit", "exit_code"):
+        if key in payload and payload[key] != 0:
+            return False
+    return True
+
+
+def _content_item_succeeded(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return True
+    payload = _structured_payload(item.get("text"))
+    return payload is None or _payload_succeeded(payload)
 
 
 def audit_tool_result_ok(result: dict[str, Any]) -> bool:
@@ -106,23 +169,7 @@ def audit_tool_result_ok(result: dict[str, Any]) -> bool:
     if not isinstance(result, dict) or bool(result.get("isError")):
         return False
     content = result.get("content")
-    if not isinstance(content, list):
-        return True
-    for item in content:
-        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
-            continue
-        try:
-            payload = json.loads(item["text"])
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("ok") is False:
-            return False
-        for key in ("exit", "exit_code"):
-            if key in payload and payload[key] != 0:
-                return False
-    return True
+    return not isinstance(content, list) or all(_content_item_succeeded(item) for item in content)
 
 
 def bounded_argument_keys(args: dict[str, Any]) -> list[str]:
@@ -132,8 +179,7 @@ def bounded_argument_keys(args: dict[str, Any]) -> list[str]:
         if index >= _MAX_NODES:
             keys.append("<omitted:node limit>")
             break
-        safe_key = redact_string(str(key))[:256]
-        keys.append(safe_key)
+        keys.append(redact_string(str(key))[:256])
     return sorted(keys)
 
 
@@ -147,36 +193,49 @@ def bounded_request_id(request_id: Any) -> Any:
     return "<invalid-request-id>"
 
 
+def _argument_audit_fields(args: dict[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "arg_keys": bounded_argument_keys(args),
+        "arguments": sanitize_tool_arguments(args),
+    }
+    for source, destination in (("cmd", "cmd"), ("command", "cmd"), ("cwd", "cwd"), ("path", "path")):
+        value = args.get(source)
+        if isinstance(value, str) and value:
+            fields.setdefault(destination, value)
+    return fields
+
+
+def _error_audit_field(result: dict[str, Any]) -> dict[str, str]:
+    content = result.get("content")
+    if not isinstance(content, list) or not content:
+        return {}
+    first = content[0]
+    if not isinstance(first, dict) or not isinstance(first.get("text"), str):
+        return {}
+    return {"error": redact_string(first["text"])[:500]}
+
+
+def _make_audit_event(context: ToolCallAuditContext, name: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    is_ok = audit_tool_result_ok(result)
+    event: dict[str, Any] = {
+        "type": "mcp_tool_call",
+        "tool": name,
+        "transport": context.transport,
+        "request_id": bounded_request_id(context.request_id),
+        "ok": is_ok,
+    }
+    if isinstance(args, dict):
+        event.update(_argument_audit_fields(args))
+    if not is_ok and isinstance(result, dict):
+        event.update(_error_audit_field(result))
+    return event
+
+
 def audit_tool_call(context: ToolCallAuditContext, name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
     """Emit one sanitized dispatch event without affecting tool execution."""
     try:
-        is_ok = audit_tool_result_ok(result)
-        event: dict[str, Any] = {
-            "type": "mcp_tool_call",
-            "tool": name,
-            "transport": context.transport,
-            "request_id": bounded_request_id(context.request_id),
-            "ok": is_ok,
-        }
-        if isinstance(args, dict):
-            event["arg_keys"] = bounded_argument_keys(args)
-            # Keep operator-greppable command/path fields; the shared audit
-            # writer applies its dedicated command redaction and hashing.
-            for source, destination in (("cmd", "cmd"), ("command", "cmd"), ("cwd", "cwd"), ("path", "path")):
-                value = args.get(source)
-                if isinstance(value, str) and value and destination not in event:
-                    event[destination] = value
-            event["arguments"] = sanitize_tool_arguments(args)
-        if not is_ok and isinstance(result, dict):
-            content = result.get("content")
-            if isinstance(content, list) and content:
-                first = content[0]
-                if isinstance(first, dict) and isinstance(first.get("text"), str):
-                    error_text = redact_string(first["text"])
-                    event["error"] = error_text[:500]
-        context.audit(event)
+        context.audit(_make_audit_event(context, name, args, result))
     except Exception as exc:
-        # Keep dispatch available while recording a low-detail diagnostic.
         logger.debug("MCP tool audit failed (%s)", type(exc).__name__)
 
 

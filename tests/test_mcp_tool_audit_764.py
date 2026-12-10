@@ -1,12 +1,7 @@
-"""
-MCP tool calls must leave an audit record (#764).
-
-Measured bug: a command run through MCP (exec.exec / fs.write) produced no
-audit.jsonl record, while the same action over REST did. The MCP dispatcher is
-the single gate (arena.mcp.tools.call_tool) so the audit belongs there.
-"""
+"""MCP tool-call audit regression and privacy tests."""
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 from arena.mcp import tools as mcp_tools
@@ -151,7 +146,7 @@ def test_nested_arguments_redact_credentials_and_omit_payloads():
 
 
 def test_string_is_redacted_before_truncation():
-    secret = "private-secret-value-123456"
+    secret = secrets.token_urlsafe(32)
     register_literal_secret(secret, kind="test-secret")
     sanitized = sanitize_tool_arguments({"description": "x" * 1990 + secret})
 
