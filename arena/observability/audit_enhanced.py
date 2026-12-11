@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from arena.observability.audit_window import events_to_count, lines_passed_over
+
 # ---------------------------------------------------------------------------
 # Action classification
 # ---------------------------------------------------------------------------
@@ -160,7 +162,7 @@ def digest(
     """
     import datetime as dt
 
-    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=max(1, minutes))).isoformat()
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=max(1, minutes))
 
     by_risk: dict[str, int] = collections.Counter()
     by_category: dict[str, int] = collections.Counter()
@@ -169,7 +171,10 @@ def digest(
     recent_high: list[dict[str, Any]] = []
 
     if not audit_path.exists():
-        return {"ok": True, "total": 0, "minutes": minutes, "by_risk": {}, "by_category": {}, "external_count": 0, "recent_high_risk": []}
+        return {
+            "ok": True, "total": 0, "minutes": minutes, "by_risk": {}, "by_category": {},
+            "external_count": 0, "recent_high_risk": [], "skipped_lines": 0,
+        }
 
     # Read last N lines
     lines: list[str] = []
@@ -179,17 +184,8 @@ def digest(
     except Exception:
         pass
 
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except Exception:
-            continue
+    for event in events_to_count(lines, cutoff):
         ts = event.get("ts", "")
-        if ts < cutoff:
-            continue
         total += 1
         tool = str(event.get("tool") or event.get("type") or "")
         risk = score_risk(tool)
@@ -216,6 +212,8 @@ def digest(
         "by_category": dict(by_category),
         "external_count": external_count,
         "recent_high_risk": recent_high[-20:],
+        # Lines of the window that are not events, or are events without a time: the summary is short by them.
+        "skipped_lines": lines_passed_over(lines),
     }
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import types
 from pathlib import Path
 
 from aiohttp.test_utils import make_mocked_request
@@ -14,6 +15,7 @@ import unified_bridge as ub  # noqa: E402
 from arena.extension_bridge.handlers import make_extension_bridge_handlers  # noqa: E402
 from arena.extension_bridge.runtime import ExtensionBridgeRuntimeContext, make_extension_bridge_runtime  # noqa: E402
 from arena.handler_context import ExtensionBridgeHandlerContext  # noqa: E402
+from arena.wiring.extension_bridge_wiring import build_extension_bridge_registry  # noqa: E402
 
 
 def _runtime():
@@ -151,3 +153,38 @@ def test_extension_handlers_and_routes():
     assert ("GET", "/v1/extension/instructions") in paths
     assert ("POST", "/v1/extension/preview") in paths
     assert ("POST", "/v1/extension/execute") in paths
+
+
+def test_the_bridge_wiring_gives_the_dispatcher_the_extension_transport_and_the_call_id():
+    seen = []
+
+    def call_tool(name, arguments, **metadata):
+        seen.append((name, arguments, metadata))
+        return {"content": [{"type": "text", "text": '{"ok": true}'}]}
+
+    env = types.SimpleNamespace(
+        ExtensionBridgeRuntimeContext=ExtensionBridgeRuntimeContext,
+        make_extension_bridge_runtime=make_extension_bridge_runtime,
+        ExtensionBridgeHandlerContext=lambda **fields: fields,
+        make_extension_bridge_handlers=lambda _ctx: None,
+        export_handler_attrs=lambda *_args: None,
+        call_tool=call_tool,
+        audit=lambda _event: None,
+        require_auth=None,
+        _record_request=None,
+        _cors_json_response=None,
+        _EXECUTOR=None,
+    )
+    registry: dict = {}
+    build_extension_bridge_registry(env, registry)
+
+    result = registry["_extension_execute_sync"]({
+        "site": {"origin": "https://chat.openai.com"},
+        "payload": {"bridge": "arena", "version": 1, "calls": [
+            {"id": "extension-call-42", "tool": "mission.family", "arguments": {}}
+        ]},
+        "mode": {"approve": True},
+    })
+
+    assert result["ok"] is True
+    assert seen == [("mission.family", {}, {"transport": "extension", "request_id": "extension-call-42"})]

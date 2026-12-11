@@ -107,7 +107,9 @@ def write_audit_event(
     written = {"ts": utc_now_fn(), **sanitize_audit_event(event)}
     line = json.dumps(written, ensure_ascii=False, sort_keys=True) + "\n"
     with lock:
-        with audit_path.open("a", encoding="utf-8") as f:
+        # A lone surrogate (JSON `"\\ud83d"` gives one) cannot be encoded; written as that same escape, the
+        # line stays valid JSON and reads back to the same text, where a strict write would lose the event.
+        with audit_path.open("a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(line)
         restrict(audit_path, 0o600, what="the audit log")
         try:

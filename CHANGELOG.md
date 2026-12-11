@@ -69,6 +69,103 @@
     `id` is `-32601`, and an unusable `id` is `400 -32600` on `POST /mcp`
     and `POST /messages` before anything runs.
 
+### Tool calls are in the audit log (#764)
+
+- A tool called through the bridge by MCP (`/mcp`, `/sse`, `/ws`), by
+    the gateway (`POST /tool`) or by the browser extension left nothing
+    in `audit.jsonl`. (The standalone servers,
+    `scripts/mcp_stream_server.py` and `scripts/mcp_ws_server.py`, have
+    a tool set of their own and no audit log; they are not changed.)
+    Each call now leaves two records with one `call_id`:
+    `mcp_tool_call_start` before the tool runs (the tool, the transport,
+    the request id, `cmd` / `cwd` / `path` when given, and a redacted,
+    bounded copy of the arguments) and `mcp_tool_call` after it returned
+    (`ok`, `duration_ms`, and `exit_code` / `timed_out` where they apply).
+    A bridge killed in the middle of a command keeps the start record.
+    Recording is best-effort: a record that cannot be written (a full
+    disk, a log that cannot be opened) is skipped and the call still
+    runs.
+- `ok` is `false` for an error result, and for an answer in which the
+    tool itself says so: `ok: false`, a non-zero exit code or a timeout.
+    The text of a tool that hands back somebody else's text (a file, a
+    diff, a page) is not read for this. Four of those, `browser.read`,
+    `browser.search`, `subagent.spawn` and `subagent.list`, answer a
+    failure of their helper as ordinary text, so such a call is recorded
+    `ok: true`. That is what an MCP or gateway caller was told; the
+    extension bridge reads `ok: false` out of that text and tells its
+    caller that the call failed (#800).
+    The output of a command, the content of a file and the text of an
+    error that a tool returned are not copied into the log; `error` holds
+    only what the dispatcher itself said (an unknown tool, the kill
+    switch, the name of an exception).
+- The value of an argument that holds content is recorded as
+    `<omitted:N chars>`. Those arguments are `content`, `data`,
+    `base64`, `image`, `stdin`, `body`, `bytes`, `filedata`,
+    `attachment`, `script`, `source`, `patch`, `text`, `code`,
+    `new_content`, `old_content`, `new_text`, `old_text`, `json`,
+    `yaml`, `stdout`, `stderr` and `result`, whatever their case and
+    separators. Every other text argument is recorded, redacted by
+    pattern and cut at 2000 characters: the `message` of `sys.notify`,
+    a search query, a commit message. A command is kept longer: an
+    argument named `cmd` or `command` (of `exec.exec`, of
+    `input_helper.send_chat_command`, of any tool but a custom one) is
+    also carried by both records in `cmd`, redacted, where the audit
+    sink cuts it at 4000 characters. Its `cmd_len` and `cmd_sha256` are
+    of the command after redaction, so that the fingerprint cannot be
+    used to guess a secret that redaction cut out; two commands that
+    differ only in such a secret have one fingerprint. A secret that
+    redaction does not recognise (`--password hunter2`) stays in the
+    recorded text and in what is hashed. Like every audit event, the two
+    records are written to `audit.jsonl` and offered to the webhooks
+    the operator has configured, if any: an event is sent when the
+    `events` filter of the webhook configuration lets its type through,
+    and not to a URL that is being left alone after failures.
+- The arguments of a custom tool (`custom.<name>`) are recorded by name
+    only, each value as `<omitted:...>`: such a tool gives its inputs
+    names of its own, so a name does not say whether the value is
+    content. The call it makes is recorded under the real names.
+- An object under `arguments`, `args` or `test_arguments` is recorded
+    the same way, by name only, for every tool: it holds the arguments
+    of another tool. `mcp.ext_call` hands it to a tool of an external
+    MCP server, and a step of a mission or of a scenario carries it for
+    the tool the step names; that tool's call has a record of its own
+    when the bridge makes it.
+- In a list of words (the command line that `mcp.add`, `skill.run` or
+    `code.run` is given) the value of a flag that names a credential is
+    recorded as `<redacted>`: `--password X`, `--api-key=X`. A
+    credential inside the text of a command (`cmd`) is redacted only
+    when it has a known shape, as in every other audit event.
+- Values under credential keys, header values and `env` values are
+    recorded as `<redacted>`; `headers` or `env` that is not an object
+    (a list of pairs, a text) is redacted whole. For the arguments of a tool call the
+    credential keys include `passwd`, `pwd`, `jwt`, `access_key`,
+    `ssh_key`, `signing_key` and `encryption_key`, which the shared list
+    does not have.
+- `audit.digest` counts a tool call once (a command run through
+    `/v1/exec` is still two events, `exec_start` and `exec_done`, as
+    before), and no longer fails on a line
+    of the log that is not a JSON object or has a `ts` that is not text.
+    It reads the last `limit` lines of the log (500 by default, never
+    fewer than 100) and a
+    tool call takes two of them, so in a busy hour it is a count of the
+    most recent events, not of the whole hour; pass a larger `limit`.
+    Only the current `audit.jsonl` is read: after the log is rotated (at
+    50 MB) the events that went to `audit.jsonl.1` are not counted,
+    whatever the `limit`.
+    The new `skipped_lines` in its answer counts the lines of that
+    window that are not events or have no time (no `ts`, or one that
+    is not an ISO 8601 time), so a summary that is short by them says
+    so. The time of an event is compared as a time, whatever its
+    offset; one without an offset is read as UTC.
+- `NaN` and the infinities in the arguments of a tool call, and in the
+    id of its request, are recorded as text (`<float:nan>`), since JSON
+    has no spelling for them.
+- A text that UTF-8 cannot encode (a lone surrogate, which JSON can
+    carry) no longer makes the audit log drop the event, for any event
+    type: it is written as its `\uXXXX` escape, and sent to a webhook
+    the same way.
+- Expect the log to grow by about 460 bytes for each tool call.
+
 ## v4.172.0 — 2026-12-01
 
 ### Desktop: input an agent can time, and waiting on the host

@@ -10,17 +10,17 @@ from pathlib import Path
 from typing import Any
 
 from arena.control import _agent_halt_block_for_tool
+from arena.mcp.call_audit import (
+    ToolCallAudit,
+    ToolCallAuditContext,
+    resolve_audit_metadata,
+)
 from arena.mcp.custom_tools import handle_custom_tool, tool_defs as custom_tool_defs
 from arena.mcp.tool_agentic import handle_agentic_tool
 from arena.mcp.tool_asr import handle_asr_tool
 from arena.mcp.tool_audit import handle_audit_tool
 from arena.mcp.tool_browser import handle_browser_tool
 from arena.mcp.tool_browser_headed import handle_browser_headed_tool
-from arena.mcp.tool_call_audit import (
-    ToolCallAuditContext,
-    audit_tool_call,
-    resolve_audit_metadata,
-)
 from arena.mcp.tool_capability_gap import handle_capability_gap_tool
 from arena.mcp.tool_code import handle_code_tool
 from arena.mcp.tool_code_artifact import handle_code_artifact_tool
@@ -162,10 +162,15 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
     return out
 
 
+def _refusal(text: str, audited: str | None = None) -> tuple[dict, str]:
+    """Return an error result of the dispatcher itself, and what the audit record says about it."""
+    return {"isError": True, "content": [{"type": "text", "text": text}]}, audited or text
+
+
 def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
     run_local = make_run_local(ctx.subprocess_kwargs, bin_dir=ctx.bin_dir)
     run_sd = make_run_sd(bin_dir=ctx.bin_dir, subprocess_kwargs=ctx.subprocess_kwargs)
-    audit_context: ContextVar[tuple[str, Any] | None] = ContextVar("mcp_tool_audit_context", default=None)
+    audit_context: ContextVar[ToolCallAudit | None] = ContextVar("mcp_tool_audit_context", default=None)
     # Preserve historical module names for compatibility diagnostics/tests.
     run_local.__module__ = __name__
     run_sd.__module__ = __name__
@@ -173,6 +178,10 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
 
     def _tool_handlers(name: str, args: dict) -> tuple[Callable[[], dict[str, Any] | None], ...]:
         return (
+            # v4.96.0: agent-authored custom tools (self-extending
+            # environment). Resolved first; recursion goes back through
+            # this same call_tool (via the ctx, like scenarios) so the
+            # wrapped built-in call keeps its own policy/risk handling.
             lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
             lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
             lambda: handle_fs_tool(name, args, ctx=ctx),
@@ -212,11 +221,39 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             lambda: handle_foundry_tool(name, args, ctx=ctx),
             lambda: handle_browser_headed_tool(name, args, ctx=ctx),
             lambda: handle_mission_tool(name, args, ctx=ctx),
+            # v4.54.0: scenario orchestration. The scenarios
+            # runtime needs to invoke OTHER tools (including
+            # other scenarios) from within a step, so we pass
+            # a proxy ctx that carries the same call_tool
+            # closure we're building here. types.SimpleNamespace
+            # keeps the frozen-dataclass ctx immutable.
             lambda: handle_scenario_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
             lambda: handle_audit_tool(name, args, ctx=ctx),
             lambda: handle_input_helper_tool(name, args, ctx=ctx),
             lambda: handle_misc_tool(name, args, ctx=ctx, run_local=run_local),
         )
+
+    def _dispatch(name: str, args: dict) -> tuple[dict, str | None]:
+        """Return the result and, when the dispatcher itself refused the call, what the audit record says."""
+        try:
+            args = _accept_synonyms(name, args)
+            # v4.97.0: full agent stop (kill-switch). Read-only tools still
+            # pass so the agent can explain itself; anything that can act on
+            # the machine is refused while the halt flag is set. This is the
+            # authoritative gate for the agent, because every agent action --
+            # MCP tools/call AND /v1/extension/execute -- funnels through here.
+            _halt_block = _agent_halt_block_for_tool(name)
+            if _halt_block is not None:
+                return _refusal(json.dumps(_halt_block, ensure_ascii=False))
+            for handler in _tool_handlers(name, args):
+                result = handler()
+                if result is not None:
+                    return result, None
+        except Exception as e:
+            # The caller gets the message; the audit record gets the name of the exception alone, because a
+            # message can quote an argument or a file.
+            return _refusal(f"ERROR: {type(e).__name__}: {e}", f"ERROR: {type(e).__name__}")
+        return _refusal(f"Unknown tool: {name}")
 
     def call_tool(
         name: str,
@@ -225,58 +262,24 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
         transport: str | None = None,
         request_id: Any = _AUDIT_REQUEST_ID_UNSET,
     ) -> dict:
-        """Dispatch a tool while inheriting audit metadata for nested calls."""
-        transport, request_id = resolve_audit_metadata(
-            audit_context.get(), transport, request_id, _AUDIT_REQUEST_ID_UNSET
-        )
-        context_token = audit_context.set((transport, request_id))
-
-        def _finish(result: dict[str, Any]) -> dict[str, Any]:
-            audit_tool_call(
-                ToolCallAuditContext(ctx.audit, transport, request_id),
-                name,
-                args if isinstance(args, dict) else {},
-                result,
-            )
+        """Dispatch a tool; nested calls inherit the audit metadata of the call they run in."""
+        parent = audit_context.get()
+        transport, request_id = resolve_audit_metadata(parent, transport, request_id, _AUDIT_REQUEST_ID_UNSET)
+        # The start record is written here, before anything runs, and the completion record after `_dispatch`
+        # has returned by whichever of its exits: a refusal by the kill switch, a handler's answer, a
+        # handler's exception, an unknown tool. A `BaseException` leaves the start record alone, which is
+        # what happened.
+        record = ToolCallAudit(ToolCallAuditContext(ctx.audit, transport, request_id, parent), name, args)
+        context_token = audit_context.set(record)
+        try:
+            result, refusal = _dispatch(name, args)
+            record.finish(result, refusal)
             return result
-
-        try:
-            return _dispatch(name, args, _finish)
         finally:
-            # `except Exception` below cannot see `BaseException`, and neither
-            # can this reset if it lives next to the audit call inside a
-            # handler's happy path: a `KeyboardInterrupt` or `SystemExit`
-            # unwinds past every `_finish`. `finally` is the only place that
-            # is certain, and it must stay last -- a stale context would make
-            # the next, unrelated call inherit this call's transport and
-            # request id, which is a fabricated provenance record rather than
-            # a missing one.
+            # In `finally`, because a `KeyboardInterrupt` or `SystemExit` unwinds past everything else, and
+            # a context that is not reset makes the next, unrelated call inherit this call's transport and
+            # request id: a fabricated provenance record, not a missing one.
             audit_context.reset(context_token)
-
-    def _dispatch(name: str, args: dict, _finish: Callable[[dict[str, Any]], dict[str, Any]]) -> dict:
-        try:
-            args = _accept_synonyms(name, args)
-            # v4.97.0: full agent stop (kill-switch). Read-only tools still
-            # run; everything mutating is blocked while halted. This is the
-            # authoritative gate for the agent, because every agent action --
-            # MCP tools/call AND /v1/extension/execute -- funnels through here.
-            _halt_block = _agent_halt_block_for_tool(name)
-            if _halt_block is not None:
-                return _finish({
-                    "isError": True,
-                    "content": [{
-                        "type": "text",
-                        "text": json.dumps(_halt_block, ensure_ascii=False),
-                    }],
-                })
-            for handler in _tool_handlers(name, args):
-                result = handler()
-                if result is not None:
-                    return _finish(result)
-        except Exception as e:
-            return _finish({"isError": True, "content": [{"type": "text", "text": f"ERROR: {type(e).__name__}: {e}"}]})
-        return _finish({"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]})
-
 
     def handle_rpc(
         msg: dict,

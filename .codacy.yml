@@ -6,25 +6,19 @@
 exclude_paths:
   - "ci/guarddog/requirements.txt"
 
-# `assert` is the assertion mechanism of this test suite, and Codacy's
-# security engines flag every one of them as "`assert` in non-test code".
-# The claim is false for this repository: the flagged files are all under
-# `tests/`, and the same rule does not fire in the project's own gates
-# because those scope their scan to production code --
-# `.github/workflows/security-scan.yml` passes `arena/` to semgrep and
-# `arena/` to bandit, so tests are outside their reach by construction,
-# not by an inline suppression.
+# Codacy's Opengrep rule `python_assert_rule-assert-used` reports "`assert` in non-test code" on every
+# assertion under `tests/`. pytest's assertions are `assert` statements, so in these files the rule is wrong
+# by its own wording, and the check is a required one: 43 such findings blocked #799.
 #
-# Scoped per engine rather than as a global `exclude_paths` entry on
-# purpose. A global exclusion would also drop the tests from duplication,
-# complexity and coverage metrics, where they are wanted; only the two
-# security engines, which cannot tell a test file from a shipped module,
-# need the carve-out. `tests/**` is the whole directory because the rule is
-# a property of the file's role, not of any particular assertion.
+# The exclusion is for that one engine, not a global `exclude_paths` entry: the tests stay in Codacy's
+# duplication and complexity metrics and under Bandit, Pylint, Prospector and Lizard. The name is `opengrep`
+# because that is the engine Codacy runs (`semgrep` is not one of its engine names, and an entry under an
+# unknown name excludes nothing). The project's own semgrep gate scans `arena/` (`security-scan.yml`), so
+# nothing that gates a merge stops looking at the tests because of this.
+#
+# This file cannot switch a single rule off for a path. If that rule is disabled for the repository in
+# Codacy's settings, remove this block.
 engines:
-  bandit:
-    exclude_paths:
-      - "tests/**"
-  semgrep:
+  opengrep:
     exclude_paths:
       - "tests/**"
