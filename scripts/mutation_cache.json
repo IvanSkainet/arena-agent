@@ -389,16 +389,17 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "497db1a1428439083a8fd7084d7fcadc22e562f11535a9adf3883f11d9a61942",
-   "reason": "sweep run 47181846707 on 11aa4224: 295 killed, 11 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "9d88c140f5a872d76fdb970aa927f54335c7b3e1e2fa9a93892f3f5e64768a8d",
+   "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
     "tests/test_mcp_client_output_bounds.py",
-    "tests/test_mcp_client_parity_v4_169_39.py"
+    "tests/test_mcp_client_parity_v4_169_39.py",
+    "tests/test_mcp_orphan_identity_denied.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 306
+   "total": 325
   },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",

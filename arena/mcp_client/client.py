@@ -25,6 +25,7 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -71,6 +72,11 @@ def _command_allowed(command: str) -> bool:
     return base in ALLOWED_COMMANDS or re.fullmatch(r"python\d+(?:\.\d+)?", base) is not None
 
 _PROTOCOL_VERSION = "2025-03-26"
+
+
+def _valid_process_time(value: float) -> bool:
+    """A creation timestamp must be finite and positive to verify identity."""
+    return math.isfinite(value) and value > 0
 
 
 def _now() -> float:
@@ -363,6 +369,84 @@ class McpClientManager:
         except Exception:
             pass
 
+    @staticmethod
+    def _remove_pidfile(path: Path) -> None:
+        try:
+            path.unlink()
+        except Exception:
+            pass
+
+    def _read_reaper_record(self, path: Path) -> dict[str, Any] | None:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            self._remove_pidfile(path)
+            return None
+        if not isinstance(record, dict) or not isinstance(record.get("pid"), int):
+            self._remove_pidfile(path)
+            return None
+        return record
+
+    @staticmethod
+    def _bridge_owner_state(bridge_pid: Any, psutil: Any) -> bool | None:
+        if bridge_pid == os.getpid():
+            return True
+        try:
+            return bool(psutil.pid_exists(int(bridge_pid)))
+        except Exception:
+            return None
+
+    @staticmethod
+    def _recorded_process_matches(proc: Any, started: Any) -> bool | None:
+        try:
+            recorded_time = float(started)
+            actual_time = proc.create_time()
+            if not (_valid_process_time(recorded_time) and _valid_process_time(actual_time)):
+                return None
+            return abs(actual_time - recorded_time) <= 86400
+        except Exception:
+            return None
+
+    @staticmethod
+    def _terminate_orphan(proc: Any) -> bool:
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            return True
+        except Exception:
+            return False
+
+    def _reap_pidfile(self, path: Path, psutil: Any) -> tuple[int | None, int | None]:
+        """Return (reaped_pid, skipped_pid) for one tracked process."""
+        record = self._read_reaper_record(path)
+        if record is None:
+            return None, None
+        child_pid = record["pid"]
+        name = record.get("name") or path.stem
+        try:
+            proc = psutil.Process(child_pid)
+        except psutil.NoSuchProcess:
+            self._clear_pidfile(name)  # child already gone -> stale marker
+            return None, None
+        except Exception:
+            return None, child_pid
+        owner = self._bridge_owner_state(record.get("bridge_pid"), psutil)
+        if owner is True:
+            return None, None
+        if owner is None:
+            return None, child_pid
+        identity = self._recorded_process_matches(proc, record.get("started") or 0)
+        if identity is None:
+            return None, child_pid
+        if not identity:
+            self._clear_pidfile(name)
+            return None, child_pid
+        self._clear_pidfile(name)
+        return (child_pid, None) if self._terminate_orphan(proc) else (None, child_pid)
+
     def reap_orphans(self) -> dict[str, Any]:
         """Terminate stdio MCP servers spawned by a now-dead bridge.
 
@@ -376,61 +460,12 @@ class McpClientManager:
 
         reaped: list[int] = []
         skipped: list[int] = []
-        me = os.getpid()
-        for pf in self._pid_files():
-            try:
-                rec = json.loads(pf.read_text(encoding="utf-8"))
-            except Exception:
-                try:
-                    pf.unlink()
-                except Exception:
-                    pass
-                continue
-            child_pid = rec.get("pid")
-            bridge_pid = rec.get("bridge_pid")
-            started = rec.get("started") or 0
-            name = rec.get("name") or pf.stem
-            if not isinstance(child_pid, int):
-                try:
-                    pf.unlink()
-                except Exception:
-                    pass
-                continue
-            try:
-                proc = psutil.Process(child_pid)
-            except psutil.NoSuchProcess:
-                self._clear_pidfile(name)  # child already gone -> stale marker
-                continue
-            except Exception:
-                skipped.append(child_pid)
-                continue
-            # Leave servers owned by a still-running bridge (ours or another).
-            if bridge_pid == me:
-                continue
-            try:
-                if psutil.pid_exists(int(bridge_pid)):
-                    continue  # another live bridge owns this server
-            except Exception:
-                pass
-            # PID-reuse guard: only reap if the live proc was created around
-            # the recorded spawn time (within a generous window).
-            try:
-                if abs(proc.create_time() - float(started)) > 86400:
-                    skipped.append(child_pid)
-                    self._clear_pidfile(name)
-                    continue
-            except Exception:
-                pass
-            try:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except Exception:
-                    proc.kill()
-                reaped.append(child_pid)
-            except Exception:
-                skipped.append(child_pid)
-            self._clear_pidfile(name)
+        for path in self._pid_files():
+            reaped_pid, skipped_pid = self._reap_pidfile(path, psutil)
+            if reaped_pid is not None:
+                reaped.append(reaped_pid)
+            if skipped_pid is not None:
+                skipped.append(skipped_pid)
         return {"ok": True, "reaped": reaped, "skipped": skipped}
 
     def _load_config(self) -> dict[str, Any]:
