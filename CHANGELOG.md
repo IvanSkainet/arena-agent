@@ -26,7 +26,9 @@
     recorded baseline of 0. Four were real and are fixed: methods of a
     `Protocol` whose body was only a docstring, declared to return a value
     (`arena/desktop/input_sequence.py`, `wait.py`, `wait_looks.py`,
-    `arena/mcp/sse_transport.py`). No behaviour changes. The other ten are
+    `arena/mcp/sse_transport.py`). They end in `raise NotImplementedError`
+    now. No behaviour changes: nothing calls the body of a `Protocol`
+    method. The other ten are
     imports of `PIL`, `cv2` and `numpy`, optional packages that the CI
     environment does not install; the baseline records them per file and
     per rule, and a new error anywhere else is red.

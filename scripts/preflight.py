@@ -69,8 +69,7 @@ CHECKS: list[Check] = [
           needs="pyrefly",
           why="pyrefly/vulture debt must not grow; a missing analyzer must not count as zero"),
     Check("pyright ratchet", [PY, "scripts/pyright_ratchet.py"],
-          why="Pyright errors in arena/ must not grow; a missing Pyright is a failure "
-              "(install: npm ci --no-audit --no-fund --ignore-scripts)"),
+          why="Pyright errors in arena/ must not grow; no Pyright is a failure (npm ci --ignore-scripts)"),
     Check("mutation cache", [PY, "scripts/mutation_cache.py", "--check"],
           needs="mutmut",
           why="mutmut's version is part of the cache key; stale gated files must fail before CI"),

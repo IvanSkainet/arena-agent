@@ -44,7 +44,7 @@ class Stream(Protocol):
 
     def publish(self, answer: dict[str, Any]) -> bool:
         """Queue the answer for the reader, or say the reader is gone."""
-        ...
+        raise NotImplementedError
 
     def release(self) -> None:
         """Give a place back."""

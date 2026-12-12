@@ -17,13 +17,15 @@
 #      -> test_ci_installs_pyright_before_the_ratchet.
 #   6. the `pytest.importorskip("yaml")` line is put back in one test file
 #      -> test_no_test_skips_itself_when_pyyaml_is_missing.
+#   7. a diagnostic that is not an object is passed over
+#      -> test_a_report_that_cannot_be_read_is_a_failure.
+#   8. the PATH is searched before node_modules/.bin
+#      -> test_the_pinned_pyright_is_used_before_one_on_path.
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -66,10 +68,10 @@ def _report(errors: list[dict[str, Any]], files: int = 774, **summary: int) -> s
     })
 
 
-def _runner(stdout: str, returncode: int = 0, stderr: str = "", seen: list[list[str]] | None = None):
-    def run(argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+def _runner(stdout: str, returncode: int = 0, stderr: str = "", seen: list[Any] | None = None):
+    def run(argv: list[str], **kwargs: Any) -> SimpleNamespace:
         if seen is not None:
-            seen.append(argv)
+            seen.extend([argv, kwargs])
         return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
     return run
 
@@ -98,24 +100,30 @@ def test_a_missing_pyright_is_a_failure(tmp_path: Path, capsys: pytest.CaptureFi
     assert "FAIL-CLOSED" in err and "npm ci" in err
 
 
-def test_the_real_script_fails_when_pyright_is_nowhere(tmp_path: Path) -> None:
-    """Run the file itself in a tree with no node_modules and an empty PATH."""
+def test_the_real_script_fails_when_pyright_is_nowhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Load a copy of the file in a tree with no node_modules, with a PATH that has nothing."""
     work = tmp_path / "repo"
     (work / "scripts").mkdir(parents=True)
     (work / "arena").mkdir()
-    (work / "scripts" / SCRIPT.name).write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    copy = work / "scripts" / SCRIPT.name
+    copy.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
     _baseline(work / "scripts", {})
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    spec = importlib.util.spec_from_file_location("pyright_ratchet_copy", copy)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.ROOT == work
 
-    proc = subprocess.run(
-        [sys.executable, str(work / "scripts" / SCRIPT.name)],
-        capture_output=True, text=True, timeout=60, check=False,
-        env={"PATH": str(tmp_path / "empty"), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
-    )
+    code = module.main([])
 
-    assert proc.returncode == 2, proc.stdout + proc.stderr
-    assert "FAIL-CLOSED" in proc.stderr
-    assert "SKIP" not in proc.stdout + proc.stderr
-    assert "OK" not in proc.stdout
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "FAIL-CLOSED" in captured.err
+    assert "SKIP" not in captured.out + captured.err
+    assert "OK" not in captured.out
 
 
 @pytest.mark.parametrize("stdout", [
@@ -126,9 +134,29 @@ def test_the_real_script_fails_when_pyright_is_nowhere(tmp_path: Path) -> None:
     json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": 0}}),
     json.dumps({"version": "1.1.414", "generalDiagnostics": None, "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
     json.dumps({"version": "1.1.414", "generalDiagnostics": {}, "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [None], "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": ["x"], "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
 ])
 def test_a_report_that_cannot_be_read_is_a_failure(tmp_path: Path, stdout: str) -> None:
     assert _gate(tmp_path, stdout, {}) == 2
+
+
+@pytest.mark.parametrize("broken", [
+    {"range": None},
+    {"range": {"start": {}}},
+    {"range": {"start": {"line": "one"}}},
+    {"file": None, "range": {"start": {"line": 1}}, "drop": "file"},
+])
+def test_an_error_without_a_file_or_a_line_is_a_failure(
+    tmp_path: Path, broken: dict[str, Any], capsys: pytest.CaptureFixture[str],
+) -> None:
+    """It used to end in a traceback and exit 1, which is the code for "something grew"."""
+    item = _error("arena/a.py", "reportCallIssue")
+    item.update(broken)
+    if item.pop("drop", None):
+        del item["file"]
+    assert _gate(tmp_path, _report([item]), {"arena/a.py": {"reportCallIssue": 1}}, returncode=1) == 2
+    assert "FAIL-CLOSED" in capsys.readouterr().err
 
 
 def test_a_report_about_no_files_is_a_failure(tmp_path: Path) -> None:
@@ -148,7 +176,7 @@ def test_a_pyright_that_crashes_is_a_failure(tmp_path: Path, returncode: int) ->
 
 def test_a_pyright_that_does_not_finish_is_a_failure(tmp_path: Path) -> None:
     def run(argv: list[str], **_kwargs: Any) -> SimpleNamespace:
-        raise subprocess.TimeoutExpired(argv, 300)
+        raise ratchet.subprocess.TimeoutExpired(argv, 300)
 
     code = ratchet.main([], which=lambda _name: FOUND, run=run, baseline_path=_baseline(tmp_path, {}))
     assert code == 2
@@ -157,6 +185,14 @@ def test_a_pyright_that_does_not_finish_is_a_failure(tmp_path: Path) -> None:
 def test_a_pyright_that_cannot_start_is_a_failure(tmp_path: Path) -> None:
     def run(_argv: list[str], **_kwargs: Any) -> SimpleNamespace:
         raise PermissionError("not executable")
+
+    code = ratchet.main([], which=lambda _name: FOUND, run=run, baseline_path=_baseline(tmp_path, {}))
+    assert code == 2
+
+
+def test_output_that_is_not_utf8_is_a_failure(tmp_path: Path) -> None:
+    def run(_argv: list[str], **_kwargs: Any) -> SimpleNamespace:
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
     code = ratchet.main([], which=lambda _name: FOUND, run=run, baseline_path=_baseline(tmp_path, {}))
     assert code == 2
@@ -240,17 +276,40 @@ def test_write_baseline_writes_nothing_when_not_measured(tmp_path: Path) -> None
 
 
 def test_pyright_reads_the_packages_of_the_running_interpreter(tmp_path: Path) -> None:
-    seen: list[list[str]] = []
+    seen: list[Any] = []
     ratchet.main([], which=lambda _name: FOUND, run=_runner(_report([]), seen=seen),
                  baseline_path=_baseline(tmp_path, {}))
-    assert seen == [[FOUND, "--pythonpath", sys.executable, "--outputjson", "arena/"]]
+    assert seen[0] == [FOUND, "--pythonpath", sys.executable, "--outputjson", "arena/"]
 
 
-def test_the_pyright_of_npm_ci_is_found_when_path_has_none(tmp_path: Path) -> None:
+def test_the_report_is_read_as_utf8_whatever_the_locale(tmp_path: Path) -> None:
+    """Pyright writes UTF-8; a Windows console code page would misread a path or a message."""
+    seen: list[Any] = []
+    ratchet.main([], which=lambda _name: FOUND, run=_runner(_report([]), seen=seen),
+                 baseline_path=_baseline(tmp_path, {}))
+    assert seen[1]["encoding"] == "utf-8"
+    assert seen[1]["text"] is True
+
+
+def test_the_pinned_pyright_is_used_before_one_on_path(tmp_path: Path) -> None:
     local = str(tmp_path / "node_modules" / ".bin" / "pyright")
-    assert ratchet.find_pyright(lambda name: name if name == local else None, tmp_path) == local
-    assert ratchet.find_pyright(lambda name: "/usr/bin/pyright" if name == "pyright" else None, tmp_path) == "/usr/bin/pyright"
-    assert ratchet.find_pyright(lambda _name: None, tmp_path) is None
+    both = {local: local, "pyright": "/usr/bin/pyright"}
+    assert ratchet.find_pyright(both.get, tmp_path, "pyright") == local
+    assert ratchet.find_pyright({"pyright": "/usr/bin/pyright"}.get, tmp_path, "pyright") == "/usr/bin/pyright"
+    assert ratchet.find_pyright({}.get, tmp_path, "pyright") is None
+
+
+def test_on_windows_the_cmd_launcher_is_the_one_asked_for(tmp_path: Path) -> None:
+    """Ask for `pyright.cmd`: the `pyright` beside it is a shell script CreateProcess cannot start."""
+    asked: list[str] = []
+
+    def which(name: str) -> str | None:
+        asked.append(name)
+        return None
+
+    ratchet.find_pyright(which, tmp_path, "pyright.cmd")
+    assert asked == [str(tmp_path / "node_modules" / ".bin" / "pyright.cmd"), "pyright"]
+    assert ratchet.LOCAL_LAUNCHER == ("pyright.cmd" if sys.platform == "win32" else "pyright")
 
 
 # ------------------------------------------------------------------ wiring
@@ -280,7 +339,7 @@ def test_ci_installs_pyright_before_the_ratchet() -> None:
     assert "pyright --version" in runs[install], "the log must show which Pyright ran"
     assert any("setup-node" in str(step.get("uses", "")) for step in job["steps"][:install])
     endpoints = str(job["steps"][0]["with"]["allowed-endpoints"]).split()
-    assert "registry.npmjs.org:443" in endpoints, "egress is blocked: npm ci cannot reach the registry"
+    assert endpoints.count("registry.npmjs.org:443") == 1, "egress is blocked: npm ci cannot reach the registry"
 
 
 def test_the_ratchet_step_cannot_be_allowed_to_fail() -> None:
@@ -291,7 +350,7 @@ def test_the_ratchet_step_cannot_be_allowed_to_fail() -> None:
 
 
 def test_no_test_skips_itself_when_pyyaml_is_missing() -> None:
-    """PyYAML is pinned in requirements-ci.in; AGENTS.md forbids importorskip for it."""
+    """Refuse importorskip for PyYAML, which requirements-ci.in pins and AGENTS.md names."""
     pattern = re.compile(r"""importorskip\(\s*["']yaml["']""")
     offenders = sorted(
         path.name for path in (REPO / "tests").rglob("test_*.py")

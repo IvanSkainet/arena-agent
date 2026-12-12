@@ -207,7 +207,7 @@
    "total": 69
   },
   "arena/desktop/wait.py": {
-   "fingerprint": "00829236429655c41bb18f3b6e822264a1e2bf6ca134441cebb8f6ca1f074b22",
+   "fingerprint": "eda052bb103103ed26454188c8f5f1100e83e294c63f66e306dbf955bb889254",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
@@ -227,7 +227,7 @@
    "total": 30
   },
   "arena/desktop/wait_looks.py": {
-   "fingerprint": "9bc7d9cc1c62944e6c13562df9de5e9a3c410c972af5b428c98fd99988348c9c",
+   "fingerprint": "8a3951965839027acbc99b3e9a756c3e11e8c5aba1bda892673892af408c5f0a",
    "reason": "fresh run",
    "survived": 0,
    "tests": [

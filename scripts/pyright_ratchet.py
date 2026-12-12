@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Pyright typing ratchet: what Pyright reports in arena/ must not grow."""
 # Pyright is pinned in package.json and installed by
-# `npm ci --no-audit --no-fund --ignore-scripts` (node_modules/.bin/pyright);
-# one found on PATH is used first.
+# `npm ci --no-audit --no-fund --ignore-scripts` (node_modules/.bin/pyright).
+# That one is used; one found on PATH is used only when it is absent, and
+# the version that ran is printed either way.
 #
 # The gate fails closed (#409). Until v4.173.0 a missing Pyright printed
 # `SKIP: pyright not installed on PATH`, counted as zero errors, and the step
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -38,6 +40,10 @@ BASELINE = ROOT / "scripts" / "pyright_baseline.json"
 TARGET = "arena/"
 TIMEOUT_S = 300
 NO_RULE = "(no rule)"
+# npm writes three launchers into node_modules/.bin. On Windows only the
+# `.cmd` one can be started by CreateProcess; the one without an extension is
+# a shell script.
+LOCAL_LAUNCHER = "pyright.cmd" if os.name == "nt" else "pyright"
 INSTALL_HINT = "install it with `npm ci --no-audit --no-fund --ignore-scripts` in the repository root"
 
 Counts = dict[str, dict[str, int]]
@@ -47,9 +53,11 @@ class CannotMeasure(Exception):
     """Pyright did not give a report that can be counted."""
 
 
-def find_pyright(which: Callable[[str], str | None] = shutil.which, root: Path = ROOT) -> str | None:
-    """Return the Pyright to run: the one on PATH, else the one `npm ci` installed."""
-    return which("pyright") or which(str(root / "node_modules" / ".bin" / "pyright"))
+def find_pyright(
+    which: Callable[[str], str | None] = shutil.which, root: Path = ROOT, launcher: str = LOCAL_LAUNCHER,
+) -> str | None:
+    """Return the Pyright to run: the pinned one `npm ci` installed, else one on PATH."""
+    return which(str(root / "node_modules" / ".bin" / launcher)) or which("pyright")
 
 
 def total(counts: Counts) -> int:
@@ -67,15 +75,20 @@ def _relative(file: str, root: Path) -> str:
 
 
 def _is_error(item: Any) -> bool:
-    """Say whether a diagnostic of the report is an error."""
-    return isinstance(item, dict) and item.get("severity") == "error"
+    """Say whether a diagnostic of the report is an error; one that is not an object is not a report."""
+    if not isinstance(item, dict):
+        raise CannotMeasure(f"the report has a diagnostic that is not an object ({item!r:.80})")
+    return item.get("severity") == "error"
 
 
 def _describe(item: dict[str, Any], root: Path) -> tuple[str, str, str]:
     """Return the file, the rule and a printable line of one diagnostic."""
-    file = _relative(str(item.get("file", "")), root)
+    try:
+        file = _relative(str(item["file"]), root)
+        row = int(item["range"]["start"]["line"]) + 1
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CannotMeasure(f"an error of the report has no file or line ({exc!r})") from exc
     rule = str(item.get("rule") or NO_RULE)
-    row = int(item.get("range", {}).get("start", {}).get("line", -1)) + 1
     first_line = str(item.get("message", "")).partition("\n")[0]
     return file, rule, f"{file}:{row}: {rule}: {first_line}"
 
@@ -145,12 +158,14 @@ def _start(pyright: str, run: Callable[..., Any], root: Path) -> Any:
     try:
         return run(
             [pyright, "--pythonpath", sys.executable, "--outputjson", TARGET],
-            cwd=str(root), capture_output=True, text=True, timeout=TIMEOUT_S, check=False,
+            cwd=str(root), capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S, check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise CannotMeasure(f"Pyright did not finish in {TIMEOUT_S} s") from exc
     except OSError as exc:
         raise CannotMeasure(f"Pyright could not be started ({exc!r})") from exc
+    except UnicodeDecodeError as exc:
+        raise CannotMeasure(f"Pyright's output is not UTF-8 ({exc!r})") from exc
 
 
 def measure(
@@ -191,7 +206,7 @@ def compare(current: Counts, baseline: Counts, lines: list[str], version: str) -
     if grown:
         _print_growth(grown, lines, f"PYRIGHT TYPING DEBT GREW (Pyright {version}; {counted}):")
         return 1
-    print(f"OK: Pyright {version} reports {total(current)} errors in arena/ (baseline {total(baseline)}); nothing grew.")
+    print(f"OK: Pyright {version} reports {counted} in arena/; nothing grew.")
     if total(current) < total(baseline):
         print("The baseline allows more: lock the lower count with --write-baseline.")
     return 0

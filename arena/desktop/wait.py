@@ -88,7 +88,7 @@ class Looker(Protocol):
 
     def __call__(self) -> Awaitable[Look]:
         """Look once."""
-        ...
+        raise NotImplementedError
 
 
 def _edge(region: Mapping[str, Any], name: str) -> int:
