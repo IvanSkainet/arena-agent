@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from arena.observability.audit_enhanced import digest
-from arena.observability.audit_window import window
+from arena.observability.audit_enhanced import digest, export_audit
+from arena.observability.audit_window import last_lines, window
 
 _UTC = datetime.timezone.utc
 
@@ -72,3 +72,17 @@ def test_the_window_begins_at_its_first_moment_and_a_call_that_began_before_it_i
     # The start record is older than the window, so it is not counted, and it does not hide the completion.
     assert [event["type"] for event in events] == ["exec_start", "mcp_tool_call"]
     assert passed_over == 1
+
+
+def test_the_last_lines_are_read_from_the_end_and_a_file_that_cannot_be_read_has_none(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    assert last_lines(path, 2) == []
+    path.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    assert last_lines(path, 2) == ["two\n", "three\n"]
+
+    # A directory under the name of the log: opening it fails, and the two summaries answer as for no events.
+    path.unlink()
+    path.mkdir()
+    assert last_lines(path, 2) == []
+    assert (digest(path, minutes=60)["total"], digest(path, minutes=60)["skipped_lines"]) == (0, 0)
+    assert export_audit(path, lines=2)["events"] == []

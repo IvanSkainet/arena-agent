@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from arena.observability.audit_window import window
+from arena.observability.audit_window import last_lines, window
 
 # ---------------------------------------------------------------------------
 # Action classification
@@ -150,15 +150,6 @@ def enrich_event(event: dict[str, Any]) -> dict[str, Any]:
 # Digest: summarise recent audit events
 # ---------------------------------------------------------------------------
 
-def _last_lines(audit_path: Path, count: int) -> list[str]:
-    """Return the last `count` lines of the audit file, or none when it cannot be read."""
-    try:
-        with audit_path.open("r", encoding="utf-8", errors="replace") as f:
-            return list(collections.deque(f, maxlen=count))
-    except Exception:
-        return []
-
-
 def digest(
     audit_path: Path,
     *,
@@ -185,7 +176,7 @@ def digest(
             "external_count": 0, "recent_high_risk": [], "skipped_lines": 0,
         }
 
-    events, passed_over = window(_last_lines(audit_path, max(100, limit)), cutoff)
+    events, passed_over = window(last_lines(audit_path, max(100, limit)), cutoff)
     for event in events:
         ts = event.get("ts", "")
         total += 1
@@ -233,13 +224,7 @@ def export_audit(
 
     ``format`` is ``json`` or ``markdown``.
     """
-    raw_lines: list[str] = []
-    if audit_path.exists():
-        try:
-            with audit_path.open("r", encoding="utf-8", errors="replace") as f:
-                raw_lines = list(collections.deque(f, maxlen=max(1, lines)))
-        except Exception:
-            pass
+    raw_lines = last_lines(audit_path, max(1, lines))
 
     events: list[dict[str, Any]] = []
     for line in raw_lines:
