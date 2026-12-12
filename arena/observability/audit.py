@@ -66,7 +66,9 @@ def sanitize_audit_event(event: dict[str, Any]) -> dict[str, Any]:
             continue
         if key == "cmd" and isinstance(value, str):
             out["cmd_len"] = len(value)
-            out["cmd_sha256"] = hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+            # `surrogatepass`: half a surrogate pair is hashed as its own three bytes. With `replace` it was
+            # hashed as `?`, and the log, which keeps the two apart, gave them one fingerprint.
+            out["cmd_sha256"] = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
             # v4.44.0: scrub embedded credentials from the
             # command string before truncation. Pre-v4.44.0 an
             # audit event capturing e.g. ``curl -H "Authorization:

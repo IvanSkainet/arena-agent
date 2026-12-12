@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -39,11 +39,6 @@ def _dated(line: str) -> tuple[datetime, dict[str, Any]] | None:
     return None if moment is None else (moment, event)
 
 
-def lines_passed_over(lines: Iterable[str]) -> int:
-    """Count the lines that hold text and that a summary cannot count: not an event, or an event with no time."""
-    return sum(1 for line in lines if line.strip() and _dated(line) is None)
-
-
 def _already_counted(event: dict[str, Any], seen_calls: set[str]) -> bool:
     """Whether this event is the second record of a tool call whose first one was counted."""
     # An MCP tool call leaves a start record and a completion record with one `call_id`; it is one action.
@@ -56,12 +51,17 @@ def _already_counted(event: dict[str, Any], seen_calls: set[str]) -> bool:
     return False
 
 
-def events_to_count(lines: Iterable[str], since: datetime) -> Iterator[dict[str, Any]]:
-    """Yield the events that are not older than `since` (a time with an offset), a tool call once."""
+def window(lines: Iterable[str], since: datetime) -> tuple[list[dict[str, Any]], int]:
+    """Return the events to count and the number of lines passed over, from one reading of each line."""
+    # The events are those not older than `since` (a time with an offset), a tool call once. A line is passed
+    # over when it holds text that a summary cannot count: not an event, or an event with no time.
+    events: list[dict[str, Any]] = []
+    passed_over = 0
     seen_calls: set[str] = set()
     for line in lines:
         dated = _dated(line)
-        if dated is None or dated[0] < since:
-            continue
-        if not _already_counted(dated[1], seen_calls):
-            yield dated[1]
+        if dated is None:
+            passed_over += bool(line.strip())
+        elif dated[0] >= since and not _already_counted(dated[1], seen_calls):
+            events.append(dated[1])
+    return events, passed_over

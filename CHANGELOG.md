@@ -97,7 +97,9 @@
     A bridge killed in the middle of a command keeps the start record.
     Recording is best-effort: a record that cannot be written (a full
     disk, a log that cannot be opened) is skipped and the call still
-    runs.
+    runs. A call whose `call_id` cannot be made (the system gives no
+    random bytes) runs with neither record, and the bridge's own log
+    gets a warning.
 - `ok` is `false` for an error result, and for an answer in which the
     tool itself says so: `ok: false`, a non-zero exit code or a timeout.
     The text of a tool that hands back somebody else's text (a file, a
@@ -145,15 +147,24 @@
     when the bridge makes it.
 - In a list of words (the command line that `mcp.add`, `skill.run` or
     `code.run` is given) the value of a flag that names a credential is
-    recorded as `<redacted>`: `--password X`, `--api-key=X`. A
+    recorded as `<redacted>`: `--password X`, `--api-key=X`. A flag
+    names a credential when its name is a credential key (the next
+    entry): `--token`, `--db-pass`, `--client-secret`. A flag under
+    another name (`-p`, `--key`, `--pin`) is not recognised, and its
+    value is recorded. A
     credential inside the text of a command (`cmd`) is redacted only
     when it has a known shape, as in every other audit event.
 - Values under credential keys, header values and `env` values are
     recorded as `<redacted>`; `headers` or `env` that is not an object
-    (a list of pairs, a text) is redacted whole. For the arguments of a tool call the
-    credential keys include `passwd`, `pwd`, `jwt`, `access_key`,
-    `ssh_key`, `signing_key` and `encryption_key`, which the shared list
-    does not have.
+    (a list of pairs, a text) is redacted whole. A credential key is a
+    name that contains `token`, `secret`, `password`, `passphrase`,
+    `credential`, `api_key`, `private_key`, `cookie`, `auth` (but not
+    `author`) or `authorization`, with or without separators and in any
+    case. For the arguments of a tool call the
+    credential keys also include `passwd`, `pwd`, `passcode`, `jwt`,
+    `access_key`, `ssh_key`, `signing_key` and `encryption_key`, and
+    `pass` when it is a word by itself (`pass`, `db_pass`, `userPass`;
+    not `bypass` or `passed`), which the shared list does not have.
 - `audit.digest` counts a tool call once (a command run through
     `/v1/exec` is still two events, `exec_start` and `exec_done`, as
     before), and no longer fails on a line
@@ -176,7 +187,11 @@
 - A text that UTF-8 cannot encode (a lone surrogate, which JSON can
     carry) no longer makes the audit log drop the event, for any event
     type: it is written as its `\uXXXX` escape, and sent to a webhook
-    the same way.
+    and by `GET /v1/audit/stream` the same way. `cmd_sha256` of a
+    command with such a text is of its bytes with the surrogate kept
+    (`surrogatepass`), so it differs from the fingerprint of the same
+    command with a `?` in that place; the fingerprint of a command
+    that UTF-8 can encode is what it was.
 - Expect the log to grow by about 460 bytes for each tool call.
 
 ## v4.172.0 — 2026-12-01

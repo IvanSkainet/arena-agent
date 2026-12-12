@@ -279,3 +279,43 @@ def test_stream_max_duration_is_clamped_to_ceiling():
         "streaming ceiling should stay bounded; if you raise it, "
         "add a follow-up test that a hostile query can't exceed it"
     )
+
+
+def test_stream_sends_an_event_that_holds_half_a_surrogate_pair():
+    """The audit file keeps such an event since #764; the stream ended at it with ``UnicodeEncodeError``."""
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from arena.observability.audit import write_audit_event
+
+    def _write(path: Path, cmd: str) -> None:
+        write_audit_event({"type": "exec_start", "cmd": cmd, "name": "Иван"}, audit_path=path, app_dir=path.parent,
+                          utc_now_fn=lambda: "2026-07-16T10:00:01Z")
+
+    async def _run():
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "audit.jsonl"
+            _write(path, "echo \ud83d")
+            _write(path, "echo after")
+            app, _ctx = _build_stream_only_app(path)
+            async with TestClient(TestServer(app)) as client:
+                history = await (await client.get("/v1/audit/stream?lines=100")).read()
+                stream_task = asyncio.create_task(client.get("/v1/audit/stream?lines=0&follow=1&max_duration=3"))
+                await asyncio.sleep(0.6)
+                _write(path, "echo live \ud83d")
+                _write(path, "echo live after")
+                followed = await (await stream_task).read()
+        return history, followed
+
+    history, followed = asyncio.run(_run())
+
+    for body, commands, reason in (
+        (history, ["echo \ud83d", "echo after"], "history_only"),
+        (followed, ["echo live \ud83d", "echo live after"], "max_duration"),
+    ):
+        events = _parse_ndjson(body)
+        assert [event["type"] for event in events] == ["meta", "exec_start", "exec_start", "exit"]
+        assert [event["cmd"] for event in events[1:-1]] == commands
+        assert events[-1] == {"type": "exit", "reason": reason, "emitted": 2, "skipped": 0}
+        # Only what UTF-8 cannot encode is escaped: other text is sent as it is.
+        assert "Иван".encode() in body
+        assert b"\\ud83d" in body

@@ -202,6 +202,32 @@ def test_the_value_of_a_credential_flag_in_a_command_line_is_redacted():
     ]
 
 
+@pytest.mark.parametrize("flag", [
+    "--pass", "-pass", "--PASS", "--db-pass", "--smtp_pass", "--pass-phrase", "--passcode",
+])
+def test_a_flag_spelled_pass_names_a_credential(flag):
+    recorded = sanitize_tool_arguments({"name": "s", "args": [flag, "hunter2", f"{flag}=hunter2", "kept"]})
+
+    assert recorded["args"] == [flag, "<redacted>", f"{flag}=<redacted>", "kept"]
+
+
+@pytest.mark.parametrize("key", ["pass", "Pass", "db_pass", "smtp-pass", "userPass", "passcode"])
+def test_an_argument_named_pass_is_a_credential(key):
+    assert sanitize_tool_arguments({key: "hunter2"}) == {key: "<redacted>"}
+
+
+@pytest.mark.parametrize("key", [
+    "bypass", "passthrough", "passes", "passed", "compass", "passive", "passenger", "passport_country", "PASSED",
+    "password_hint_shown", "pass_through",
+])
+def test_a_word_that_only_holds_pass_is_judged_by_the_rest_of_it(key):
+    # `password_hint_shown` is redacted, by `password`, and `pass_through` because `pass` stands alone in it;
+    # the others are not credentials.
+    expected = "<redacted>" if key in {"password_hint_shown", "pass_through"} else "value"
+    assert sanitize_tool_arguments({key: "value"}) == {key: expected}
+    assert sanitize_tool_arguments({"args": [f"--{key}", "value"]})["args"] == [f"--{key}", expected]
+
+
 def test_forwarded_arguments_are_charged_to_the_node_budget():
     steps = [{"arguments": {f"k{index}": "v" for index in range(100)}} for _ in range(5)]
 

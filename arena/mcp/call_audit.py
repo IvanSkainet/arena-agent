@@ -45,8 +45,12 @@ _CREDENTIAL_MAPPINGS = frozenset({"headers", "env"})
 # `session` is not one of them: in this bridge it is the name of a browser session (`browser.open`).
 _SENSITIVE_KEY_MARKERS = (
     "cookie", "auth", "token", "secret", "password", "apikey", "credential",
-    "passwd", "pwd", "jwt", "accesskey", "sshkey", "signingkey", "encryptionkey",
+    "passwd", "pwd", "jwt", "accesskey", "sshkey", "signingkey", "encryptionkey", "passcode",
 )
+# `pass` is a credential when it is a word of the key by itself (`--pass`, `db_pass`, `userPass`), not when it
+# is part of one (`bypass`, `passthrough`, `passed`). `pass_through` is taken for one: a value recorded as
+# redacted that was no secret costs the reader one value, the other mistake costs a password.
+_KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _AUTHORIZATION_WORD = re.compile(r"authori[sz](?:e|ation|ing)")
 # A tool answers in one of two ways. Most write their answer themselves, as a JSON object (`code.run`,
 # `net.http`, `exec.exec`): its top-level `ok`, `exit`/`exit_code` and `timed_out` are the tool's own
@@ -99,9 +103,13 @@ def _sensitive_argument_key(key: str) -> bool:
     normalized = _normalized_key(key)
     if any(is_sensitive_key(form) for form in (key, normalized)):
         return True
-    if _AUTHORIZATION_WORD.search(normalized):
+    if _AUTHORIZATION_WORD.search(normalized) or _has_the_word_pass(key):
         return True
     return any(marker in normalized.replace("author", "") for marker in _SENSITIVE_KEY_MARKERS)
+
+
+def _has_the_word_pass(key: Any) -> bool:
+    return any(word.casefold() == "pass" for word in _KEY_WORD.findall(str(key)))
 
 
 def _omitted(value: Any) -> str:
@@ -398,15 +406,23 @@ class ToolCallAudit:
         """Write the start record; a call that never returns is then still in the log."""
         self._context = context
         self._nested: tuple[Any, dict[str, Any]] | None = None
-        self._name = str(name)
+        self._name = ""
         self._started = time.monotonic()
-        self._base: dict[str, Any] = {
-            "call_id": secrets.token_hex(8),
-            "tool": _bounded_string(self._name, _MAX_NAME),
-            "transport": context.transport,
-            "request_id": bounded_request_id(context.request_id),
-        }
         self._lifted: dict[str, Any] = {}
+        # What both records carry. It stays None when it cannot be made (the system gave no random bytes for
+        # the id): the call then runs with no record of its own, because two records without an id could not
+        # be told from another call's. A call made from inside it still inherits `metadata`.
+        self._base: dict[str, Any] | None = None
+        try:
+            self._name = str(name)
+            self._base = {
+                "call_id": secrets.token_hex(8),
+                "tool": _bounded_string(self._name, _MAX_NAME),
+                "transport": context.transport,
+                "request_id": bounded_request_id(context.request_id),
+            }
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            logger.warning("MCP tool call is not audited: its records could not be started (%s)", type(exc).__name__)
         self._emit("mcp_tool_call_start", partial(self._start_fields, args))
 
     @property
@@ -441,6 +457,8 @@ class ToolCallAudit:
 
     def _emit(self, event_type: str, fields: Callable[[], dict[str, Any]]) -> None:
         # The audit log must not be able to fail the call it describes: neither building a record nor writing it.
+        if self._base is None:
+            return
         try:
             self._context.audit({"type": event_type, **self._base, **fields()})
         except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught

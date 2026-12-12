@@ -7,6 +7,7 @@ import json
 import pytest
 
 from arena.observability.audit_enhanced import digest
+from arena.observability.audit_window import window
 
 _UTC = datetime.timezone.utc
 
@@ -55,3 +56,19 @@ def test_an_old_time_is_old_whatever_its_offset(tmp_path):
     result = _digest_of(tmp_path, _spellings(two_hours_ago))
 
     assert (result["total"], result["skipped_lines"]) == (0, 0)
+
+
+def test_the_window_begins_at_its_first_moment_and_a_call_that_began_before_it_is_counted():
+    since = datetime.datetime(2026, 12, 12, 12, 0, tzinfo=datetime.timezone.utc)
+    before = (since - datetime.timedelta(seconds=1)).isoformat()
+    lines = [json.dumps(event) for event in (
+        {"ts": before, "type": "mcp_tool_call_start", "call_id": "aaaaaaaaaaaaaaaa"},
+        {"ts": since.isoformat(), "type": "exec_start"},
+        {"ts": since.isoformat(), "type": "mcp_tool_call", "call_id": "aaaaaaaaaaaaaaaa"},
+    )]
+
+    events, passed_over = window([*lines, "", "torn {"], since)
+
+    # The start record is older than the window, so it is not counted, and it does not hide the completion.
+    assert [event["type"] for event in events] == ["exec_start", "mcp_tool_call"]
+    assert passed_over == 1

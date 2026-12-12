@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from arena.observability.audit_window import events_to_count, lines_passed_over
+from arena.observability.audit_window import window
 
 # ---------------------------------------------------------------------------
 # Action classification
@@ -150,6 +150,15 @@ def enrich_event(event: dict[str, Any]) -> dict[str, Any]:
 # Digest: summarise recent audit events
 # ---------------------------------------------------------------------------
 
+def _last_lines(audit_path: Path, count: int) -> list[str]:
+    """Return the last `count` lines of the audit file, or none when it cannot be read."""
+    try:
+        with audit_path.open("r", encoding="utf-8", errors="replace") as f:
+            return list(collections.deque(f, maxlen=count))
+    except Exception:
+        return []
+
+
 def digest(
     audit_path: Path,
     *,
@@ -176,15 +185,8 @@ def digest(
             "external_count": 0, "recent_high_risk": [], "skipped_lines": 0,
         }
 
-    # Read last N lines
-    lines: list[str] = []
-    try:
-        with audit_path.open("r", encoding="utf-8", errors="replace") as f:
-            lines = list(collections.deque(f, maxlen=max(100, limit)))
-    except Exception:
-        pass
-
-    for event in events_to_count(lines, cutoff):
+    events, passed_over = window(_last_lines(audit_path, max(100, limit)), cutoff)
+    for event in events:
         ts = event.get("ts", "")
         total += 1
         tool = str(event.get("tool") or event.get("type") or "")
@@ -213,7 +215,7 @@ def digest(
         "external_count": external_count,
         "recent_high_risk": recent_high[-20:],
         # Lines of the window that are not events, or are events without a time: the summary is short by them.
-        "skipped_lines": lines_passed_over(lines),
+        "skipped_lines": passed_over,
     }
 
 
