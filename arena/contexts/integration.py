@@ -131,7 +131,7 @@ class McpHandlerContext:
     require_auth: Callable[[web.Request], web.Response | None]
     record_request: Callable[..., None]
     cors_json_response: Callable[..., web.Response]
-    handle_rpc: Callable[[dict[str, Any]], dict[str, Any] | None]
+    handle_rpc: Callable[..., dict[str, Any] | None]
     log_error: Callable[..., None]
     executor: Executor
 

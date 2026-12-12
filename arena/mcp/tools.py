@@ -4,11 +4,17 @@ from __future__ import annotations
 import json
 import types as _types
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from arena.control import _agent_halt_block_for_tool
+from arena.mcp.call_audit import (
+    ToolCallAudit,
+    ToolCallAuditContext,
+    resolve_audit_metadata,
+)
 from arena.mcp.custom_tools import handle_custom_tool, tool_defs as custom_tool_defs
 from arena.mcp.tool_agentic import handle_agentic_tool
 from arena.mcp.tool_asr import handle_asr_tool
@@ -54,6 +60,8 @@ from arena.mcp.tool_ship import handle_ship_tool
 from arena.mcp.tool_utils import make_run_local, make_run_sd, text_content
 from arena.mcp.tool_watch import handle_watch_tool
 from arena.mcp.tool_workbench import handle_workbench_tool
+
+_AUDIT_REQUEST_ID_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -102,8 +110,8 @@ class McpToolRuntime:
     run_local: Callable[..., tuple[int, str, str]]
     run_sd: Callable[..., tuple[int, str, str]]
     text_content: Callable[[str], dict[str, Any]]
-    call_tool: Callable[[str, dict[str, Any]], dict[str, Any]]
-    handle_rpc: Callable[[dict[str, Any]], dict[str, Any] | None]
+    call_tool: Callable[..., dict[str, Any]]
+    handle_rpc: Callable[..., dict[str, Any] | None]
 
 
 # One concept, one meaning -- whatever the handler happens to call it.
@@ -137,8 +145,10 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
     ns = tool.split(".", 1)[0]
     # Only for namespaces that actually disagree with themselves; elsewhere a
     # "name" and a "project" could legitimately be two different things.
-    if ns not in {"code_project", "code_run", "code_session",
-                  "tool_foundry", "capability_gap", "mission"}:
+    if ns not in {
+        "code_project", "code_run", "code_session",
+        "tool_foundry", "capability_gap", "mission",
+    }:
         return args
     out = dict(args)
     for group in _ARG_SYNONYMS:
@@ -152,99 +162,135 @@ def _accept_synonyms(tool: str, args: dict) -> dict:
     return out
 
 
+def _refusal(text: str, audited: str | None = None) -> tuple[dict, str]:
+    """Return an error result of the dispatcher itself, and what the audit record says about it."""
+    return {"isError": True, "content": [{"type": "text", "text": text}]}, audited or text
+
+
 def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
     run_local = make_run_local(ctx.subprocess_kwargs, bin_dir=ctx.bin_dir)
     run_sd = make_run_sd(bin_dir=ctx.bin_dir, subprocess_kwargs=ctx.subprocess_kwargs)
+    audit_context: ContextVar[ToolCallAudit | None] = ContextVar("mcp_tool_audit_context", default=None)
     # Preserve historical module names for compatibility diagnostics/tests.
-    try:
-        run_local.__module__ = __name__
-        run_sd.__module__ = __name__
-        text_content.__module__ = __name__
-    except Exception:
-        pass
+    run_local.__module__ = __name__
+    run_sd.__module__ = __name__
+    text_content.__module__ = __name__
 
+    def _tool_handlers(name: str, args: dict) -> tuple[Callable[[], dict[str, Any] | None], ...]:
+        return (
+            # v4.96.0: agent-authored custom tools (self-extending
+            # environment). Resolved first; recursion goes back through
+            # this same call_tool (via the ctx, like scenarios) so the
+            # wrapped built-in call keeps its own policy/risk handling.
+            lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
+            lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
+            lambda: handle_fs_tool(name, args, ctx=ctx),
+            lambda: handle_fs_search_tool(name, args, ctx=ctx),
+            lambda: handle_fs_tree_diff_tool(name, args, ctx=ctx),
+            lambda: handle_memory_export_import_tool(name, args, ctx=ctx),
+            lambda: handle_git_tool(name, args, ctx=ctx),
+            lambda: handle_relay_tool(name, args, ctx=ctx),
+            lambda: handle_browser_tool(name, args, ctx=ctx, run_local=run_local, run_sd=run_sd),
+            lambda: handle_memory_tool(name, args, ctx=ctx, run_local=run_local),
+            lambda: handle_plan_tool(name, args, ctx=ctx),
+            lambda: handle_watch_tool(name, args, ctx=ctx),
+            lambda: handle_agentic_tool(name, args, ctx=ctx),
+            lambda: handle_desktop_input_tool(name, args, ctx=ctx),
+            lambda: handle_desktop_app_tool(name, args, ctx=ctx),
+            lambda: handle_desktop_tool(name, args, ctx=ctx),
+            lambda: handle_mobile_ext_tool(name, args, ctx=ctx),
+            lambda: handle_mobile_tool(name, args, ctx=ctx),
+            lambda: handle_emulator_tool(name, args, ctx=ctx),
+            lambda: handle_capability_gap_tool(name, args, ctx=ctx),
+            lambda: handle_net_tool(name, args, ctx=ctx, run_sd=run_sd),
+            lambda: handle_asr_tool(name, args, ctx=ctx),
+            lambda: handle_ocr_tool(name, args, ctx=ctx),
+            lambda: handle_document_tool(name, args, ctx=ctx),
+            lambda: handle_image_tool(name, args, ctx=ctx),
+            lambda: handle_mcp_ext_tool(name, args, ctx=ctx),
+            lambda: handle_code_tool(name, args, ctx=ctx),
+            lambda: handle_runtime_tool(name, args, ctx=ctx),
+            lambda: handle_code_project_tool(name, args, ctx=ctx),
+            lambda: handle_code_artifact_tool(name, args, ctx=ctx),
+            lambda: handle_code_matrix_tool(name, args, ctx=ctx),
+            lambda: handle_code_session_tool(name, args, ctx=ctx),
+            lambda: handle_workbench_tool(name, args, ctx=ctx),
+            lambda: handle_mcp_server_foundry_tool(name, args, ctx=ctx),
+            lambda: handle_ship_tool(name, args, ctx=ctx),
+            lambda: handle_service_tool(name, args, ctx=ctx),
+            lambda: handle_foundry_tool(name, args, ctx=ctx),
+            lambda: handle_browser_headed_tool(name, args, ctx=ctx),
+            lambda: handle_mission_tool(name, args, ctx=ctx),
+            # v4.54.0: scenario orchestration. The scenarios
+            # runtime needs to invoke OTHER tools (including
+            # other scenarios) from within a step, so we pass
+            # a proxy ctx that carries the same call_tool
+            # closure we're building here. types.SimpleNamespace
+            # keeps the frozen-dataclass ctx immutable.
+            lambda: handle_scenario_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
+            lambda: handle_audit_tool(name, args, ctx=ctx),
+            lambda: handle_input_helper_tool(name, args, ctx=ctx),
+            lambda: handle_misc_tool(name, args, ctx=ctx, run_local=run_local),
+        )
 
-    def call_tool(name: str, args: dict) -> dict:
-        """MCP tool dispatcher."""
+    def _dispatch(name: str, args: dict) -> tuple[dict, str | None]:
+        """Return the result and, when the dispatcher itself refused the call, what the audit record says."""
         try:
             args = _accept_synonyms(name, args)
             # v4.97.0: full agent stop (kill-switch). Read-only tools still
-            # run; everything mutating is blocked while halted. This is the
+            # pass so the agent can explain itself; anything that can act on
+            # the machine is refused while the halt flag is set. This is the
             # authoritative gate for the agent, because every agent action --
             # MCP tools/call AND /v1/extension/execute -- funnels through here.
             _halt_block = _agent_halt_block_for_tool(name)
             if _halt_block is not None:
-                return {"isError": True,
-                        "content": [{"type": "text",
-                                     "text": json.dumps(_halt_block,
-                                                        ensure_ascii=False)}]}
-            for handler in (
-                # v4.96.0: agent-authored custom tools (self-extending
-                # environment). Resolved first; recursion goes back through
-                # this same call_tool (via the ctx, like scenarios) so the
-                # wrapped built-in call keeps its own policy/risk handling.
-                lambda: handle_custom_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
-                lambda: handle_exec_tool(name, args, ctx=ctx, run_sd=run_sd),
-                lambda: handle_fs_tool(name, args, ctx=ctx),
-                lambda: handle_fs_search_tool(name, args, ctx=ctx),
-                lambda: handle_fs_tree_diff_tool(name, args, ctx=ctx),
-                lambda: handle_memory_export_import_tool(name, args, ctx=ctx),
-                lambda: handle_git_tool(name, args, ctx=ctx),
-                lambda: handle_relay_tool(name, args, ctx=ctx),
-                lambda: handle_browser_tool(name, args, ctx=ctx, run_local=run_local, run_sd=run_sd),
-                lambda: handle_memory_tool(name, args, ctx=ctx, run_local=run_local),
-                lambda: handle_plan_tool(name, args, ctx=ctx),
-                lambda: handle_watch_tool(name, args, ctx=ctx),
-                lambda: handle_agentic_tool(name, args, ctx=ctx),
-                lambda: handle_desktop_input_tool(name, args, ctx=ctx),
-                lambda: handle_desktop_app_tool(name, args, ctx=ctx),
-                lambda: handle_desktop_tool(name, args, ctx=ctx),
-                lambda: handle_mobile_ext_tool(name, args, ctx=ctx),
-                lambda: handle_mobile_tool(name, args, ctx=ctx),
-                lambda: handle_emulator_tool(name, args, ctx=ctx),
-                lambda: handle_capability_gap_tool(name, args, ctx=ctx),
-                lambda: handle_net_tool(name, args, ctx=ctx, run_sd=run_sd),
-                lambda: handle_asr_tool(name, args, ctx=ctx),
-                lambda: handle_ocr_tool(name, args, ctx=ctx),
-                lambda: handle_document_tool(name, args, ctx=ctx),
-                lambda: handle_image_tool(name, args, ctx=ctx),
-                lambda: handle_mcp_ext_tool(name, args, ctx=ctx),
-                lambda: handle_code_tool(name, args, ctx=ctx),
-                lambda: handle_runtime_tool(name, args, ctx=ctx),
-                lambda: handle_code_project_tool(name, args, ctx=ctx),
-                lambda: handle_code_artifact_tool(name, args, ctx=ctx),
-                lambda: handle_code_matrix_tool(name, args, ctx=ctx),
-                lambda: handle_code_session_tool(name, args, ctx=ctx),
-                lambda: handle_workbench_tool(name, args, ctx=ctx),
-                lambda: handle_mcp_server_foundry_tool(name, args, ctx=ctx),
-                lambda: handle_ship_tool(name, args, ctx=ctx),
-                lambda: handle_service_tool(name, args, ctx=ctx),
-                lambda: handle_foundry_tool(name, args, ctx=ctx),
-                lambda: handle_browser_headed_tool(name, args, ctx=ctx),
-                lambda: handle_mission_tool(name, args, ctx=ctx),
-                # v4.54.0: scenario orchestration. The scenarios
-                # runtime needs to invoke OTHER tools (including
-                # other scenarios) from within a step, so we pass
-                # a proxy ctx that carries the same call_tool
-                # closure we're building here. types.SimpleNamespace
-                # keeps the frozen-dataclass ctx immutable.
-                lambda: handle_scenario_tool(name, args, ctx=_types.SimpleNamespace(call_tool=call_tool)),
-                lambda: handle_audit_tool(name, args, ctx=ctx),
-                lambda: handle_input_helper_tool(name, args, ctx=ctx),
-                lambda: handle_misc_tool(name, args, ctx=ctx, run_local=run_local),
-            ):
+                return _refusal(json.dumps(_halt_block, ensure_ascii=False))
+            for handler in _tool_handlers(name, args):
                 result = handler()
                 if result is not None:
-                    return result
+                    return result, None
         except Exception as e:
-            return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {type(e).__name__}: {e}"}]}
-        return {"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]}
+            # The caller gets the message; the audit record gets the name of the exception alone, because a
+            # message can quote an argument or a file.
+            return _refusal(f"ERROR: {type(e).__name__}: {e}", f"ERROR: {type(e).__name__}")
+        return _refusal(f"Unknown tool: {name}")
 
+    def call_tool(
+        name: str,
+        args: dict,
+        *,
+        transport: str | None = None,
+        request_id: Any = _AUDIT_REQUEST_ID_UNSET,
+    ) -> dict:
+        """Dispatch a tool; nested calls inherit the audit metadata of the call they run in."""
+        parent = audit_context.get()
+        transport, request_id = resolve_audit_metadata(parent, transport, request_id, _AUDIT_REQUEST_ID_UNSET)
+        # The start record is written here, before anything runs, and the completion record after `_dispatch`
+        # has returned by whichever of its exits: a refusal by the kill switch, a handler's answer, a
+        # handler's exception, an unknown tool. A `BaseException` leaves the start record alone, which is
+        # what happened.
+        record = ToolCallAudit(ToolCallAuditContext(ctx.audit, transport, request_id, parent), name, args)
+        context_token = audit_context.set(record)
+        try:
+            result, refusal = _dispatch(name, args)
+            record.finish(result, refusal)
+            return result
+        finally:
+            # In `finally`, because a `KeyboardInterrupt` or `SystemExit` unwinds past everything else, and
+            # a context that is not reset makes the next, unrelated call inherit this call's transport and
+            # request id: a fabricated provenance record, not a missing one.
+            audit_context.reset(context_token)
 
-    def handle_rpc(msg: dict) -> dict | None:
-        """JSON-RPC 2.0 handler for MCP."""
+    def handle_rpc(
+        msg: dict,
+        *,
+        transport: str = "mcp",
+        audit_request_id: Any = _AUDIT_REQUEST_ID_UNSET,
+    ) -> dict | None:
+        """Handle JSON-RPC while preserving the actual ingress for audit."""
         m = msg.get("method", "")
         rid = msg.get("id")
+        call_request_id = rid if audit_request_id is _AUDIT_REQUEST_ID_UNSET else audit_request_id
         if m == "initialize":
             return {"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-03-26",
@@ -259,7 +305,16 @@ def make_mcp_tool_runtime(ctx: McpToolContext) -> McpToolRuntime:
             return {"jsonrpc": "2.0", "id": rid, "result": {"tools": tools}}
         if m == "tools/call":
             params = msg.get("params") or {}
-            return {"jsonrpc": "2.0", "id": rid, "result": call_tool(params.get("name", ""), params.get("arguments") or {})}
+            return {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "result": call_tool(
+                    params.get("name", ""),
+                    params.get("arguments") or {},
+                    transport=transport,
+                    request_id=call_request_id,
+                ),
+            }
         if m == "notifications/initialized":
             return None
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"Method not found: {m}"}}

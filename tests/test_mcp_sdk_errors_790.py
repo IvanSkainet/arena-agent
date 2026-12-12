@@ -78,10 +78,11 @@ def test_a_tool_call_reaches_the_dispatcher_with_its_name_and_an_object_of_argum
 
     async def main() -> None:
         sdk = _sdk(handle_rpc)
-        await sdk._call_tool(None, _call("fs.read"))
-        await sdk._call_tool(None, _call("fs.read", {"path": "a"}))
+        await sdk._call_tool(types.SimpleNamespace(request_id="sdk-call-1"), _call("fs.read"))
+        await sdk._call_tool(types.SimpleNamespace(request_id="sdk-call-2"), _call("fs.read", {"path": "a"}))
 
     asyncio.run(main())
+    assert [message["id"] for message in seen] == ["sdk-call-1", "sdk-call-2"]
     assert [message["method"] for message in seen] == ["tools/call", "tools/call"]
     assert [message["params"] for message in seen] == [{"name": "fs.read", "arguments": {}}, {"name": "fs.read", "arguments": {"path": "a"}}]
 
