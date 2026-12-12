@@ -1,8 +1,9 @@
 {
   "name": "arena-agent-js-lint",
   "private": true,
-  "description": "Pinned JS linter for dashboard/assets + chat_extension (see scripts/js_lint_ratchet.py)",
+  "description": "Pinned JS linter for dashboard/assets + chat_extension (see scripts/js_lint_ratchet.py) and pinned Pyright (see scripts/pyright_ratchet.py)",
   "devDependencies": {
-    "oxlint": "1.94.0"
+    "oxlint": "1.94.0",
+    "pyright": "1.1.414"
   }
 }

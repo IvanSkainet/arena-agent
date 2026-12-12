@@ -5,13 +5,12 @@ import json
 import re
 from pathlib import Path
 
-import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 CANDIDATE = REPO / ".github" / "workflows" / "release-candidate.yml"
 SIGN = REPO / ".github" / "workflows" / "sign-release.yml"
 RUNTIMES = REPO / ".github" / "action-runtimes.json"
-yaml = pytest.importorskip("yaml")
 
 
 def _workflow(path: Path) -> dict:

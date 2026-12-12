@@ -48,7 +48,7 @@
   - `arena/game/boe_cli.py` & `bin/boe-arena-relay`: ConPTY pseudo-CLI для демона `game_master_daemon.ps1`.
   - `skills/book-of-eternity/SKILL.md`: агентский скилл автономного ГМа Book of Eternity.
   - `tests/test_boe_relay_parity.py`: паритетный набор из 27 тестов с проверкой path traversal и аутентификации.
-- [x] **T23 [TYPES / PYRIGHT]** Ликвидация всех 95 ошибок Pyright до **0**, создание `scripts/pyright_ratchet.py` и `scripts/pyright_baseline.json` (зафиксирован на уровне 0).
+- [x] **T23 [TYPES / PYRIGHT]** Ликвидация всех 95 ошибок Pyright до **0**, создание `scripts/pyright_ratchet.py` и `scripts/pyright_baseline.json` (зафиксирован на уровне 0). **Поправка (#409, декабрь 2026):** в CI Pyright до #818 не ставился, шаг печатал `SKIP` и проходил, так что уровень 0 никто не измерял. Первый запуск Pyright 1.1.414 нашёл 14 ошибок; 4 исправлены, 10 (`PIL`, `cv2`, `numpy`, которых нет в CI) записаны в baseline по файлам и правилам.
 - [x] **T24 [SECURITY / ALERTS]** Блокирующий шаг `security-alerts` в `.github/workflows/security-scan.yml` (автоматическое падение при незакрытых алертах).
 - [x] **T25 [SECURITY / GITLEAKS]** Блокирующий режим Gitleaks в CI с `.gitleaks.toml`.
 - [x] **T26 [SUPPLY-CHAIN]** Расширенный аудит зависимостей тулчейна (`requirements-ci.in`, `requirements-packaging.in`).

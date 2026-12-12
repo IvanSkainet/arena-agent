@@ -1214,6 +1214,7 @@ jobs:
             release-assets.githubusercontent.com:443
             pypi.org:443
             files.pythonhosted.org:443
+            registry.npmjs.org:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1267,6 +1268,23 @@ jobs:
       # visible in the step output on every run.
       - name: Quality debt ratchet (blocking)
         run: python scripts/quality_ratchet.py
+
+      # #409: this step was green from the day it was added without ever
+      # running Pyright. Nothing installed Pyright, and the script printed
+      # `SKIP: pyright not installed on PATH` and exited 0. Pyright is now
+      # pinned in package.json and installed from the committed lock, the
+      # same way as oxlint in `js-lint`; the script exits 2 when it cannot
+      # measure. The version is printed so the log shows what ran.
+      - name: Set up Node (for Pyright)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+
+      - name: Install Pyright (hash-locked, no install scripts)
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npx --no-install pyright --version
 
       - name: Pyright typing ratchet (blocking)
         run: python scripts/pyright_ratchet.py

@@ -1,3 +1,17 @@
 {
-  "errorCount": 0
+  "errorCount": 10,
+  "errors": {
+    "arena/desktop/screenshot.py": {
+      "reportMissingImports": 2
+    },
+    "arena/image/preprocess.py": {
+      "reportMissingImports": 6
+    },
+    "arena/mobile/camera.py": {
+      "reportMissingImports": 1
+    },
+    "arena/mobile/screenshot.py": {
+      "reportMissingImports": 1
+    }
+  }
 }

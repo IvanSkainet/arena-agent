@@ -243,6 +243,14 @@ once; none is guesswork.
   The ratchet fails closed by design: it refuses to report success from a
   missing or broken pyrefly rather than passing silently. Treat that as
   "fix the install", not "this can only be checked in CI".
+- The Pyright ratchet (`python scripts/pyright_ratchet.py`) needs Pyright,
+  which comes from npm, not from pip: `npm ci --no-audit --no-fund
+  --ignore-scripts` in the repository root installs the pinned version into
+  `node_modules/.bin`. Without it the ratchet exits 2 and preflight is red.
+  Until #409 it printed `SKIP` and exited 0, and CI never ran Pyright.
+  Pyright reads the packages of the interpreter that runs the script; the
+  baseline is written with the packages of `requirements-ci.txt`. With
+  fewer packages installed it reports unresolved imports that CI does not.
 - Never use `pytest.importorskip` for a dependency a gate relies on. If the
   package is absent the check silently vanishes, and CI reports success while
   verifying nothing. Pin the dependency in the right `requirements-*.in` and

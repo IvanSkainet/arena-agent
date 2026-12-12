@@ -27,13 +27,13 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 WORKFLOW = REPO / ".github" / "workflows" / "sign-release.yml"
 
-yaml = pytest.importorskip("yaml")
 
 
 @pytest.fixture(scope="module", name="wf")
