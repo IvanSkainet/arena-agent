@@ -5,20 +5,3 @@
 # the lock ratchet checks hash presence and security scanners check advisories.
 exclude_paths:
   - "ci/guarddog/requirements.txt"
-
-# Codacy's Opengrep rule `python_assert_rule-assert-used` reports "`assert` in non-test code" on every
-# assertion under `tests/`. pytest's assertions are `assert` statements, so in these files the rule is wrong
-# by its own wording, and the check is a required one: 43 such findings blocked #799.
-#
-# The exclusion is for that one engine, not a global `exclude_paths` entry: the tests stay in Codacy's
-# duplication and complexity metrics and under Bandit, Pylint, Prospector and Lizard. The name is `opengrep`
-# because that is the engine Codacy runs (`semgrep` is not one of its engine names, and an entry under an
-# unknown name excludes nothing). The project's own semgrep gate scans `arena/` (`security-scan.yml`), so
-# nothing that gates a merge stops looking at the tests because of this.
-#
-# This file cannot switch a single rule off for a path. If that rule is disabled for the repository in
-# Codacy's settings, remove this block.
-engines:
-  opengrep:
-    exclude_paths:
-      - "tests/**"
