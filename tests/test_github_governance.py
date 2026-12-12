@@ -11,6 +11,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 FORMS = REPO / ".github" / "ISSUE_TEMPLATE"
@@ -20,7 +21,7 @@ APP_SURVEY = REPO / "docs" / "github_apps_actions_survey.md"
 GATE = REPO / ".github" / "scripts" / "required_jobs_gate.py"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 SECURITY_WORKFLOW = REPO / ".github" / "workflows" / "security-scan.yml"
-yaml = pytest.importorskip("yaml")
+CODACY_CONFIG = REPO / ".codacy.yml"
 
 CI_BLOCKING = {
     "changes",
@@ -167,7 +168,8 @@ def test_automated_review_triage_reads_every_surface_and_records_disposition() -
     ) in text
     assert (
         "pr-review-apps: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;"
-        "absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor;exact-head-required"
+        "absent=qodo,deepsource;"
+        "required-master=sonarqube-cloud,codacy,codescene,codefactor,gitguardian,socket-security;exact-head-required"
     ) in text
     assert "## Validate before resolving" in text
     assert "## Generated autofix branches" in text
@@ -175,9 +177,24 @@ def test_automated_review_triage_reads_every_surface_and_records_disposition() -
     survey = APP_SURVEY.read_text(encoding="utf-8")
     assert (
         "ai-review-policy: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;"
-        "absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor;exact-head-required"
+        "absent=qodo,deepsource;"
+        "required-master=sonarqube-cloud,codacy,codescene,codefactor,gitguardian,socket-security;exact-head-required"
     ) in survey
     assert "reviewer-benchmark-67.md" in survey
+
+
+def test_codacy_reads_everything_except_what_this_test_names() -> None:
+    # Codacy applies a setting a pull request adds to `.codacy.yml` to that same pull request,
+    # so a pull request could hide its own files from a required check. Every exclusion is
+    # named here: a wider one has to change this test in the same diff (#814).
+    # No docstring, like the other tests of this file: with tests/ excluded for Pylint,
+    # C0116 does not report it, and Codacy on the pull request of this test shows that.
+    assert _load_yaml(CODACY_CONFIG) == {
+        # Pins and hashes, not Python source.
+        "exclude_paths": ["ci/guarddog/requirements.txt"],
+        # Pylint only. Opengrep, Lizard and Prospector read tests/.
+        "engines": {"pylintpython3": {"exclude_paths": ["tests/**"]}},
+    }
 
 
 def test_ci_aggregate_names_every_blocking_job_and_excludes_debt_noise() -> None:

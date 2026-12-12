@@ -2,7 +2,7 @@
 
 <!-- pr-review-surfaces: review-threads,submitted-reviews,ordinary-pr-comments,check-rollup -->
 <!-- pr-review-dispositions: accepted,partially-accepted,rejected,duplicate,follow-up,noise -->
-<!-- pr-review-apps: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor;exact-head-required -->
+<!-- pr-review-apps: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor,gitguardian,socket-security;exact-head-required -->
 
 Automated review is evidence, not authority. A green check does not prove the
 change works, and a bot-authored patch does not become correct because another
@@ -123,8 +123,8 @@ Before merge, record:
 Live branch rules are authoritative for required contexts, including AI and
 vendor checks. Reviewer role descriptions never override those requirements.
 Re-read the rules for the target branch before each merge: the current master
-rules require SonarCloud, Codacy, CodeScene and CodeFactor, alongside
-deterministic and security gates. Missing, neutral or quota-limited
+rules require SonarCloud, Codacy, CodeScene, CodeFactor, GitGuardian and Socket
+Security, alongside deterministic and security gates. Missing, neutral or quota-limited
 review output must not be described as semantic approval or used to bypass a
 required context. Rule changes require separate explicit operator approval.
 
@@ -152,6 +152,34 @@ minutes apart, across pull requests).
 What did not change: CodeRabbit still reviews, a thread it opens still has to
 be answered before the merge (`required_review_thread_resolution`), and for
 security-relevant changes its review of the merged head is still waited for.
+
+### Operator decisions of 12 December 2026: Codacy and three more contexts
+
+Codacy went red on every pull request with a test: the organization's coding
+standard had almost every pattern on (Pylint 344 of 344, Opengrep 2552 of 2553).
+The operator changed the standard, not the gate: nine patterns off and two
+parameters of `C0103` widened; the rules that are right for `arena/` stay on,
+and Pylint does not read `tests/` (`.codacy.yml`). The list, with the reason
+for each, is in
+[#814](https://github.com/IvanSkainet/arena-agent/issues/814).
+
+The same day the operator added three contexts to master ruleset `20321570`
+(34 → 37 required contexts): `GitGuardian Security Checks`,
+`Socket Security: Pull Request Alerts` and `Socket Security: Project Report`.
+`SonarCloud Code Analysis` and `CodeFactor` accepted a status from any source
+and are now bound to their Apps, so every required context names the App that
+may report it. The name, the target, the conditions, the enforcement, the bypass
+actors (none) and the other rules were compared before and after and are
+unchanged. The reason for these three: their settings live outside the
+repository, so a pull request cannot rewrite them, while the job lists of
+`CI required` and `Security required` are workflow files a pull request can edit.
+
+Not required, and why: `code/snyk` ("Code test limit reached" on every pull
+request), `security/snyk` and `qlty check` (red on open pull requests, not yet
+triaged), `codecov/patch` and `semgrep-cloud-platform/scan` (they do not report
+on every pull request, and a required context that never arrives blocks the
+merge), `DeepScan` (a commit status posted in the operator's name, which cannot
+be bound to an App), CodSpeed (a timing measurement).
 
 ### What reported on the eleven pull requests merged 6–8 December 2026
 

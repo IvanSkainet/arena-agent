@@ -5,3 +5,16 @@
 # the lock ratchet checks hash presence and security scanners check advisories.
 exclude_paths:
   - "ci/guarddog/requirements.txt"
+
+# Pylint does not read tests/ (#814). With Codacy's rule set it reports pytest's
+# own idioms there on every pull request: a fixture is an argument named after a
+# function (W0621, W0613), a test reads a private name on purpose (W0212), a test
+# function is named by its sentence and has no docstring (C0116). Turning those
+# rules off would take them from arena/ too, where they are right. The other
+# Codacy tools (Opengrep, Lizard, Prospector) still read tests/, and ruff counts
+# tests/ in CI. tests/test_github_governance.py pins this file: Codacy applies a
+# setting a pull request adds here to that same pull request.
+engines:
+  pylintpython3:
+    exclude_paths:
+      - "tests/**"
