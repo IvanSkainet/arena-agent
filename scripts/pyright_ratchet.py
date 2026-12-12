@@ -52,6 +52,11 @@ def find_pyright(which: Callable[[str], str | None] = shutil.which, root: Path =
     return which("pyright") or which(str(root / "node_modules" / ".bin" / "pyright"))
 
 
+def total(counts: Counts) -> int:
+    """Return the number of errors in the counts."""
+    return sum(sum(per_file.values()) for per_file in counts.values())
+
+
 def _relative(file: str, root: Path) -> str:
     """Return the path as the baseline spells it: relative to the repository, with `/`."""
     path = Path(file)
@@ -61,31 +66,39 @@ def _relative(file: str, root: Path) -> str:
         return path.as_posix()
 
 
+def _is_error(item: Any) -> bool:
+    """Say whether a diagnostic of the report is an error."""
+    return isinstance(item, dict) and item.get("severity") == "error"
+
+
 def _describe(item: dict[str, Any], root: Path) -> tuple[str, str, str]:
     """Return the file, the rule and a printable line of one diagnostic."""
     file = _relative(str(item.get("file", "")), root)
     rule = str(item.get("rule") or NO_RULE)
     row = int(item.get("range", {}).get("start", {}).get("line", -1)) + 1
-    message = str(item.get("message") or "")
-    first_line = message.splitlines()[0] if message else ""
+    first_line = str(item.get("message", "")).partition("\n")[0]
     return file, rule, f"{file}:{row}: {rule}: {first_line}"
 
 
-def _parse(stdout: str) -> tuple[list[Any], int, str]:
-    """Return the diagnostics, the error count of the summary and the version of a report."""
+def _fields(stdout: str) -> tuple[Any, int, int, str]:
+    """Return the diagnostics, the files analysed, the error count and the version of a report."""
     try:
         report = json.loads(stdout)
         summary = report["summary"]
-        files_analyzed = int(summary["filesAnalyzed"])
-        error_count = int(summary["errorCount"])
-        diagnostics = report["generalDiagnostics"]
-    except (ValueError, KeyError, TypeError) as exc:
+        return (report["generalDiagnostics"], int(summary["filesAnalyzed"]), int(summary["errorCount"]),
+                str(report.get("version", "unknown")))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise CannotMeasure(f"the report is not what `pyright --outputjson` writes ({exc!r})") from exc
+
+
+def _parse(stdout: str) -> tuple[list[Any], int, str]:
+    """Return the diagnostics, the error count of the summary and the version of a usable report."""
+    diagnostics, files_analyzed, error_count, version = _fields(stdout)
     if not isinstance(diagnostics, list):
         raise CannotMeasure("the report's generalDiagnostics is not a list")
     if files_analyzed <= 0:
         raise CannotMeasure("Pyright analysed no file")
-    return diagnostics, error_count, str(report.get("version", "unknown"))
+    return diagnostics, error_count, version
 
 
 def read_report(stdout: str, root: Path = ROOT) -> tuple[Counts, list[str], str]:
@@ -93,28 +106,29 @@ def read_report(stdout: str, root: Path = ROOT) -> tuple[Counts, list[str], str]
     diagnostics, error_count, version = _parse(stdout)
     counts: Counts = {}
     lines: list[str] = []
-    for item in diagnostics:
-        if not isinstance(item, dict) or item.get("severity") != "error":
-            continue
+    for item in [found for found in diagnostics if _is_error(found)]:
         file, rule, line = _describe(item, root)
         per_file = counts.setdefault(file, {})
         per_file[rule] = per_file.get(rule, 0) + 1
         lines.append(line)
-    counted = sum(sum(per_file.values()) for per_file in counts.values())
-    if counted != error_count:
-        raise CannotMeasure(f"the summary says {error_count} errors and the list has {counted}")
+    if total(counts) != error_count:
+        raise CannotMeasure(f"the summary says {error_count} errors and the list has {total(counts)}")
     return counts, lines, version
+
+
+def _allowed(baseline: Counts, file: str, rule: str) -> int:
+    """Return how many errors of the rule the baseline allows in the file."""
+    return baseline.get(file, {}).get(rule, 0)
 
 
 def growth(current: Counts, baseline: Counts) -> list[str]:
     """Name every file and rule that has more errors than the baseline."""
-    grown = []
-    for file in sorted(current):
-        for rule in sorted(current[file]):
-            now, before = current[file][rule], baseline.get(file, {}).get(rule, 0)
-            if now > before:
-                grown.append(f"{file}: {rule}: {before} -> {now}")
-    return grown
+    pairs = [(file, rule) for file in sorted(current) for rule in sorted(current[file])]
+    return [
+        f"{file}: {rule}: {_allowed(baseline, file, rule)} -> {current[file][rule]}"
+        for file, rule in pairs
+        if current[file][rule] > _allowed(baseline, file, rule)
+    ]
 
 
 def read_baseline(path: Path = BASELINE) -> Counts:
@@ -126,17 +140,10 @@ def read_baseline(path: Path = BASELINE) -> Counts:
         raise CannotMeasure(f"{path.name} cannot be read ({exc!r}); write it with --write-baseline") from exc
 
 
-def measure(
-    which: Callable[[str], str | None] = shutil.which,
-    run: Callable[..., Any] = subprocess.run,
-    root: Path = ROOT,
-) -> tuple[Counts, list[str], str]:
-    """Run Pyright on arena/ with this interpreter's packages and count its errors."""
-    pyright = find_pyright(which, root)
-    if pyright is None:
-        raise CannotMeasure(f"Pyright is not on PATH and not in node_modules/.bin; {INSTALL_HINT}")
+def _start(pyright: str, run: Callable[..., Any], root: Path) -> Any:
+    """Run Pyright on arena/ with this interpreter's packages and return the finished process."""
     try:
-        proc = run(
+        return run(
             [pyright, "--pythonpath", sys.executable, "--outputjson", TARGET],
             cwd=str(root), capture_output=True, text=True, timeout=TIMEOUT_S, check=False,
         )
@@ -144,20 +151,57 @@ def measure(
         raise CannotMeasure(f"Pyright did not finish in {TIMEOUT_S} s") from exc
     except OSError as exc:
         raise CannotMeasure(f"Pyright could not be started ({exc!r})") from exc
+
+
+def measure(
+    which: Callable[[str], str | None] = shutil.which,
+    run: Callable[..., Any] = subprocess.run,
+    root: Path = ROOT,
+) -> tuple[Counts, list[str], str]:
+    """Run Pyright and count its errors."""
+    pyright = find_pyright(which, root)
+    if pyright is None:
+        raise CannotMeasure(f"Pyright is not on PATH and not in node_modules/.bin; {INSTALL_HINT}")
+    proc = _start(pyright, run, root)
     # 0: no errors; 1: errors reported. Anything else is a crash or a bad configuration.
     if proc.returncode not in (0, 1):
-        tail = (proc.stderr or proc.stdout or "").strip()[-400:]
-        raise CannotMeasure(f"Pyright exited with {proc.returncode}: {tail}")
+        raise CannotMeasure(f"Pyright exited with {proc.returncode}: {str(proc.stderr).strip()[-400:]}")
     return read_report(proc.stdout, root)
 
 
 def write_baseline(counts: Counts, path: Path = BASELINE) -> None:
     """Write the counts as the new baseline."""
     payload = {
-        "errorCount": sum(sum(per_file.values()) for per_file in counts.values()),
+        "errorCount": total(counts),
         "errors": {file: dict(sorted(counts[file].items())) for file in sorted(counts)},
     }
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _print_growth(grown: list[str], lines: list[str], header: str) -> None:
+    """Print what grew, and every error of the measurement, to stderr."""
+    print("\n  ".join([header, *grown]), file=sys.stderr)
+    print("\n  ".join(["Every error Pyright reports now:", *lines]), file=sys.stderr)
+
+
+def compare(current: Counts, baseline: Counts, lines: list[str], version: str) -> int:
+    """Print the result of a measurement against the baseline: 0 nothing grew, 1 something grew."""
+    grown = growth(current, baseline)
+    counted = f"{total(current)} errors, baseline {total(baseline)}"
+    if grown:
+        _print_growth(grown, lines, f"PYRIGHT TYPING DEBT GREW (Pyright {version}; {counted}):")
+        return 1
+    print(f"OK: Pyright {version} reports {total(current)} errors in arena/ (baseline {total(baseline)}); nothing grew.")
+    if total(current) < total(baseline):
+        print("The baseline allows more: lock the lower count with --write-baseline.")
+    return 0
+
+
+def _rewrite(current: Counts, version: str, path: Path) -> int:
+    """Write the measurement as the baseline and say so."""
+    write_baseline(current, path)
+    print(f"Pyright {version}: baseline written, {total(current)} errors in {len(current)} files")
+    return 0
 
 
 def main(
@@ -170,38 +214,15 @@ def main(
     parser = argparse.ArgumentParser()
     parser.add_argument("--write-baseline", action="store_true")
     args = parser.parse_args(argv)
-
     try:
         current, lines, version = measure(which, run)
         if args.write_baseline:
-            write_baseline(current, baseline_path)
-            total = sum(sum(per_file.values()) for per_file in current.values())
-            print(f"Pyright {version}: baseline written, {total} errors in {len(current)} files")
-            return 0
-        baseline = read_baseline(baseline_path)
+            return _rewrite(current, version, baseline_path)
+        return compare(current, read_baseline(baseline_path), lines, version)
     except CannotMeasure as exc:
         print(f"FAIL-CLOSED: Pyright did not measure arena/: {exc}", file=sys.stderr)
         return 2
 
-    return compare(current, baseline, lines, version)
-
-
-def compare(current: Counts, baseline: Counts, lines: list[str], version: str) -> int:
-    """Print the result of a measurement against the baseline: 0 nothing grew, 1 something grew."""
-    total = sum(sum(per_file.values()) for per_file in current.values())
-    allowed = sum(sum(per_file.values()) for per_file in baseline.values())
-    grown = growth(current, baseline)
-    if grown:
-        print(f"PYRIGHT TYPING DEBT GREW (Pyright {version}; {total} errors, baseline {allowed}):", file=sys.stderr)
-        for entry in grown:
-            print(f"  {entry}", file=sys.stderr)
-        print("Every error Pyright reports now:", file=sys.stderr)
-        for line in lines:
-            print(f"  {line}", file=sys.stderr)
-        return 1
-    note = "" if total == allowed else " The baseline allows more: lock the lower count with --write-baseline."
-    print(f"OK: Pyright {version} reports {total} errors in arena/ (baseline {allowed}); nothing grew.{note}")
-    return 0
 
 if __name__ == "__main__":
     sys.exit(main())
