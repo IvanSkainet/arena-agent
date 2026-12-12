@@ -16,13 +16,17 @@ defences people usually reach for:
 
 This project was not affected -- our entire npm tree is `oxlint` plus
 its platform binaries, and nothing publishes to npm. These tests exist
-so that stays true by construction instead of by luck.
+so that stays true by construction instead of by luck. (Since #409 the
+tree also has `pyright` and its one optional dependency, `fsevents`.)
 
 Sabotage record (mandatory per AGENTS.md):
   1. dropping `--ignore-scripts` from ci.yml
      -> test_ci_installs_npm_without_running_scripts fails.
   2. adding a package with `hasInstallScript` to the lock
      -> test_no_dependency_runs_an_install_script fails.
+     2a (#409). `fsevents` is the one reviewed exception. Each of these
+     makes the same test fail: another integrity hash for it, `os` that is
+     not only `darwin`, `optional` removed, a second package with a script.
   3. adding a floating `^1.0.0` range to package.json
      -> test_every_dependency_is_pinned_to_an_exact_version fails.
   4. removing `"private": true`
@@ -53,6 +57,37 @@ def _manifest() -> dict:
 # The install-hook class of attack.
 # ---------------------------------------------------------------------------
 
+# The reviewed exceptions, each tied to one tarball by its integrity hash, so
+# a new version of the package is a new review.
+#
+# fsevents 2.3.3 (#409): the optional dependency of `pyright`, for macOS
+# only. Its script is `node-gyp rebuild`. npm does not download it on Linux
+# or Windows (`os: ["darwin"]`), and every install here and in CI passes
+# `--ignore-scripts` (test_ci_installs_npm_without_running_scripts), so the
+# script does not run on macOS either; Pyright's command line does not watch
+# files and works without it.
+REVIEWED_INSTALL_SCRIPTS = {
+    "fsevents": "sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==",
+}
+
+
+def _unreviewed_install_scripts(lock: dict) -> list[str]:
+    """Name the locked packages that run an install script nobody reviewed."""
+    offenders = []
+    for path, meta in lock.get("packages", {}).items():
+        if not path or not meta.get("hasInstallScript"):
+            continue
+        name = path.replace("node_modules/", "")
+        reviewed = (
+            meta.get("integrity") == REVIEWED_INSTALL_SCRIPTS.get(name)
+            and meta.get("optional") is True
+            and meta.get("os") == ["darwin"]
+        )
+        if not reviewed:
+            offenders.append(name)
+    return offenders
+
+
 def test_no_dependency_runs_an_install_script():
     """`preinstall`/`install`/`postinstall` is how Shai-Hulud executes.
 
@@ -60,17 +95,33 @@ def test_no_dependency_runs_an_install_script():
     wants to run code at install time is not automatically malicious, but
     it IS the exact surface the worm used, so it must be a deliberate,
     reviewed decision rather than something that arrives in a lockfile
-    bump nobody read.
+    bump nobody read. The reviewed ones are in REVIEWED_INSTALL_SCRIPTS.
     """
-    offenders = [
-        name.replace("node_modules/", "")
-        for name, meta in _lock().get("packages", {}).items()
-        if name and meta.get("hasInstallScript")
-    ]
+    offenders = _unreviewed_install_scripts(_lock())
     assert not offenders, (
         "these dependencies execute code during `npm install`, which is the "
         f"delivery mechanism the Shai-Hulud worm used: {offenders}"
     )
+
+
+@pytest.mark.parametrize("change", [
+    {"integrity": "sha512-another-tarball"},
+    {"os": ["darwin", "linux"]},
+    {"optional": False},
+])
+def test_the_reviewed_exception_covers_one_tarball_for_macos_only(change):
+    """A changed fsevents entry is not the one that was reviewed."""
+    lock = _lock()
+    assert _unreviewed_install_scripts(lock) == []
+    lock["packages"]["node_modules/fsevents"].update(change)
+    assert _unreviewed_install_scripts(lock) == ["fsevents"]
+
+
+def test_a_second_package_with_an_install_script_is_refused():
+    """The exception is for fsevents, not for install scripts."""
+    lock = _lock()
+    lock["packages"]["node_modules/oxlint"]["hasInstallScript"] = True
+    assert _unreviewed_install_scripts(lock) == ["oxlint"]
 
 
 def test_ci_installs_npm_without_running_scripts():
@@ -147,8 +198,9 @@ def test_the_npm_surface_stays_small():
     """A ratchet, not a limit for its own sake.
 
     Every added package is another maintainer account whose compromise
-    becomes our problem. 20 entries today (oxlint + its per-platform
-    binaries); the headroom is deliberately tight so growth is a decision.
+    becomes our problem. 22 entries today (oxlint + its per-platform
+    binaries, pyright + fsevents); the headroom is deliberately tight so
+    growth is a decision.
     """
     count = len([n for n in _lock().get("packages", {}) if n])
     assert count <= 40, (

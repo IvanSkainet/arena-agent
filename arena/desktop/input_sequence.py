@@ -94,6 +94,7 @@ class InputDriver(Protocol):
 
     def foreground_title(self) -> str:
         """Title of the window that would receive the input now."""
+        ...
 
 
 class _Int(NamedTuple):

@@ -13,6 +13,30 @@
     12 December, and the required check `Security required` went red on
     every pull request for code none of them changed.
 
+### CI: the Pyright check runs Pyright (#409)
+
+- The step "Pyright typing ratchet (blocking)" was green without ever
+    running Pyright: nothing installed it, and `scripts/pyright_ratchet.py`
+    printed `SKIP: pyright not installed on PATH` and exited 0. Pyright
+    1.1.414 is now pinned in `package.json` and installed from the committed
+    lock in the `quality-scan` job, the same way as oxlint. The script exits
+    2 when Pyright is missing, crashes, times out, or writes a report that
+    cannot be read.
+- Run for the first time, Pyright reported 14 errors in `arena/` against a
+    recorded baseline of 0. Four were real and are fixed: methods of a
+    `Protocol` whose body was only a docstring, declared to return a value
+    (`arena/desktop/input_sequence.py`, `wait.py`, `wait_looks.py`,
+    `arena/mcp/sse_transport.py`). No behaviour changes. The other ten are
+    imports of `PIL`, `cv2` and `numpy`, optional packages that the CI
+    environment does not install; the baseline records them per file and
+    per rule, and a new error anywhere else is red.
+- For a developer: `python scripts/preflight.py` now fails until Pyright is
+    installed. Install it with Node 20.19 or newer:
+    `npm ci --no-audit --no-fund --ignore-scripts`.
+- Seven test files imported PyYAML through `pytest.importorskip`, so
+    without PyYAML they were skipped and the run was green. They import it
+    directly now, as `AGENTS.md` requires.
+
 ### MCP on the official SDK, and the Python floor (#732, #766, #790)
 
 - **Behaviour change.** `/mcp`, `/sse` and `/messages` are served by the

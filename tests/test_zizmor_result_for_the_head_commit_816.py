@@ -10,9 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
-yaml = pytest.importorskip("yaml")
+import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "zizmor.yml"
 HEAD_OF_THE_PULL_REQUEST = "${{ github.event.pull_request.head.sha || github.sha }}"

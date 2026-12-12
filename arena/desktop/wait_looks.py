@@ -31,6 +31,7 @@ class Capture(Protocol):
 
     def __call__(self, region: Mapping[str, int] | None) -> Awaitable[Mapping[str, Any]]:
         """Capture once."""
+        ...
 
 
 _NO_CLASS = ("the window list on this host does not say which class a window has, so 'class' cannot be "
