@@ -1,13 +1,11 @@
-"""The zizmor result of a pull request is stored for its head commit (#816).
-
-The `master` ruleset asks code scanning for a zizmor result on the pull request's
-test merge commit or on its head. GitHub makes a new test merge commit at every
-merge attempt, so a result stored for that commit is never the one the rule
-looks for, and the merge is refused: "Code scanning is waiting for results from
-zizmor". `github/codeql-action/upload-sarif`, which `zizmor-action` runs, stores
-the result for `refs/pull/N/head` and the head when the workflow has checked the
-head out. These tests pin that checkout.
-"""
+"""The zizmor result of a pull request is stored for its head commit (#816)."""
+# The `master` ruleset asks code scanning for a zizmor result on the pull request's
+# test merge commit or on its head. GitHub makes a new test merge commit at every
+# merge attempt, so a result stored for that commit is never the one the rule
+# looks for, and the merge is refused: "Code scanning is waiting for results from
+# zizmor". `github/codeql-action/upload-sarif`, which `zizmor-action` runs, stores
+# the result for `refs/pull/N/head` and the head when the workflow has checked the
+# head out. These tests pin that checkout.
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,7 +19,7 @@ HEAD_OF_THE_PULL_REQUEST = "${{ github.event.pull_request.head.sha || github.sha
 
 
 def _steps() -> list[dict]:
-    """The steps of the one job of the workflow."""
+    """Return the steps of the one job of the workflow."""
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     assert list(jobs) == ["zizmor"]
     return jobs["zizmor"]["steps"]
