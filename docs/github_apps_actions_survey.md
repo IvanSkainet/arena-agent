@@ -15,7 +15,9 @@
 
 Исторические оценки и рекомендации ниже не изменяют живые branch rules.
 Текущий `master` требует SonarCloud, Codacy, CodeScene, CodeFactor, а с
-12.12.2026 ещё GitGuardian и Socket Security (решение оператора, #814). Их
+12.12.2026 ещё три проверки: `GitGuardian Security Checks`,
+`Socket Security: Pull Request Alerts` и `Socket Security: Project Report`
+(решение оператора, #814). Их
 отсутствие, отказ или quota-limited ответ нельзя выдавать за одобрение либо
 обходить. CodeRabbit, cubic и Sourcery остаются дополнительными review
 поверхностями; Qodo и DeepSource на PR больше не отчитываются (сверено
