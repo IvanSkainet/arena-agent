@@ -42,7 +42,8 @@ FOUND = "/somewhere/pyright"
 
 def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("pyright_ratchet_under_test", SCRIPT)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -59,8 +60,10 @@ def _error(file: str, rule: str, line: int = 0) -> dict[str, Any]:
 
 
 def _report(errors: list[dict[str, Any]], files: int = 774, **summary: int) -> str:
-    warning = {"file": str(REPO / "arena/x.py"), "severity": "warning", "rule": "reportOptionalMemberAccess",
-               "message": "a warning is not counted", "range": {"start": {"line": 1, "character": 0}}}
+    warning = {
+        "file": str(REPO / "arena/x.py"), "severity": "warning", "rule": "reportOptionalMemberAccess",
+        "message": "a warning is not counted", "range": {"start": {"line": 1, "character": 0}},
+    }
     return json.dumps({
         "version": "1.1.414",
         "generalDiagnostics": [*errors, warning],
@@ -97,7 +100,8 @@ def test_a_missing_pyright_is_a_failure(tmp_path: Path, capsys: pytest.CaptureFi
 
     assert code == 2
     err = capsys.readouterr().err
-    assert "FAIL-CLOSED" in err and "npm ci" in err
+    assert "FAIL-CLOSED" in err
+    assert "npm ci" in err
 
 
 def test_the_real_script_fails_when_pyright_is_nowhere(
@@ -112,7 +116,8 @@ def test_the_real_script_fails_when_pyright_is_nowhere(
     _baseline(work / "scripts", {})
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     spec = importlib.util.spec_from_file_location("pyright_ratchet_copy", copy)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.ROOT == work
@@ -218,7 +223,8 @@ def test_a_missing_baseline_is_a_failure(tmp_path: Path) -> None:
 def test_a_clean_report_passes_and_says_what_ran(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _gate(tmp_path, _report([]), {}) == 0
     out = capsys.readouterr().out
-    assert "Pyright 1.1.414" in out and "0 errors" in out
+    assert "Pyright 1.1.414" in out
+    assert "0 errors" in out
 
 
 def test_errors_within_the_baseline_pass(tmp_path: Path) -> None:
@@ -277,16 +283,18 @@ def test_write_baseline_writes_nothing_when_not_measured(tmp_path: Path) -> None
 
 def test_pyright_reads_the_packages_of_the_running_interpreter(tmp_path: Path) -> None:
     seen: list[Any] = []
-    ratchet.main([], which=lambda _name: FOUND, run=_runner(_report([]), seen=seen),
-                 baseline_path=_baseline(tmp_path, {}))
+    ratchet.main(
+        [], which=lambda _name: FOUND, run=_runner(_report([]), seen=seen), baseline_path=_baseline(tmp_path, {}),
+    )
     assert seen[0] == [FOUND, "--pythonpath", sys.executable, "--outputjson", "arena/"]
 
 
 def test_the_report_is_read_as_utf8_whatever_the_locale(tmp_path: Path) -> None:
     """Pyright writes UTF-8; a Windows console code page would misread a path or a message."""
     seen: list[Any] = []
-    ratchet.main([], which=lambda _name: FOUND, run=_runner(_report([]), seen=seen),
-                 baseline_path=_baseline(tmp_path, {}))
+    ratchet.main(
+        [], which=lambda _name: FOUND, run=_runner(_report([]), seen=seen), baseline_path=_baseline(tmp_path, {}),
+    )
     assert seen[1]["encoding"] == "utf-8"
     assert seen[1]["text"] is True
 
@@ -334,7 +342,8 @@ def test_ci_installs_pyright_before_the_ratchet() -> None:
     install = next((n for n, run in enumerate(runs) if "npm ci" in run), None)
     gate = next((n for n, run in enumerate(runs) if "pyright_ratchet.py" in run), None)
     assert gate is not None, "the Pyright ratchet is not in the quality-scan job"
-    assert install is not None and install < gate, "nothing installs Pyright before the ratchet runs"
+    assert install is not None, "nothing installs Pyright in this job"
+    assert install < gate, "Pyright is installed after the ratchet runs"
     assert "--ignore-scripts" in runs[install]
     assert "pyright --version" in runs[install], "the log must show which Pyright ran"
     assert any("setup-node" in str(step.get("uses", "")) for step in job["steps"][:install])
