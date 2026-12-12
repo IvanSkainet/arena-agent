@@ -145,7 +145,9 @@ class SdkMcp:
             raise MCPError(-32603, "bridge returned no catalogue for tools/list")
         return ListToolsResult(tools=[Tool.model_validate(t) for t in out["result"]["tools"]])
 
-    async def _call_tool(self, request_context: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
+    async def _call_tool(
+        self, request_context: ServerRequestContext[Any], params: CallToolRequestParams
+    ) -> CallToolResult:
         request_id = _sdk_request_id(request_context)
         msg = {
             "jsonrpc": "2.0",

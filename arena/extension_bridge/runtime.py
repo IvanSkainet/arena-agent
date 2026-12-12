@@ -18,6 +18,7 @@ class ExtensionBridgeRuntimeContext:
     call_tool_with_metadata: Callable[[str, dict[str, Any], str, Any], dict[str, Any]] | None = None
 
     def dispatch_tool(self, name: str, arguments: dict[str, Any], metadata: tuple[str, Any]) -> dict[str, Any]:
+        """Call the tool, with `(transport, request_id)` passed on when the dispatcher takes them."""
         if self.call_tool_with_metadata is not None:
             return self.call_tool_with_metadata(name, arguments, metadata[0], metadata[1])
         return self.call_tool(name, arguments)

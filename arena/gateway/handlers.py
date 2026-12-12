@@ -22,7 +22,9 @@ class GatewayHandlers:
     tool: Callable[..., Any]
 
 
-def _gateway_tool_rpc(ctx: GatewayHandlerContext, name: str, args: dict[str, Any], request: web.Request) -> dict[str, Any] | None:
+def _gateway_tool_rpc(
+    ctx: GatewayHandlerContext, name: str, args: dict[str, Any], request: web.Request
+) -> dict[str, Any] | None:
     return ctx.handle_rpc(
         {
             "jsonrpc": "2.0",

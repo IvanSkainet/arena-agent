@@ -109,8 +109,8 @@ def write_audit_event(
     with lock:
         # A lone surrogate (JSON `"\\ud83d"` gives one) cannot be encoded; written as that same escape, the
         # line stays valid JSON and reads back to the same text, where a strict write would lose the event.
-        with audit_path.open("a", encoding="utf-8", errors="backslashreplace") as f:
-            f.write(line)
+        with audit_path.open("a", encoding="utf-8", errors="backslashreplace") as log_file:
+            log_file.write(line)
         restrict(audit_path, 0o600, what="the audit log")
         try:
             if audit_path.exists() and audit_path.stat().st_size > 50 * 1024 * 1024:

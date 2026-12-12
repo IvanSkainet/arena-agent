@@ -70,9 +70,9 @@ def _started(events: list[dict]) -> list[dict]:
 
 
 def test_a_call_leaves_a_start_record_and_a_completion_record(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.call_tool("exec.echo", {"text": "hello"}, transport="mcp", request_id=42)
+    runtime.call_tool("exec.echo", {"text": "hello"}, transport="mcp", request_id=42)
 
     assert [event["type"] for event in events] == ["mcp_tool_call_start", "mcp_tool_call"]
     start, done = events
@@ -89,16 +89,16 @@ def test_a_call_leaves_a_start_record_and_a_completion_record(tmp_path):
 
 
 def test_two_calls_have_two_call_ids(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.call_tool("exec.echo", {"text": "a"})
-    rt.call_tool("exec.echo", {"text": "a"})
+    runtime.call_tool("exec.echo", {"text": "a"})
+    runtime.call_tool("exec.echo", {"text": "a"})
 
     assert len({event["call_id"] for event in events}) == 2
 
 
 def test_the_start_record_is_written_before_the_handler_runs(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     seen_by_the_handler: list[list[dict]] = []
 
     def handler(name, _args, *, ctx):
@@ -109,14 +109,14 @@ def test_the_start_record_is_written_before_the_handler_runs(tmp_path, monkeypat
         return None
 
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", handler)
-    rt.call_tool("slow.audit-test", {"path": "/srv/x"})
+    runtime.call_tool("slow.audit-test", {"path": "/srv/x"})
 
     assert [event["type"] for event in seen_by_the_handler[0]] == ["mcp_tool_call_start"]
     assert seen_by_the_handler[0][0]["path"] == "/srv/x"
 
 
 def test_a_call_that_never_returns_is_still_in_the_log(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     def handler(name, _args, *, ctx):
         del ctx
@@ -125,7 +125,7 @@ def test_a_call_that_never_returns_is_still_in_the_log(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", handler)
     with pytest.raises(SystemExit):
-        rt.call_tool("dying.audit-test", {"cmd": "shutdown now"}, transport="mcp", request_id=5)
+        runtime.call_tool("dying.audit-test", {"cmd": "shutdown now"}, transport="mcp", request_id=5)
 
     assert [event["type"] for event in events] == ["mcp_tool_call_start"]
     assert events[0]["cmd"] == "shutdown now"
@@ -133,10 +133,10 @@ def test_a_call_that_never_returns_is_still_in_the_log(tmp_path, monkeypatch):
 
 
 def test_fs_write_is_audited_without_the_content(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     target = tmp_path / "w.txt"
 
-    rt.call_tool("fs.write", {"path": str(target), "content": "mcp-marker-2"}, transport="mcp", request_id="r1")
+    runtime.call_tool("fs.write", {"path": str(target), "content": "mcp-marker-2"}, transport="mcp", request_id="r1")
 
     start, done = events
     assert done["ok"] is True
@@ -150,19 +150,19 @@ def test_fs_write_is_audited_without_the_content(tmp_path):
 
 
 def test_the_command_of_exec_is_in_both_records(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     # exec.exec may be refused in this minimal context; the attempt is recorded either way.
-    rt.call_tool("exec.exec", {"cmd": "echo mcp-marker-2"}, transport="mcp", request_id=7)
+    runtime.call_tool("exec.exec", {"cmd": "echo mcp-marker-2"}, transport="mcp", request_id=7)
 
     assert [event["cmd"] for event in events] == ["echo mcp-marker-2", "echo mcp-marker-2"]
     assert _done(events)[0]["request_id"] == 7
 
 
 def test_handle_rpc_passes_the_transport_and_the_request_id(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.handle_rpc({
+    runtime.handle_rpc({
         "jsonrpc": "2.0",
         "id": 99,
         "method": "tools/call",
@@ -176,9 +176,9 @@ def test_handle_rpc_passes_the_transport_and_the_request_id(tmp_path):
 
 
 def test_an_ingress_that_is_not_mcp_keeps_its_transport_and_its_own_request_id(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.handle_rpc({
+    runtime.handle_rpc({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
@@ -196,21 +196,21 @@ def test_an_audit_sink_that_raises_does_not_break_the_call(tmp_path):
         raise RuntimeError("disk full")
 
     ctx = _ctx(tmp_path, [])
-    rt = make_mcp_tool_runtime(McpToolContext(**{**ctx.__dict__, "audit": boom}))
+    runtime = make_mcp_tool_runtime(McpToolContext(**{**ctx.__dict__, "audit": boom}))
 
-    result = rt.call_tool("exec.echo", {"text": "hello"})
+    result = runtime.call_tool("exec.echo", {"text": "hello"})
 
     assert result == _text("hello")
 
 
 def test_arguments_that_cannot_be_copied_do_not_break_the_call(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     def boom(_args):
         raise RecursionError("too deep")
 
     monkeypatch.setattr("arena.mcp.call_audit.sanitize_tool_arguments", boom)
-    result = rt.call_tool("exec.echo", {"text": "hello"})
+    result = runtime.call_tool("exec.echo", {"text": "hello"})
 
     assert result == _text("hello")
     assert [event["type"] for event in events] == ["mcp_tool_call"]
@@ -223,19 +223,19 @@ def test_arguments_that_cannot_be_copied_do_not_break_the_call(tmp_path, monkeyp
     (7, "<omitted:int>"),
 ])
 def test_arguments_that_are_not_an_object_are_named_and_not_copied(tmp_path, arguments, recorded):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.call_tool("unknown.audit-test", arguments)
+    runtime.call_tool("unknown.audit-test", arguments)
 
     assert _started(events)[0]["arguments"] == recorded
     assert "PRIVATE" not in repr(events)
 
 
 def test_the_start_record_carries_the_bounded_copy_of_the_arguments(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     sensitive = "literal-token-for-audit-test"
 
-    rt.call_tool("unknown.audit-test", {
+    runtime.call_tool("unknown.audit-test", {
         "auth": {"value": sensitive},
         "headers": {"X-Api-Key": sensitive, "Cookie": sensitive},
         "files": [{"content": "large private file"}],
@@ -249,7 +249,7 @@ def test_the_start_record_carries_the_bounded_copy_of_the_arguments(tmp_path):
 
 
 def test_nested_calls_inherit_the_transport_and_the_request_id(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     def nested_dispatch(name, _args, *, ctx):
         if name == "outer.audit-test":
@@ -259,7 +259,7 @@ def test_nested_calls_inherit_the_transport_and_the_request_id(tmp_path, monkeyp
         return None
 
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", nested_dispatch)
-    rt.call_tool("outer.audit-test", {}, transport="extension", request_id="extension-call-1")
+    runtime.call_tool("outer.audit-test", {}, transport="extension", request_id="extension-call-1")
 
     assert [(event["type"], event["tool"]) for event in events] == [
         ("mcp_tool_call_start", "outer.audit-test"),
@@ -290,7 +290,7 @@ def test_a_command_without_an_exit_code_has_not_succeeded():
 
 
 def test_a_failed_command_leaves_its_exit_code_and_none_of_its_output(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     answer = json.dumps({"exit": 1, "stdout": "PRIVATE_DIARY_LINE my pin is 4471\n", "stderr": "PRIVATE-ERR"})
 
     def handler(name, _args, **_kw):
@@ -298,7 +298,7 @@ def test_a_failed_command_leaves_its_exit_code_and_none_of_its_output(tmp_path, 
 
     monkeypatch.setattr(mcp_tools, "handle_exec_tool", handler)
 
-    result = rt.call_tool("exec.exec", {"cmd": "cat diary.txt; exit 1"})
+    result = runtime.call_tool("exec.exec", {"cmd": "cat diary.txt; exit 1"})
 
     done = _done(events)[0]
     assert result == _text(answer)
@@ -356,13 +356,13 @@ def test_an_answer_nested_deeper_than_the_parser_goes_is_not_read():
 
 
 def test_a_tool_that_reports_its_own_failure_is_audited_as_failed_without_its_output(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     answer = json.dumps({"ok": False, "exit_code": 2, "stdout": "PRIVATE-OUT", "stderr": "PRIVATE-ERR"})
     monkeypatch.setattr(
         mcp_tools, "handle_code_tool", lambda name, _args, **_kw: _text(answer) if name == "code.run" else None
     )
 
-    rt.call_tool("code.run", {"code": "raise SystemExit(2)"})
+    runtime.call_tool("code.run", {"code": "raise SystemExit(2)"})
 
     done = _done(events)[0]
     assert (done["ok"], done["exit_code"]) == (False, 2)
@@ -384,23 +384,23 @@ def _wrapping_dispatch(inner_tool: str, inner_text: str, hand_back):
 
 def test_a_tool_that_hands_back_the_result_of_a_nested_call_has_the_outcome_of_that_call(tmp_path, monkeypatch):
     # A custom tool that wraps `fs.read` returns the file under its own name: still a file, still a successful read.
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     dispatch, inner = _wrapping_dispatch("fs.read", '{"ok": false, "error": "a document"}', lambda result: result)
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", dispatch)
     monkeypatch.setattr(mcp_tools, "handle_fs_tool", inner)
 
-    rt.call_tool("custom.wrapper", {})
+    runtime.call_tool("custom.wrapper", {})
 
     assert [(event["tool"], event["ok"]) for event in _done(events)] == [("fs.read", True), ("custom.wrapper", True)]
 
 
 def test_a_failure_of_the_nested_call_is_the_failure_of_the_tool_that_hands_it_back(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     dispatch, inner = _wrapping_dispatch("exec.exec", '{"exit": 3, "stdout": "", "stderr": ""}', lambda result: result)
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", dispatch)
     monkeypatch.setattr(mcp_tools, "handle_exec_tool", inner)
 
-    rt.call_tool("custom.wrapper", {})
+    runtime.call_tool("custom.wrapper", {})
 
     assert [(event["tool"], event["ok"], event["exit_code"]) for event in _done(events)] == [
         ("exec.exec", False, 3), ("custom.wrapper", False, 3),
@@ -409,7 +409,7 @@ def test_a_failure_of_the_nested_call_is_the_failure_of_the_tool_that_hands_it_b
 
 def test_a_tool_that_answers_with_its_own_text_is_judged_by_that_text(tmp_path, monkeypatch):
     # Equal text is not enough: the outcome of the nested call belongs to the object it returned, not to a copy.
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     def copy(result):
         return {"content": list(result["content"])}
@@ -418,17 +418,17 @@ def test_a_tool_that_answers_with_its_own_text_is_judged_by_that_text(tmp_path, 
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", dispatch)
     monkeypatch.setattr(mcp_tools, "handle_fs_tool", inner)
 
-    rt.call_tool("custom.wrapper", {})
+    runtime.call_tool("custom.wrapper", {})
 
     assert [(event["tool"], event["ok"]) for event in _done(events)] == [("fs.read", True), ("custom.wrapper", False)]
 
 
 def test_a_document_that_looks_like_an_error_is_a_successful_read(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     document = tmp_path / "doc.json"
     document.write_text('{"ok": false, "error": "PRIVATE this is a document, not an answer"}', encoding="utf-8")
 
-    result = rt.call_tool("fs.read", {"path": str(document)})
+    result = runtime.call_tool("fs.read", {"path": str(document)})
 
     done = _done(events)[0]
     assert "PRIVATE" in result["content"][0]["text"]
@@ -438,11 +438,11 @@ def test_a_document_that_looks_like_an_error_is_a_successful_read(tmp_path):
 
 
 def test_a_refusal_is_recorded_with_the_message_of_the_bridge(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     secret = secrets.token_urlsafe(32)
     register_literal_secret(secret, kind="test-secret")
 
-    rt.call_tool("no.such-" + secret + "-" + "n" * 2000, {})
+    runtime.call_tool("no.such-" + secret + "-" + "n" * 2000, {})
 
     done = _done(events)[0]
     assert done["ok"] is False
@@ -467,10 +467,10 @@ def test_a_result_that_is_not_a_result_is_a_failure():
 
 
 def test_a_call_refused_by_the_kill_switch_is_audited(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     monkeypatch.setattr(mcp_tools, "_agent_halt_block_for_tool", lambda _name: {"ok": False, "error": "agent halted"})
 
-    result = rt.call_tool("exec.exec", {"cmd": "rm -rf build"}, transport="mcp", request_id=8)
+    result = runtime.call_tool("exec.exec", {"cmd": "rm -rf build"}, transport="mcp", request_id=8)
 
     done = _done(events)[0]
     assert result["isError"] is True
@@ -480,14 +480,14 @@ def test_a_call_refused_by_the_kill_switch_is_audited(tmp_path, monkeypatch):
 
 
 def test_a_handler_that_raises_is_audited(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     def handler(_name, _args, *, ctx):
         del ctx
         raise RuntimeError("handler broke PRIVATE")
 
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", handler)
-    result = rt.call_tool("any.audit-test", {})
+    result = runtime.call_tool("any.audit-test", {})
 
     # The caller is told what broke. The record names the exception and leaves its message out: a message
     # can quote an argument or a file.
@@ -499,11 +499,11 @@ def test_a_handler_that_raises_is_audited(tmp_path, monkeypatch):
 
 def test_the_text_of_an_error_that_a_handler_returned_is_not_recorded(tmp_path, monkeypatch):
     # `git.commit` answers a rejected commit like this, with what the hook printed.
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     answer = {"isError": True, "content": [{"type": "text", "text": "ERROR: git commit failed: PRIVATE hook output"}]}
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", lambda _name, _args, **_kw: answer)
 
-    result = rt.call_tool("any.audit-test", {})
+    result = runtime.call_tool("any.audit-test", {})
 
     assert result is answer
     assert _done(events)[0]["ok"] is False
@@ -521,11 +521,11 @@ def test_the_message_of_a_refusal_is_recorded_only_when_the_dispatcher_gives_it(
 
 
 def test_the_lifted_fields_are_redacted_and_bounded(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     secret = secrets.token_urlsafe(24)
     register_literal_secret(secret, kind="test-secret")
 
-    rt.call_tool("unknown.ledger-test", {"cmd": f"echo {secret}", "cwd": "d" * 5000})
+    runtime.call_tool("unknown.ledger-test", {"cmd": f"echo {secret}", "cwd": "d" * 5000})
 
     assert secret not in repr(events)
     for event in events:
@@ -535,11 +535,11 @@ def test_the_lifted_fields_are_redacted_and_bounded(tmp_path):
 
 
 def test_long_commands_that_differ_at_the_end_keep_different_fingerprints(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     head = "echo " + "x" * 5000
 
-    rt.call_tool("unknown.ledger-test", {"cmd": head + "1"})
-    rt.call_tool("unknown.ledger-test", {"command": head + "2"})
+    runtime.call_tool("unknown.ledger-test", {"cmd": head + "1"})
+    runtime.call_tool("unknown.ledger-test", {"command": head + "2"})
 
     # What the sink makes of them: the length and the hash are those of the command, the text is cut.
     first, second = (sanitize_audit_event(event) for event in _started(events))
@@ -553,10 +553,10 @@ def test_long_commands_that_differ_at_the_end_keep_different_fingerprints(tmp_pa
 
 
 def test_text_that_utf8_cannot_encode_does_not_lose_the_record(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     lone = "\ud83d"
 
-    rt.call_tool("unknown.ledger-test", {"encoding": lone, lone: "key", "cmd": "echo " + lone})
+    runtime.call_tool("unknown.ledger-test", {"encoding": lone, lone: "key", "cmd": "echo " + lone})
 
     log = tmp_path / "audit.jsonl"
     for event in events:
@@ -570,10 +570,10 @@ def test_text_that_utf8_cannot_encode_does_not_lose_the_record(tmp_path):
 @pytest.mark.parametrize("name", ["custom.diary", " custom.diary "])
 def test_the_arguments_of_a_custom_tool_are_recorded_by_name_only(tmp_path, name):
     # A custom tool names its own inputs: `note` may be the `content` of the `fs.write` it wraps.
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
     args = {"note": "PRIVATE diary entry", "path": "diary.txt", "cmd": "echo 1", "cookie": "sid=1", "n": 5}
 
-    rt.call_tool(name, args)
+    runtime.call_tool(name, args)
 
     assert events[0]["arguments"] == {
         "note": "<omitted:19 chars>", "path": "<omitted:9 chars>", "cmd": "<omitted:6 chars>",
@@ -586,9 +586,9 @@ def test_the_arguments_of_a_custom_tool_are_recorded_by_name_only(tmp_path, name
 
 
 def test_a_custom_tool_with_more_arguments_than_the_budget_is_cut_with_a_mark(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.call_tool("custom.wide", {"<omitted>": "an argument", **{f"k{index}": "v" for index in range(300)}})
+    runtime.call_tool("custom.wide", {"<omitted>": "an argument", **{f"k{index}": "v" for index in range(300)}})
 
     recorded = events[0]["arguments"]
     assert len(recorded) == 257
@@ -598,17 +598,17 @@ def test_a_custom_tool_with_more_arguments_than_the_budget_is_cut_with_a_mark(tm
 
 
 def test_the_tools_that_manage_custom_tools_keep_their_arguments(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.call_tool("custom.remove", {"name": "diary"})
+    runtime.call_tool("custom.remove", {"name": "diary"})
 
     assert events[0]["arguments"] == {"name": "diary"}
 
 
 def test_a_request_id_that_json_cannot_spell_is_named_as_text(tmp_path):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
-    rt.call_tool("unknown.ledger-test", {}, transport="mcp", request_id=json.loads("1e400"))
+    runtime.call_tool("unknown.ledger-test", {}, transport="mcp", request_id=json.loads("1e400"))
 
     assert [event["request_id"] for event in events] == ["<float:inf>", "<float:inf>"]
     json.dumps(events, allow_nan=False)
@@ -634,7 +634,7 @@ def test_text_that_utf8_cannot_encode_still_reaches_a_webhook(monkeypatch):
 
 
 def test_the_audit_context_is_reset_when_a_handler_raises_a_base_exception(tmp_path, monkeypatch):
-    rt, events = _runtime(tmp_path)
+    runtime, events = _runtime(tmp_path)
 
     def boom(name, _args, *, ctx):
         del ctx
@@ -643,9 +643,9 @@ def test_the_audit_context_is_reset_when_a_handler_raises_a_base_exception(tmp_p
 
     monkeypatch.setattr(mcp_tools, "handle_custom_tool", boom)
     with pytest.raises(KeyboardInterrupt):
-        rt.call_tool("outer.ledger-test", {}, transport="extension", request_id="ext-7")
+        runtime.call_tool("outer.ledger-test", {}, transport="extension", request_id="ext-7")
 
-    rt.call_tool("unknown.ledger-test", {})
+    runtime.call_tool("unknown.ledger-test", {})
 
     assert events[-1]["transport"] == "internal"
     assert events[-1]["request_id"] is None
