@@ -1,5 +1,18 @@
 ## v4.173.0 — unreleased
 
+### TLS: the self-signed certificate has a 3072-bit key (#811)
+
+- `auto_cert` made the bridge's self-signed certificate with a 2048-bit
+    RSA key, through `openssl` or through the `cryptography` package. Both
+    now make a 3072-bit key, from one constant (`RSA_KEY_BITS` in
+    `arena/tls/handlers.py`). A `POST /v1/tls` with `auto_cert: true`,
+    while no certificate path is configured, writes the certificate anew,
+    so the next such request replaces a 2048-bit one.
+- The reason it is here now: the semgrep rule
+    `insufficient-rsa-key-size` began to report the 2048-bit key on
+    12 December, and the required check `Security required` went red on
+    every pull request for code none of them changed.
+
 ### MCP on the official SDK, and the Python floor (#732, #766, #790)
 
 - **Behaviour change.** `/mcp`, `/sse` and `/messages` are served by the
