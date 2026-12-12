@@ -24,6 +24,11 @@ TLS_CONFIG: dict[str, Any] = {
     "tailscale_cert": False,  # Use Tailscale cert
 }
 
+# The size of the RSA key of the self-signed certificate. 2048 bits is what the
+# code asked for until v4.173.0; 3072 is the size NIST SP 800-57 pairs with
+# 128-bit security, and what the semgrep rule `insufficient-rsa-key-size` asks for.
+RSA_KEY_BITS = 3072
+
 
 @dataclass(frozen=True)
 class TlsHandlers:
@@ -45,7 +50,7 @@ def generate_self_signed_cert(*, log_info: Any = None, log_warning: Any = None) 
     if shutil.which("openssl"):
         try:
             subprocess.run([
-                "openssl", "req", "-x509", "-newkey", "rsa:2048",
+                "openssl", "req", "-x509", "-newkey", f"rsa:{RSA_KEY_BITS}",
                 "-keyout", key_path, "-out", cert_path,
                 "-days", "365", "-nodes",
                 "-subj", "/CN=arena-bridge/O=Arena/C=US",
@@ -64,7 +69,7 @@ def generate_self_signed_cert(*, log_info: Any = None, log_warning: Any = None) 
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import NameOID
 
-        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=RSA_KEY_BITS)
         subject = issuer = x509.Name([
             x509.NameAttribute(NameOID.COMMON_NAME, "arena-bridge"),
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Arena"),
