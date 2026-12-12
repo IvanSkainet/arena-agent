@@ -14,7 +14,8 @@
 ## Действующая merge policy
 
 Исторические оценки и рекомендации ниже не изменяют живые branch rules.
-Текущий `master` требует SonarCloud, Codacy, CodeScene и CodeFactor. Их
+Текущий `master` требует SonarCloud, Codacy, CodeScene, CodeFactor, а с
+12.12.2026 ещё GitGuardian и Socket Security (решение оператора, #814). Их
 отсутствие, отказ или quota-limited ответ нельзя выдавать за одобрение либо
 обходить. CodeRabbit, cubic и Sourcery остаются дополнительными review
 поверхностями; Qodo и DeepSource на PR больше не отчитываются (сверено
@@ -126,7 +127,7 @@ e2e-installed — естественное продолжение «продви
 
 ## Перекалибровка AI-review по живым PR (2026-08-14, Asia/Yekaterinburg)
 
-<!-- ai-review-policy: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor;exact-head-required -->
+<!-- ai-review-policy: keep=coderabbit,sonarqube-cloud,codacy,sourcery,codefactor,cubic,codescene;absent=qodo,deepsource;required-master=sonarqube-cloud,codacy,codescene,codefactor,gitguardian,socket-security;exact-head-required -->
 
 <!-- Строка выше отражает действующую политику и обновлена 8.12.2026: CodeRabbit не обязателен с 6.12.2026, Qodo и DeepSource не отчитываются (см. docs/PR_REVIEW_TRIAGE.md). Текст раздела ниже описывает состояние на 14.08.2026. -->
 
