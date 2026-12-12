@@ -19,6 +19,14 @@ def test_relock_uses_untrusted_pr_event_with_narrow_bot_gate() -> None:
     assert "contents: write" in text
 
 
+def test_relock_resolves_at_the_supported_python_floor() -> None:
+    text = source()
+    pyproject = (WORKFLOW.parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'requires-python = ">=3.11"' in pyproject
+    assert "--python-version 3.11" in text
+    assert "--python-version 3.10" not in text
+
+
 def test_old_hash_locked_uv_regenerates_every_pair_including_itself() -> None:
     text = source()
     install = "pip install --only-binary :all: --require-hashes -r requirements-relock.lock"
