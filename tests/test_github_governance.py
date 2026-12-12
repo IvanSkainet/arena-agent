@@ -11,6 +11,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 FORMS = REPO / ".github" / "ISSUE_TEMPLATE"
@@ -21,7 +22,6 @@ GATE = REPO / ".github" / "scripts" / "required_jobs_gate.py"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 SECURITY_WORKFLOW = REPO / ".github" / "workflows" / "security-scan.yml"
 CODACY_CONFIG = REPO / ".codacy.yml"
-yaml = pytest.importorskip("yaml")
 
 CI_BLOCKING = {
     "changes",
