@@ -40,6 +40,8 @@ BASELINE = ROOT / "scripts" / "pyright_baseline.json"
 TARGET = "arena/"
 TIMEOUT_S = 300
 NO_RULE = "(no rule)"
+# The severities `pyright --outputjson` gives a diagnostic. Only the first is counted.
+SEVERITIES = ("error", "warning", "information")
 # npm writes three launchers into node_modules/.bin. On Windows only the
 # `.cmd` one can be started by CreateProcess; the one without an extension is
 # a shell script.
@@ -75,10 +77,15 @@ def _relative(file: str, root: Path) -> str:
 
 
 def _is_error(item: Any) -> bool:
-    """Say whether a diagnostic of the report is an error; one that is not an object is not a report."""
+    """Say whether a diagnostic of the report is an error; one of no known severity is not a report."""
     if not isinstance(item, dict):
         raise CannotMeasure(f"the report has a diagnostic that is not an object ({item!r:.80})")
-    return item.get("severity") == "error"
+    # A diagnostic without a severity, or with one this script does not know, may be an error: it is not
+    # passed over as "not an error".
+    severity = item.get("severity")
+    if severity not in SEVERITIES:
+        raise CannotMeasure(f"the report has a diagnostic of an unknown severity ({severity!r:.80})")
+    return severity == "error"
 
 
 def _whole(value: Any) -> bool:
@@ -94,14 +101,23 @@ def _count(value: Any) -> int:
     return value
 
 
+def _name(value: Any) -> str:
+    """Return a name read from JSON; `null`, a number or an empty text is not one."""
+    # `str()` would make the file `None` of a `null`, and the baseline would get that key.
+    if not isinstance(value, str) or not value:
+        raise TypeError(f"{value!r} is not a name")
+    return value
+
+
 def _describe(item: dict[str, Any], root: Path) -> tuple[str, str, str]:
     """Return the file, the rule and a printable line of one diagnostic."""
     try:
-        file = _relative(str(item["file"]), root)
+        file = _relative(_name(item["file"]), root)
         row = _count(item["range"]["start"]["line"]) + 1
+        # Pyright gives no rule to some errors (a syntax error); one that is there is a name.
+        rule = _name(item.get("rule", NO_RULE))
     except (KeyError, TypeError, ValueError) as exc:
-        raise CannotMeasure(f"an error of the report has no file or line ({exc!r})") from exc
-    rule = str(item.get("rule") or NO_RULE)
+        raise CannotMeasure(f"an error of the report has no file, line or rule ({exc!r})") from exc
     first_line = str(item.get("message", "")).partition("\n")[0]
     return file, rule, f"{file}:{row}: {rule}: {first_line}"
 

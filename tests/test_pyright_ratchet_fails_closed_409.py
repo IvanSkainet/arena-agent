@@ -24,6 +24,10 @@
 #   9. a count of the summary, of the baseline or the line of an error is read with `int()`, which takes
 #      `true`, `"0"` and `0.9` -> test_a_report_that_cannot_be_read_is_a_failure,
 #      test_a_baseline_that_cannot_be_read_is_a_failure, test_an_error_without_a_file_or_a_line_is_a_failure.
+#  10. a diagnostic without a severity, or with one that is not `error`, `warning` or `information`, is
+#      passed over as "not an error" -> test_a_report_that_cannot_be_read_is_a_failure.
+#  11. the file or the rule of an error is read with `str()`, which makes `None` of a `null`
+#      -> test_an_error_without_a_file_or_a_line_is_a_failure.
 from __future__ import annotations
 
 import importlib.util
@@ -67,9 +71,10 @@ def _report(errors: list[dict[str, Any]], files: int = 774, **summary: int) -> s
         "file": str(REPO / "arena/x.py"), "severity": "warning", "rule": "reportOptionalMemberAccess",
         "message": "a warning is not counted", "range": {"start": {"line": 1, "character": 0}},
     }
+    note = {**warning, "severity": "information", "message": "neither is a note"}
     return json.dumps({
         "version": "1.1.414",
-        "generalDiagnostics": [*errors, warning],
+        "generalDiagnostics": [*errors, warning, note],
         "summary": {"filesAnalyzed": files, "errorCount": len(errors), "warningCount": 1, **summary},
     })
 
@@ -151,6 +156,14 @@ def test_the_real_script_fails_when_pyright_is_nowhere(
     json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": 0.9, "filesAnalyzed": 9}}),
     json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": 0, "filesAnalyzed": "9"}}),
     json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": None, "filesAnalyzed": 9}}),
+    # A diagnostic of no known severity may be an error: it is not passed over as "not an error".
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [{}], "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [{"severity": None}],
+                "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [{"severity": "Error"}],
+                "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [{"severity": ["error"]}],
+                "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
 ])
 def test_a_report_that_cannot_be_read_is_a_failure(tmp_path: Path, stdout: str) -> None:
     assert _gate(tmp_path, stdout, {}) == 2
@@ -163,6 +176,13 @@ def test_a_report_that_cannot_be_read_is_a_failure(tmp_path: Path, stdout: str) 
     {"range": {"start": {"line": True}}},
     {"range": {"start": {"line": -1}}},
     {"file": None, "range": {"start": {"line": 1}}, "drop": "file"},
+    # A file or a rule that is not a name: `str()` made the file `None` of a `null`, a key of the baseline.
+    {"file": None},
+    {"file": ""},
+    {"file": 5},
+    {"rule": None},
+    {"rule": 7},
+    {"rule": ""},
 ])
 def test_an_error_without_a_file_or_a_line_is_a_failure(
     tmp_path: Path, broken: dict[str, Any], capsys: pytest.CaptureFixture[str],
@@ -174,6 +194,13 @@ def test_an_error_without_a_file_or_a_line_is_a_failure(
         del item["file"]
     assert _gate(tmp_path, _report([item]), {"arena/a.py": {"reportCallIssue": 1}}, returncode=1) == 2
     assert "FAIL-CLOSED" in capsys.readouterr().err
+
+
+def test_an_error_that_pyright_gave_no_rule_is_counted_under_a_name_of_its_own(tmp_path: Path) -> None:
+    item = _error("arena/a.py", "reportCallIssue")
+    del item["rule"]
+    assert _gate(tmp_path, _report([item]), {}, returncode=1) == 1
+    assert _gate(tmp_path, _report([item]), {"arena/a.py": {ratchet.NO_RULE: 1}}, returncode=1) == 0
 
 
 def test_a_report_about_no_files_is_a_failure(tmp_path: Path) -> None:
