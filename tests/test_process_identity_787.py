@@ -91,7 +91,8 @@ class FakePsutil(types.SimpleNamespace):
 
 @pytest.fixture
 def psutil_only(tmp_path, monkeypatch):
-    """A system whose /proc does not name the boot, with a psutil that answers from a table."""
+    """A system whose platform has no process table (Windows, macOS), with a psutil that answers from a table."""
+    monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", False)
     monkeypatch.setattr(process_identity, "_PROC", tmp_path / "no proc here")
     fake = FakePsutil({PID: 1797160025.19})
     monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
@@ -185,6 +186,18 @@ def test_a_boot_file_that_names_nothing_is_no_boot(proc, psutil_only, boot_file,
     (proc.root / "sys" / "kernel" / "random" / "boot_id").write_bytes(boot_file.encode("latin-1"))
     proc.add(PID)
     assert start_marker(PID) == "created:1797160025.19"
+
+
+def test_where_proc_is_a_process_table_but_names_no_boot_no_marker_is_taken_from_the_wall_clock(proc, monkeypatch):
+    # Linux with an unreadable boot_id: psutil's start time there is the tick plus the boot time, and
+    # the boot time moves with the clock, so a clock set would make the live owner look another (cubic, #823).
+    asked = []
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: asked.append(1))
+    (proc.root / "sys" / "kernel" / "random" / "boot_id").unlink()
+    proc.add(PID)
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert process_identity.own_start_marker() is None
+    assert not asked
 
 
 def test_a_boot_file_that_reads_differently_each_time_is_no_boot(proc, psutil_only, monkeypatch):

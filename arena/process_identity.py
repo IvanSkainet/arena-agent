@@ -163,7 +163,11 @@ def start_marker(pid: Any) -> str | NoMarker:
     # below come from one too.
     boot = _boot_id()
     if boot is None:
-        return _created_marker(pid)
+        # Where /proc is this system's process table but names no boot, the start time psutil gives is
+        # built from the wall clock, and a clock set asks whether another process holds the number
+        # (cubic, P2 on #823). Nothing is taken from it then: the caller keeps its safe answer.
+        # Where there is no process table at all (Windows, macOS), psutil's start time is the marker.
+        return NoMarker.UNKNOWN if _PROC_IS_PROCESS_TABLE else _created_marker(pid)
     try:
         tick = _read_stat(pid)[1]
     except (FileNotFoundError, ProcessLookupError):
