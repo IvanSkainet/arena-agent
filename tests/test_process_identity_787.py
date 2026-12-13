@@ -31,10 +31,11 @@ class FakeProc:
     """A stand-in for /proc in a temporary directory."""
 
     def __init__(self, root: Path, monkeypatch):
-        """Point the module at the directory, and answer its question about a free number from a list."""
-        # A stand-in stands for the /proc of Linux and Android, whatever this machine runs: the module
-        # reads it as a process table even where the platform itself has none (Windows), so the flag
-        # travels with the directory the way the directory travels with ``_PROC``.
+        """Point the module at the directory and answer its question about a free number from a list.
+
+        The directory stands for the /proc of Linux and Android wherever the test runs, so the platform
+        flag travels with it.
+        """
         self.root, self.free, self.asked = root, set(), []
         monkeypatch.setattr(process_identity, "_PROC", root)
         monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", True)
@@ -48,6 +49,7 @@ class FakeProc:
         directory = self.root / "sys" / "kernel" / "random"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "boot_id").write_text(boot + "\n", encoding="ascii")
+        return self
 
     def add(self, pid, tick="62506169", parent=1):
         (self.root / str(pid)).mkdir(exist_ok=True)
@@ -58,9 +60,8 @@ class FakeProc:
 
 @pytest.fixture
 def proc(tmp_path, monkeypatch):
-    fake = FakeProc(tmp_path / "proc", monkeypatch)
-    fake.boot()
-    return fake
+    """A /proc with the boot named and no process in it yet."""
+    return FakeProc(tmp_path / "proc", monkeypatch).boot()
 
 
 class FakePsutil(types.SimpleNamespace):
@@ -187,14 +188,11 @@ def test_a_boot_file_that_names_nothing_is_no_boot(proc, boot_file):
     (proc.root / "sys" / "kernel" / "random" / "boot_id").write_bytes(boot_file.encode("latin-1"))
     proc.add(PID)
     assert start_marker(PID) is NoMarker.UNKNOWN
+    assert not proc.asked  # and the number is not asked about either
 
 
-@pytest.mark.parametrize("boot_file", ["", "\n", "\xff\xfe"], ids=["empty", "blank", "not ascii"])
-def test_a_boot_file_that_names_nothing_on_a_platform_without_a_table_is_never_read(
-    psutil_only, boot_file, monkeypatch, tmp_path
-):
+def test_a_platform_without_a_table_has_no_boot_file_to_read(psutil_only):
     # On Windows and macOS there is no boot file at all; psutil's start time is the marker there.
-    (tmp_path / "no proc here").mkdir(exist_ok=True)
     assert start_marker(PID) == "created:1797160025.19"
 
 
@@ -223,22 +221,21 @@ def test_a_boot_file_that_reads_differently_each_time_is_no_boot(proc, monkeypat
 
 @pytest.mark.parametrize(
     ("answer", "expected"),
-    [("NoSuchProcess", NoMarker.GONE), ("AccessDenied", NoMarker.UNKNOWN), ("Error", NoMarker.UNKNOWN)],
+    [("NoSuchProcess", NoMarker.GONE), ("AccessDenied", NoMarker.UNKNOWN), ("Error", NoMarker.UNKNOWN)]
+    + [
+        (OSError(1, "refused below psutil"), NoMarker.UNKNOWN),
+        (RuntimeError("anything"), NoMarker.UNKNOWN),
+        (None, NoMarker.UNKNOWN),
+        ([1.0], NoMarker.UNKNOWN),
+        (b"soon", NoMarker.UNKNOWN),
+    ],
 )
-def test_what_psutil_refuses_is_gone_only_when_it_says_no_such_process(psutil_only, answer, expected):
+def test_what_psutil_answers_settles_the_question_only_when_it_says_no_such_process(psutil_only, answer, expected):
+    # Anything else psutil raises or answers leaves the question open: a marker that cannot be taken.
     psutil_only.table[PID] = answer
     assert start_marker(PID) is expected
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [OSError(1, "refused below psutil"), RuntimeError("anything"), None, [1.0], b"soon"],
-    ids=["OSError", "RuntimeError", "None", "list", "bytes"],
-)
-def test_whatever_else_psutil_raises_or_answers_leaves_the_question_open(psutil_only, answer):
-    psutil_only.table[PID] = answer
-    assert start_marker(PID) is NoMarker.UNKNOWN
-    assert process_identity.own_start_marker() is None or PID != os.getpid()
+    if expected is NoMarker.UNKNOWN:
+        assert process_identity.own_start_marker() is None or PID != os.getpid()
 
 
 def test_a_psutil_that_has_no_name_for_a_missing_process_leaves_the_question_open(psutil_only):
