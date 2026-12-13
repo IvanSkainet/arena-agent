@@ -31,11 +31,9 @@ class FakeProc:
     """A stand-in for /proc in a temporary directory."""
 
     def __init__(self, root: Path, monkeypatch):
-        """Point the module at the directory and answer its question about a free number from a list.
-
-        The directory stands for the /proc of Linux and Android wherever the test runs, so the platform
-        flag travels with it.
-        """
+        """Point the module at the directory and answer its question about a free number from a list."""
+        # The directory stands for the /proc of Linux and Android wherever the test runs, so the platform
+        # flag travels with it.
         self.root, self.free, self.asked = root, set(), []
         monkeypatch.setattr(process_identity, "_PROC", root)
         monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", True)
