@@ -1,9 +1,7 @@
-"""Every name, limit and text of the audit copy of a tool call, one by one (#764).
-
-`mutmut` on `arena/mcp/call_audit.py` left 51 changes of the file that no test noticed: a name taken out of
-the list of content keys, the duration computed with the wrong sign, a limit moved by one. Each test here
-fails for at least one of them.
-"""
+"""Every name, limit and text of the audit copy of a tool call, one by one (#764)."""
+# `mutmut` on `arena/mcp/call_audit.py` left 51 changes of the file that no test noticed: a name taken out of
+# the list of content keys, the duration computed with the wrong sign, a limit moved by one. Each test here
+# fails for at least one of them.
 from __future__ import annotations
 
 import dataclasses
@@ -98,10 +96,10 @@ def test_the_list_of_argument_names_ends_with_one_mark_at_the_limit(extra):
 
 @pytest.mark.parametrize("value", [5, "", ["ls"], None])
 def test_a_command_that_is_not_a_text_is_not_lifted_next_to_the_event(value):
-    start, completion = _records_of("exec.exec", {"cmd": value, "cwd": "/tmp"})
+    start, completion = _records_of("exec.exec", {"cmd": value, "cwd": "/srv/project"})
 
     assert "cmd" not in start
-    assert (start["type"], start["cwd"], start["arg_keys"]) == ("mcp_tool_call_start", "/tmp", ["cmd", "cwd"])
+    assert (start["type"], start["cwd"], start["arg_keys"]) == ("mcp_tool_call_start", "/srv/project", ["cmd", "cwd"])
     assert completion["type"] == "mcp_tool_call"
 
 
