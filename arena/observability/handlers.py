@@ -193,7 +193,9 @@ def make_observability_handlers(ctx: ObservabilityHandlerContext) -> Observabili
         await response.prepare(request)
 
         async def _emit(payload: dict) -> None:
-            line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+            # Half a surrogate pair, which the audit file keeps as the escape `\ud83d`, is sent as that same
+            # escape: a strict encoder raised on it and the stream ended there.
+            line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8", "backslashreplace")
             await response.write(line)
 
         emitted = 0

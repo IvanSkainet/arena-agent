@@ -3,9 +3,13 @@ from __future__ import annotations
 
 
 def build_extension_bridge_registry(env, registry: dict) -> None:
+    def call_tool_with_metadata(tool: str, arguments: dict, transport: str, request_id: str):
+        return env.call_tool(tool, arguments, transport=transport, request_id=request_id)
+
     runtime_ctx = env.ExtensionBridgeRuntimeContext(
         call_tool=env.call_tool,
         audit=env.audit,
+        call_tool_with_metadata=call_tool_with_metadata,
     )
     runtime = env.make_extension_bridge_runtime(runtime_ctx)
     registry.update({

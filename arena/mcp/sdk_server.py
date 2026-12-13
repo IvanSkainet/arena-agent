@@ -33,6 +33,11 @@ MAX_BODY_BYTES = 50 * 1024 * 1024
 _ACCEPT = (b"accept", b"application/json, text/event-stream")
 
 
+def _sdk_request_id(request_context: Any) -> Any:
+    request_id = getattr(request_context, "request_id", 0)
+    return 0 if request_id is None else request_id
+
+
 def _accepting_both(app: Any) -> Any:
     # The bridge has always answered whatever a client accepts; the SDK refuses a request that does not list both types.
     async def wrapped(scope: dict, receive: Any, send: Any) -> None:
@@ -140,10 +145,13 @@ class SdkMcp:
             raise MCPError(-32603, "bridge returned no catalogue for tools/list")
         return ListToolsResult(tools=[Tool.model_validate(t) for t in out["result"]["tools"]])
 
-    async def _call_tool(self, _ctx: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
+    async def _call_tool(
+        self, request_context: ServerRequestContext[Any], params: CallToolRequestParams
+    ) -> CallToolResult:
+        request_id = _sdk_request_id(request_context)
         msg = {
             "jsonrpc": "2.0",
-            "id": 0,
+            "id": request_id,
             "method": "tools/call",
             "params": {"name": params.name, "arguments": params.arguments or {}},
         }

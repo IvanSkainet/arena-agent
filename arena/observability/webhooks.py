@@ -118,7 +118,7 @@ def fire_webhooks(event: dict[str, Any], *, load_fn: Callable[[], dict[str, Any]
         filters = set(config.get("events", ["*"]))
         if "*" not in filters and event_type not in filters:
             return
-        payload = json.dumps(event, ensure_ascii=False).encode("utf-8")
+        payload = json.dumps(event, ensure_ascii=False).encode("utf-8", "backslashreplace")
         now = _now()
         for url in config["urls"]:
             if now < _breaker_for(url)["open_until"]:
