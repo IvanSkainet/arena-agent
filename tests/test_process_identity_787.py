@@ -407,13 +407,15 @@ def test_on_a_system_whose_proc_is_not_a_process_table_nothing_is_read_from_it(m
 
 
 def test_the_stock_path_is_read_as_a_table_exactly_where_the_platform_has_one():
-    # No monkeypatching: this is the default the module ships with on this platform.
+    # No monkeypatching: this is the default the module ships with on this platform. The answer is the
+    # platform's, not the boot file's: Linux without a readable boot_id still has a process table.
     assert process_identity._PROC == process_identity._SYSTEM_PROC
-    assert process_identity._reads_the_process_table() is HAS_PROC
-    if HAS_PROC:
-        assert isinstance(process_identity.proc_pids(), list)
-    else:
+    table = process_identity._PROC_IS_PROCESS_TABLE
+    assert process_identity._reads_the_process_table() is table
+    if not table:
         assert process_identity.proc_pids() is None
+    elif Path("/proc").is_dir():
+        assert isinstance(process_identity.proc_pids(), list)
 
 
 @pytest.mark.parametrize(
@@ -517,7 +519,12 @@ def test_a_real_child_has_a_marker_of_its_own():
     child = _child()
     try:
         marker = start_marker(child.pid)
-        assert isinstance(marker, str), marker
+        if not isinstance(marker, str):
+            # No marker can be taken on this machine (Linux with an unreadable boot_id): that is the
+            # module's answer, and it is the same for every process.
+            assert marker is NoMarker.UNKNOWN
+            assert start_marker(os.getpid()) is NoMarker.UNKNOWN
+            return
         assert marker == start_marker(child.pid)
         assert same_process(marker, child.pid) is True
         assert same_process(marker, os.getpid()) is False
@@ -534,6 +541,10 @@ def test_a_reaped_child_is_gone_and_its_record_is_not_the_owner():
     marker = start_marker(child.pid)
     child.kill()
     child.wait()
+    if not isinstance(marker, str):
+        # Without a marker the question is open before and after the child ends (no boot_id to ask).
+        assert start_marker(child.pid) is NoMarker.UNKNOWN
+        return
     assert start_marker(child.pid) is NoMarker.GONE
     assert same_process(marker, child.pid) is False
 
@@ -672,8 +683,14 @@ def test_a_record_without_a_marker_is_read_as_before(proc, monkeypatch):
     monkeypatch.setattr(process_identity, "same_process", lambda recorded, pid: pytest.fail("the marker was read"))
     monkeypatch.setattr(queue, "same_process", lambda recorded, pid: pytest.fail("the marker was read"))
     assert queue._owner_is_alive({"owner_created_at": None}, PID, _alive) is True
-    assert queue._owner_is_alive({"owner_start": None, "owner_created_at": None}, PID, _alive) is True
     assert queue._owner_is_alive({}, PID, _alive) is True
+
+
+def test_an_explicit_null_marker_keeps_a_live_owner_whatever_the_clock_did(monkeypatch):
+    # This release writes owner_start: null where no marker could be taken; the start time beside it is
+    # built from the clock, so it is not read for such a record (#823, CodeRabbit).
+    monkeypatch.setattr(queue, "_owner_identity_matches", lambda *_: pytest.fail("the older start time was read"))
+    assert queue._owner_is_alive({"owner_start": None, "owner_created_at": 1.0}, PID, _alive) is True
 
 
 def _reclaim(tmp_path, record):

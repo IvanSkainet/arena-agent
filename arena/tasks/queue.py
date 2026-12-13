@@ -207,13 +207,16 @@ def reclaim_interrupted_tasks(
 
 # The number is asked first: an owner that is not alive leaves the task to reclaim whatever the marker
 # says. A live number is then decided by its start marker, and a marker that cannot be compared here
-# leaves the task with its owner. A record with no marker (absent, the field a release up to 4.172.0
-# wrote, or null, this one when no marker was available) is read as that release read it.
+# leaves the task with its owner. A record with no marker is read the way the release that wrote it
+# read it: one of this release wrote ``owner_start: null`` when no marker could be taken, and the
+# live number keeps the task (its start time beside it moves with the clock -- #823); one of a release
+# up to 4.172.0 has no ``owner_start`` at all and is decided by ``owner_created_at`` as before.
 def _owner_is_alive(task: dict[str, Any], pid: int, alive: Callable[[int], bool]) -> bool:
     if not alive(pid):
         return False
-    if task.get("owner_start") is not None:
-        return same_process(task["owner_start"], pid) is not False
+    if "owner_start" in task:
+        marker = task["owner_start"]
+        return True if marker is None else same_process(marker, pid) is not False
     identity = task.get("owner_created_at")
     if identity is None:
         return True  # Older records do not establish a process-start identity.
