@@ -3,6 +3,7 @@
 These helpers own JSON task-file manipulation. They do not know about aiohttp or
 bridge globals; callers pass queue directory paths explicitly.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from arena import process_identity
 from arena.private_paths import (
     create_staged_file,
     directory_matches,
@@ -22,7 +24,6 @@ from arena.private_paths import (
     unlink_staged,
 )
 from arena.private_state import private_directory, write_private_json
-from arena import process_identity
 from arena.process_identity import same_process
 from arena.tasks.ownership import _windows_pid_is_alive
 
@@ -224,7 +225,7 @@ def _owner_identity_matches(pid: int, identity: Any) -> bool:
     if psutil is None:
         return True  # Without an identity probe, never steal a live PID.
     try:
-        return abs(psutil.Process(pid).create_time() - float(identity)) < .01
+        return abs(psutil.Process(pid).create_time() - float(identity)) < 0.01
     except psutil.NoSuchProcess:
         return False
     except (psutil.AccessDenied, TypeError, ValueError, OverflowError):
@@ -309,8 +310,7 @@ def _link_failed_task(temporary: Path, target: Path, parent_fd: int | None) -> b
         if parent_fd is None:
             _link(temporary, target)
         else:
-            _link(temporary.name, target.name, src_dir_fd=parent_fd,
-                    dst_dir_fd=parent_fd, follow_symlinks=False)
+            _link(temporary.name, target.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
     except FileExistsError:
         return False
     return True

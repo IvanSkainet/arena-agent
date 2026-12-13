@@ -1,4 +1,5 @@
 """The start marker of a process: what it is, when there is none, and what a task record does with it (#787)."""
+
 from __future__ import annotations
 
 import json
@@ -68,6 +69,7 @@ class FakePsutil(types.SimpleNamespace):
 
     def __init__(self, table):
         """Take what each process number answers: a start time, or the exception to raise."""
+
         class Error(Exception):
             pass
 
@@ -153,8 +155,11 @@ def test_an_entry_that_cannot_be_read_is_a_process_that_cannot_be_inspected(proc
     assert proc.asked == []
 
 
-@pytest.mark.parametrize("line", ["", "4400 (name", "4400 (name) S 1", "4400 (name) S 1 " + "0 " * 17 + "soon 0"],
-                         ids=["empty", "no bracket", "too short", "tick is not a number"])
+@pytest.mark.parametrize(
+    "line",
+    ["", "4400 (name", "4400 (name) S 1", "4400 (name) S 1 " + "0 " * 17 + "soon 0"],
+    ids=["empty", "no bracket", "too short", "tick is not a number"],
+)
 def test_a_stat_line_that_does_not_hold_a_start_tick_gives_no_marker(proc, line):
     (proc.root / str(PID)).mkdir()
     (proc.root / str(PID) / "stat").write_text(line, encoding="ascii")
@@ -193,15 +198,20 @@ def test_a_boot_file_that_reads_differently_each_time_is_no_boot(proc, psutil_on
     assert next(names, None) is None
 
 
-@pytest.mark.parametrize(("answer", "expected"), [("NoSuchProcess", NoMarker.GONE), ("AccessDenied", NoMarker.UNKNOWN),
-                                                  ("Error", NoMarker.UNKNOWN)])
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [("NoSuchProcess", NoMarker.GONE), ("AccessDenied", NoMarker.UNKNOWN), ("Error", NoMarker.UNKNOWN)],
+)
 def test_what_psutil_refuses_is_gone_only_when_it_says_no_such_process(psutil_only, answer, expected):
     psutil_only.table[PID] = answer
     assert start_marker(PID) is expected
 
 
-@pytest.mark.parametrize("answer", [OSError(1, "refused below psutil"), RuntimeError("anything"), None, [1.0], b"soon"],
-                         ids=["OSError", "RuntimeError", "None", "list", "bytes"])
+@pytest.mark.parametrize(
+    "answer",
+    [OSError(1, "refused below psutil"), RuntimeError("anything"), None, [1.0], b"soon"],
+    ids=["OSError", "RuntimeError", "None", "list", "bytes"],
+)
 def test_whatever_else_psutil_raises_or_answers_leaves_the_question_open(psutil_only, answer):
     psutil_only.table[PID] = answer
     assert start_marker(PID) is NoMarker.UNKNOWN
@@ -304,18 +314,37 @@ def test_a_process_that_is_gone_is_not_the_same_and_one_that_cannot_be_inspected
     assert same_process(recorded, PID) is False
 
 
-@pytest.mark.parametrize("recorded", [
-    None, 62506169, 1797160025.19, ["tick", BOOT, "62506169"], "", "tick", f"tick:{BOOT}", f"tick:{BOOT}:",
-    f"tick:{BOOT}:soon", f"tick:{BOOT}:62506169\n", f" tick:{BOOT}:62506169", "tick:boot:62506169",
-    f"TICK:{BOOT}:62506169", "created:", "created:soon", "created:nan", "created:inf", "created:-1.0", "created:1e9",
-    f"other:{BOOT}:62506169"])
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        None,
+        62506169,
+        1797160025.19,
+        ["tick", BOOT, "62506169"],
+        "",
+        "tick",
+        f"tick:{BOOT}",
+        f"tick:{BOOT}:",
+        f"tick:{BOOT}:soon",
+        f"tick:{BOOT}:62506169\n",
+        f" tick:{BOOT}:62506169",
+        "tick:boot:62506169",
+        f"TICK:{BOOT}:62506169",
+        "created:",
+        "created:soon",
+        "created:nan",
+        "created:inf",
+        "created:-1.0",
+        "created:1e9",
+        f"other:{BOOT}:62506169",
+    ],
+)
 def test_what_is_not_a_marker_is_not_compared_and_no_process_is_looked_up(proc, recorded, monkeypatch):
     monkeypatch.setattr(process_identity, "start_marker", lambda pid: pytest.fail("the process was looked up"))
     assert same_process(recorded, PID) is None
 
 
-def test_a_marker_of_one_kind_is_not_compared_with_a_process_that_has_the_other_kind(
-        proc, psutil_only, monkeypatch):
+def test_a_marker_of_one_kind_is_not_compared_with_a_process_that_has_the_other_kind(proc, psutil_only, monkeypatch):
     assert same_process(f"tick:{BOOT}:62506169", PID) is None
     monkeypatch.setattr(process_identity, "_PROC", proc.root)
     proc.add(PID)
@@ -378,10 +407,18 @@ def test_where_the_platform_has_no_proc_a_dir_given_by_a_test_is_still_read(monk
     assert process_identity.proc_stat(4242) == (1, "31")
 
 
-@pytest.mark.parametrize(("recorded", "expected"), [
-    ("created:1797160025.19", True), ("created:1797160025.195", True), ("created:1797160025.185", True),
-    ("created:1797160025.21", False), ("created:1797160025.17", False), ("created:1797160025", False),
-    ("created:0", False)])
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [
+        ("created:1797160025.19", True),
+        ("created:1797160025.195", True),
+        ("created:1797160025.185", True),
+        ("created:1797160025.21", False),
+        ("created:1797160025.17", False),
+        ("created:1797160025", False),
+        ("created:0", False),
+    ],
+)
 def test_start_times_from_psutil_are_the_same_within_a_hundredth_of_a_second(psutil_only, recorded, expected):
     assert same_process(recorded, PID) is expected
 
@@ -483,10 +520,13 @@ def test_a_marker_that_cannot_be_compared_here_leaves_the_task_with_its_owner(pr
     assert queue._owner_is_alive(task, PID, _alive) is True
 
 
-@pytest.mark.parametrize(("recorded", "expected"), [
-    ("created:1797160025.19", True), ("created:1797160025.185", True), ("created:1.0", False)])
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [("created:1797160025.19", True), ("created:1797160025.185", True), ("created:1.0", False)],
+)
 def test_a_created_marker_is_compared_with_the_start_time_even_where_the_boot_is_readable(
-        proc, psutil_only, recorded, expected):
+    proc, psutil_only, recorded, expected
+):
     proc.add(PID)
     assert queue._owner_is_alive({"owner_start": recorded}, PID, _alive) is expected
 
@@ -498,8 +538,7 @@ def test_a_created_marker_of_a_process_that_is_gone_has_no_owner(proc, psutil_on
     assert queue._owner_is_alive({"owner_start": "created:1797160025.19"}, PID, _alive) is False
 
 
-def test_a_created_marker_that_psutil_cannot_answer_for_leaves_the_task_with_its_owner(
-        proc, psutil_only, monkeypatch):
+def test_a_created_marker_that_psutil_cannot_answer_for_leaves_the_task_with_its_owner(proc, psutil_only, monkeypatch):
     fake = FakePsutil({PID: "AccessDenied"})
     monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
     proc.add(PID)

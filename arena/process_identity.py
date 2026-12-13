@@ -1,4 +1,5 @@
 """Whether a process number still belongs to the process that was recorded under it (#787)."""
+
 from __future__ import annotations
 
 import enum

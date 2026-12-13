@@ -1,4 +1,5 @@
 """Last-resort task cleanup where psutil may not list a process tree, or is not installed (#782)."""
+
 from __future__ import annotations
 
 import contextlib
@@ -49,7 +50,13 @@ class Table:
     def __init__(self, **facts):
         """Take the parent links and what psutil refuses: children_denied, created_denied, kill_errors, wait_errors."""
         self.parents = dict(facts.get("parents", PARENTS))
-        self.refused = {"children_denied": False, "created_denied": False, "kill_errors": {}, "wait_errors": {}, **facts}
+        self.refused = {
+            "children_denied": False,
+            "created_denied": False,
+            "kill_errors": {},
+            "wait_errors": {},
+            **facts,
+        }
         self.created: dict[int, float] = {}
         self.killed: list[int] = []
         self.waited: dict[int, float] = {}
@@ -123,8 +130,12 @@ class Proc:
 def fake_psutil(table):
     """A module object that stands for psutil over the given table."""
     return types.SimpleNamespace(
-        Error=_Error, NoSuchProcess=_NoSuchProcess, AccessDenied=_AccessDenied,
-        TimeoutExpired=_TimeoutExpired, Process=table.process)
+        Error=_Error,
+        NoSuchProcess=_NoSuchProcess,
+        AccessDenied=_AccessDenied,
+        TimeoutExpired=_TimeoutExpired,
+        Process=table.process,
+    )
 
 
 @pytest.fixture(name="psutil_table")
@@ -167,10 +178,13 @@ def test_psutil_lists_the_tree_and_proc_is_not_asked(psutil_table, proc):
     assert proc.killed == []
 
 
-@pytest.mark.parametrize(("error", "said"), [
-    (_AccessDenied, [f"Task cleanup: pid {LEAF_A} was not killed (_AccessDenied)"]),
-    (_NoSuchProcess, []),  # It ended since psutil listed it: there is nothing to report.
-])
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (_AccessDenied, [f"Task cleanup: pid {LEAF_A} was not killed (_AccessDenied)"]),
+        (_NoSuchProcess, []),  # It ended since psutil listed it: there is nothing to report.
+    ],
+)
 def test_a_process_psutil_did_not_kill_does_not_stop_the_rest(psutil_table, caplog, error, said):
     table = psutil_table(kill_errors={LEAF_A: error})
     with caplog.at_level(logging.WARNING, logger=LOGGER):
@@ -193,7 +207,9 @@ def test_a_descendant_that_may_not_be_waited_for_does_not_cut_the_others_short(p
         _clean_up()
     leaves_first_worker_last(table.killed)
     assert sorted(table.waited) == [SHELL, LEAF_A, LEAF_B]
-    assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {SHELL} could not be waited for (_AccessDenied)"]
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Task cleanup: pid {SHELL} could not be waited for (_AccessDenied)"
+    ]
 
 
 def test_a_worker_psutil_does_not_know_is_not_looked_for_in_proc(psutil_table, proc):
@@ -286,7 +302,9 @@ def test_a_process_read_below_a_number_that_then_passed_to_a_child_of_the_worker
     assert proc.killed == [child, WORKER]
 
 
-def test_the_identity_is_the_creation_time_where_psutil_tells_it_and_the_start_tick_where_it_does_not(psutil_table, proc):
+def test_the_identity_is_the_creation_time_where_psutil_tells_it_and_the_start_tick_where_it_does_not(
+    psutil_table, proc
+):
     proc.fill()
     table = psutil_table()
     assert worker_tree.worker_identity(WORKER) == ("created", 7.0)
@@ -309,7 +327,8 @@ def test_a_worker_number_that_passed_to_another_process_is_not_the_worker(proc, 
         worker_tree.kill_worker_tree(WORKER, identity)
     assert proc.killed == []
     assert [record.getMessage() for record in caplog.records] == [
-        f"Task cleanup: worker pid {WORKER} has ended and the number is no longer its own; nothing was killed by number"]
+        f"Task cleanup: worker pid {WORKER} has ended and the number is no longer its own; nothing was killed by number"
+    ]
 
 
 def test_psutil_is_not_asked_to_kill_under_a_worker_number_that_passed_to_another_process(psutil_table, proc):
@@ -338,7 +357,9 @@ def test_a_refused_signal_is_logged_and_a_lost_race_is_not(proc, caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         _clean_up()
     leaves_first_worker_last(proc.killed)
-    assert [record.getMessage() for record in caplog.records] == [f"Task cleanup: pid {LEAF_A} was not killed (PermissionError)"]
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Task cleanup: pid {LEAF_A} was not killed (PermissionError)"
+    ]
 
 
 @pytest.mark.usefixtures("no_psutil")
@@ -357,7 +378,9 @@ def test_a_worker_that_was_not_identified_when_it_started_is_not_looked_for_by_i
         worker_tree.kill_worker_tree(WORKER, None)
     assert (table.killed, proc.killed) == ([], [])
     said = [record.getMessage() for record in caplog.records]
-    assert said == [f"Task cleanup: worker pid {WORKER} could not be identified when it started; nothing was killed by number"]
+    assert said == [
+        f"Task cleanup: worker pid {WORKER} could not be identified when it started; nothing was killed by number"
+    ]
 
 
 @pytest.mark.usefixtures("no_psutil")
