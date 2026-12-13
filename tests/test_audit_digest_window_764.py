@@ -116,3 +116,32 @@ def test_the_export_holds_as_many_of_the_last_events_as_were_asked_for(tmp_path)
     # Fewer than one line cannot be asked for: the export then holds the last event.
     assert [event["cmd"] for event in export_audit(path, lines=0)["events"]] == ["command 4"]
     assert export_audit(path, lines=9)["event_count"] == 5
+
+
+def test_bytes_that_are_not_utf8_do_not_cost_the_lines_around_them(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    path.write_bytes(b'{"note": "\xff"}\n{"note": "after"}\n')
+
+    assert last_lines(path, 5) == ['{"note": "\ufffd"}\n', '{"note": "after"}\n']
+
+
+def test_a_call_is_one_event_and_every_line_that_holds_no_event_is_counted():
+    since = datetime.datetime(2026, 12, 13, tzinfo=_UTC)
+    stamp = "2026-12-13T00:00:01+00:00"
+    lines = [
+        json.dumps({"ts": stamp, "type": "mcp_tool_call_start", "call_id": "a1"}),
+        "not json",
+        json.dumps({"ts": stamp, "type": "mcp_tool_call", "call_id": "a1"}),
+        json.dumps({"ts": stamp, "type": "mcp_tool_call_start", "call_id": "b2"}),
+        "[1, 2]",
+        "   ",
+        json.dumps({"type": "exec_start"}),
+    ]
+
+    events, passed_over = window(lines, since)
+
+    assert [(event["type"], event["call_id"]) for event in events] == [
+        ("mcp_tool_call_start", "a1"), ("mcp_tool_call_start", "b2"),
+    ]
+    # Three lines hold text that is not an event with a time; the blank one is not counted.
+    assert passed_over == 3

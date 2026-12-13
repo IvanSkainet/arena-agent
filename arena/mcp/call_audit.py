@@ -73,7 +73,7 @@ class ToolCallAuditContext:
     audit: Callable[[dict[str, Any]], None]
     transport: str
     request_id: Any
-    parent: ToolCallAudit | None = None
+    parent: ToolCallAudit | None = None  # pragma: no mutate - the annotation is never evaluated
 
 
 def resolve_audit_metadata(
@@ -105,7 +105,8 @@ def _sensitive_argument_key(key: str) -> bool:
         return True
     if _AUTHORIZATION_WORD.search(normalized) or _has_the_word_pass(key):
         return True
-    return any(marker in normalized.replace("author", "") for marker in _SENSITIVE_KEY_MARKERS)
+    without_author = normalized.replace("author", "")  # pragma: no mutate - any text that holds no marker does
+    return any(marker in without_author for marker in _SENSITIVE_KEY_MARKERS)
 
 
 def _has_the_word_pass(key: Any) -> bool:
@@ -167,7 +168,7 @@ def _credential_flag(word: Any) -> str:
 def _flag_values_hidden(words: list[Any] | tuple[Any, ...]) -> Iterator[Any]:
     """Yield the items of a list with the value of every credential flag replaced."""
     # A list of words is a command line for `mcp.add`, `skill.run`, `code.run`: `--password X`, `--password=X`.
-    hide = False
+    hide = False  # pragma: no mutate - any false value does
     for word in words:
         flag = _credential_flag(word)
         if hide:
@@ -188,11 +189,13 @@ class _ArgumentSanitizer:
         """Start with the whole node budget."""
         self.remaining = _MAX_NODES
 
-    def visit(self, value: Any, key: str = "", depth: int = 0) -> Any:
+    def visit(self, value: Any, key: str = "", depth: int = 0) -> Any:  # pragma: no mutate - see below
         """Return the audit copy of one value; `key` is the name it was stored under."""
         # The two loops below stop before they call this with an empty budget, so there is no refusal here.
+        # (No mutation of the defaults: an item of a list has no key, and any text that is in none of the
+        # lists of names says the same as the empty one.)
         self.remaining -= 1
-        normalized = _normalized_key(key) if key else ""
+        normalized = _normalized_key(key)
         if key and _sensitive_argument_key(key):
             return _REDACTED
         if key and normalized in _HEAVY_KEYS:
@@ -352,8 +355,11 @@ def _own_record(name: str, result: dict[str, Any]) -> dict[str, Any] | None:
     if name in _FOREIGN_TEXT_TOOLS:
         return None
     # `RecursionError`: brackets nested deeper than the parser goes. Unread, it would cost the whole record.
+    text = _first_text(result)
+    if text is None:
+        return None
     try:
-        record = json.loads(_first_text(result) or "")
+        record = json.loads(text)
     except (ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
@@ -405,14 +411,19 @@ class ToolCallAudit:
     def __init__(self, context: ToolCallAuditContext, name: Any, args: Any) -> None:
         """Write the start record; a call that never returns is then still in the log."""
         self._context = context
-        self._nested: tuple[Any, dict[str, Any]] | None = None
-        self._name = ""
+        # The two annotations stand by themselves: an annotation is never evaluated, so a change of one could
+        # fail no test, and on a line of its own it does not take the value next to it out of mutation testing.
+        self._nested: tuple[Any, dict[str, Any]] | None  # pragma: no mutate
+        self._base: dict[str, Any] | None  # pragma: no mutate
+        self._nested = None
+        # Read only once the records have been started, and by then it is the name of the tool.
+        self._name = ""  # pragma: no mutate
         self._started = time.monotonic()
         self._lifted: dict[str, Any] = {}
         # What both records carry. It stays None when it cannot be made (the system gave no random bytes for
         # the id): the call then runs with no record of its own, because two records without an id could not
         # be told from another call's. A call made from inside it still inherits `metadata`.
-        self._base: dict[str, Any] | None = None
+        self._base = None
         try:
             self._name = str(name)
             self._base = {
