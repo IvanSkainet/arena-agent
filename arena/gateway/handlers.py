@@ -33,7 +33,9 @@ def _gateway_tool_rpc(
             "params": {"name": name, "arguments": args},
         },
         transport="gateway",
-        audit_request_id=request.headers.get("X-Request-ID"),
+        # The id the server gave the request and answers with in `X-Request-Id` (the client's own when it sent
+        # one); the header is read for a handler that is called without that middleware.
+        audit_request_id=request.get("req_id") or request.headers.get("X-Request-ID"),
     )
 
 

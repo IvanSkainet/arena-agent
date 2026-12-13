@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import json
+import sys
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,11 +11,13 @@ from typing import Any
 
 
 def last_lines(audit_path: Path, count: int) -> list[str]:
-    """Return the last `count` lines of the audit file, or none when it is absent or cannot be read."""
+    """Return the last `count` lines of the audit file; a file that is not there has none."""
+    # A file that is there and cannot be read raises `OSError`: its caller must not take it for an empty log.
+    # `sys.maxsize`: `deque` accepts no length above it, and no file has that many lines.
     try:
         with audit_path.open("r", encoding="utf-8", errors="replace") as log_file:
-            return list(collections.deque(log_file, maxlen=count))
-    except (OSError, ValueError):
+            return list(collections.deque(log_file, maxlen=min(count, sys.maxsize)))
+    except FileNotFoundError:
         return []
 
 

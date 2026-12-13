@@ -331,7 +331,7 @@ def test_the_tools_that_hand_back_foreign_text_are_tools_of_the_catalogue():
 
 @pytest.mark.parametrize(("text", "outcome"), [
     ('{"ok": false, "exit_code": 1, "stdout": "PRIVATE-OUT", "stderr": "PRIVATE-ERR", "error": "PRIVATE"}',
-     {"ok": False, "exit_code": 1}),
+        {"ok": False, "exit_code": 1}),
     ('{"ok": false, "error": "PRIVATE no such server"}', {"ok": False}),
     # net.http answers a refused URL like this: its error result, serialised as the text of a plain result.
     ('{"isError": true, "content": [{"type": "text", "text": "ERROR: URL rejected: PRIVATE"}]}', {"ok": False}),

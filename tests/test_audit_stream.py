@@ -288,8 +288,10 @@ def test_stream_sends_an_event_that_holds_half_a_surrogate_pair():
     from arena.observability.audit import write_audit_event
 
     def _write(path: Path, cmd: str) -> None:
-        write_audit_event({"type": "exec_start", "cmd": cmd, "name": "Иван"}, audit_path=path, app_dir=path.parent,
-                          utc_now_fn=lambda: "2026-07-16T10:00:01Z")
+        write_audit_event(
+            {"type": "exec_start", "cmd": cmd, "name": "Иван"}, audit_path=path, app_dir=path.parent,
+            utc_now_fn=lambda: "2026-07-16T10:00:01Z",
+        )
 
     async def _run():
         with tempfile.TemporaryDirectory() as td:

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import datetime
 import json
+import sys
 
 import pytest
 
+from arena.mcp.tool_audit import handle_audit_tool
 from arena.mcp.tools import MCP_TOOLS
 from arena.observability.audit_enhanced import digest, export_audit
 from arena.observability.audit_window import last_lines, window
@@ -75,18 +77,55 @@ def test_the_window_begins_at_its_first_moment_and_a_call_that_began_before_it_i
     assert passed_over == 1
 
 
-def test_the_last_lines_are_read_from_the_end_and_a_file_that_cannot_be_read_has_none(tmp_path):
+def test_the_last_lines_are_read_from_the_end_and_a_file_that_is_not_there_has_none(tmp_path):
     path = tmp_path / "audit.jsonl"
-    assert last_lines(path, 2) == []
-    path.write_text("one\ntwo\nthree\n", encoding="utf-8")
-    assert last_lines(path, 2) == ["two\n", "three\n"]
-
-    # A directory under the name of the log: opening it fails, and the two summaries answer as for no events.
-    path.unlink()
-    path.mkdir()
     assert last_lines(path, 2) == []
     assert (digest(path, minutes=60)["total"], digest(path, minutes=60)["skipped_lines"]) == (0, 0)
     assert export_audit(path, lines=2)["events"] == []
+    path.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    assert last_lines(path, 2) == ["two\n", "three\n"]
+
+
+def _answer_of(tool, arguments):
+    return json.loads(handle_audit_tool(tool, arguments)["content"][0]["text"])
+
+
+@pytest.mark.parametrize("tool", ["audit.digest", "audit.export"])
+def test_a_log_that_is_there_and_cannot_be_read_is_a_failure_and_not_an_empty_log(tmp_path, monkeypatch, tool):
+    # A directory under the name of the log: it exists, and opening it fails on every system.
+    monkeypatch.setenv("ARENA_AGENT_HOME", str(tmp_path))
+    (tmp_path / "audit.jsonl").mkdir()
+
+    with pytest.raises(OSError):
+        last_lines(tmp_path / "audit.jsonl", 2)
+    answer = _answer_of(tool, {})
+
+    # Linux and macOS say IsADirectoryError, Windows says PermissionError.
+    assert answer in (
+        {"ok": False, "error": "the audit log cannot be read (IsADirectoryError)"},
+        {"ok": False, "error": "the audit log cannot be read (PermissionError)"},
+    )
+
+
+@pytest.mark.parametrize("tool", ["audit.digest", "audit.export"])
+def test_a_log_that_is_not_there_is_an_empty_log(tmp_path, monkeypatch, tool):
+    monkeypatch.setenv("ARENA_AGENT_HOME", str(tmp_path))
+
+    assert _answer_of(tool, {})["ok"] is True
+
+
+def test_a_count_no_file_can_reach_reads_the_whole_file(tmp_path, monkeypatch):
+    # `deque(maxlen=10**30)` raises OverflowError; before #764 that was caught together with everything else
+    # and the answer was an empty log.
+    monkeypatch.setenv("ARENA_AGENT_HOME", str(tmp_path))
+    now = datetime.datetime.now(_UTC).isoformat()
+    events = [{"ts": now, "type": "exec_start", "cmd": f"command {n}"} for n in range(3)]
+    (tmp_path / "audit.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+
+    assert len(last_lines(tmp_path / "audit.jsonl", 10**30)) == 3
+    assert len(last_lines(tmp_path / "audit.jsonl", sys.maxsize + 1)) == 3
+    assert _answer_of("audit.digest", {"limit": 10**30})["total"] == 3
+    assert _answer_of("audit.export", {"lines": 10**30})["event_count"] == 3
 
 
 def test_a_shell_command_run_through_mcp_is_a_high_risk_action_of_the_digest(tmp_path):

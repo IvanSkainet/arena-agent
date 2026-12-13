@@ -121,6 +121,8 @@
     bounded copy of the arguments) and `mcp_tool_call` after it returned
     (`ok`, `duration_ms`, and `exit_code` / `timed_out` where they apply).
     A bridge killed in the middle of a command keeps the start record.
+    For a call through `POST /tool` the request id is the one the
+    answer carries in `X-Request-Id`, also when the client sent none.
     Recording is best-effort: a record that cannot be written (a full
     disk, a log that cannot be opened) is skipped and the call still
     runs. A call whose `call_id` cannot be made (the system gives no
@@ -188,7 +190,8 @@
     `author`) or `authorization`, with or without separators and in any
     case. For the arguments of a tool call the
     credential keys also include `passwd`, `pwd`, `passcode`, `jwt`,
-    `access_key`, `ssh_key`, `signing_key` and `encryption_key`, and
+    `bearer`, `access_key`, `ssh_key`, `signing_key` and
+    `encryption_key`, and
     `pass` when it is a word by itself (`pass`, `db_pass`, `userPass`;
     not `bypass` or `passed`), which the shared list does not have.
 - `audit.digest` counts a tool call once (a command run through
@@ -207,6 +210,14 @@
     is not an ISO 8601 time), so a summary that is short by them says
     so. The time of an event is compared as a time, whatever its
     offset; one without an offset is read as UTC.
+- `audit.digest` and `audit.export` answer `ok: false` with
+    `the audit log cannot be read (<the name of the error>)` when
+    `audit.jsonl` is there and cannot be opened (no permission, a
+    directory under that name). They answered `ok: true` with no
+    events, the same as for a log in which nothing happened. A log that
+    is not there is still an empty one. A `limit` or `lines` that no
+    file can reach (`10**30`) reads the whole file; it also gave the
+    answer of an empty log.
 - `audit.digest`, `audit.export` and `audit.classify` score `exec.exec`
     as high risk, so a shell command run through MCP is listed in
     `recent_high_risk`; it was `low`, and the list was empty whatever

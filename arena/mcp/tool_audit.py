@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,16 @@ def _audit_path_from_ctx(ctx) -> Path:
     return home / "audit.jsonl"
 
 
+def _answer_from_the_log(read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Return the answer of a tool that reads the audit log; a log that cannot be read is a failure."""
+    # Without this the answer was `ok: true` with no events, the same as for a log in which nothing happened.
+    try:
+        result = read()
+    except OSError as exc:
+        result = {"ok": False, "error": f"the audit log cannot be read ({type(exc).__name__})"}
+    return text_content(json.dumps(result, ensure_ascii=False))
+
+
 def handle_audit_tool(name: str, args: dict[str, Any], *, ctx=None) -> dict[str, Any] | None:
     if name == "audit.classify":
         tool_name = str(args.get("tool") or args.get("tool_name") or "")
@@ -46,15 +58,13 @@ def handle_audit_tool(name: str, args: dict[str, Any], *, ctx=None) -> dict[str,
         minutes = int(args.get("minutes", 60) or 60)
         limit = int(args.get("limit", 500) or 500)
         path = _audit_path_from_ctx(ctx)
-        result = digest(path, minutes=minutes, limit=limit)
-        return text_content(json.dumps(result, ensure_ascii=False))
+        return _answer_from_the_log(partial(digest, path, minutes=minutes, limit=limit))
 
     if name == "audit.export":
         lines = int(args.get("lines", 200) or 200)
         fmt = str(args.get("format", "json") or "json")
         path = _audit_path_from_ctx(ctx)
-        result = export_audit(path, lines=lines, format=fmt)
-        return text_content(json.dumps(result, ensure_ascii=False))
+        return _answer_from_the_log(partial(export_audit, path, lines=lines, format=fmt))
 
     return None
 

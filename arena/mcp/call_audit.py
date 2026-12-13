@@ -45,7 +45,7 @@ _CREDENTIAL_MAPPINGS = frozenset({"headers", "env"})
 # `session` is not one of them: in this bridge it is the name of a browser session (`browser.open`).
 _SENSITIVE_KEY_MARKERS = (
     "cookie", "auth", "token", "secret", "password", "apikey", "credential",
-    "passwd", "pwd", "jwt", "accesskey", "sshkey", "signingkey", "encryptionkey", "passcode",
+    "passwd", "pwd", "jwt", "accesskey", "sshkey", "signingkey", "encryptionkey", "passcode", "bearer",
 )
 # `pass` is a credential when it is a word of the key by itself (`--pass`, `db_pass`, `userPass`), not when it
 # is part of one (`bypass`, `passthrough`, `passed`). `pass_through` is taken for one: a value recorded as

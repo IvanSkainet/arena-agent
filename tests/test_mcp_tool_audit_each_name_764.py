@@ -40,13 +40,19 @@ def test_every_name_of_content_has_its_value_left_out(key):
 
 @pytest.mark.parametrize("marker", [
     "cookie", "auth", "token", "secret", "password", "apikey", "credential",
-    "passwd", "pwd", "jwt", "accesskey", "sshkey", "signingkey", "encryptionkey", "passcode",
+    "passwd", "pwd", "jwt", "accesskey", "sshkey", "signingkey", "encryptionkey", "passcode", "bearer",
 ])
 def test_every_marker_of_a_credential_redacts_without_the_shared_list(marker, monkeypatch):
     # The shared list of `redact.py` has some of these names too. This list must not depend on it.
     monkeypatch.setattr(call_audit, "is_sensitive_key", lambda key: False)
 
     assert sanitize_tool_arguments({f"my_{marker}_2": "PRIVATE"}) == {f"my_{marker}_2": "<redacted>"}
+
+
+def test_a_token_under_the_name_bearer_is_not_recorded():
+    assert sanitize_tool_arguments({"bearer": "PRIVATE", "Bearer": "PRIVATE"}) == {
+        "bearer": "<redacted>", "Bearer": "<redacted>",
+    }
 
 
 def test_bytes_and_values_json_cannot_hold_are_named_and_not_copied():
