@@ -21,6 +21,9 @@
 #      -> test_a_report_that_cannot_be_read_is_a_failure.
 #   8. the PATH is searched before node_modules/.bin
 #      -> test_the_pinned_pyright_is_used_before_one_on_path.
+#   9. a count of the summary, of the baseline or the line of an error is read with `int()`, which takes
+#      `true`, `"0"` and `0.9` -> test_a_report_that_cannot_be_read_is_a_failure,
+#      test_a_baseline_that_cannot_be_read_is_a_failure, test_an_error_without_a_file_or_a_line_is_a_failure.
 from __future__ import annotations
 
 import importlib.util
@@ -141,6 +144,13 @@ def test_the_real_script_fails_when_pyright_is_nowhere(
     json.dumps({"version": "1.1.414", "generalDiagnostics": {}, "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
     json.dumps({"version": "1.1.414", "generalDiagnostics": [None], "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
     json.dumps({"version": "1.1.414", "generalDiagnostics": ["x"], "summary": {"errorCount": 0, "filesAnalyzed": 9}}),
+    # A count that is not a whole number: `int()` reads `false` as no errors and `true` as one file.
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": False, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": 0, "filesAnalyzed": True}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": "0", "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": 0.9, "filesAnalyzed": 9}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": 0, "filesAnalyzed": "9"}}),
+    json.dumps({"version": "1.1.414", "generalDiagnostics": [], "summary": {"errorCount": None, "filesAnalyzed": 9}}),
 ])
 def test_a_report_that_cannot_be_read_is_a_failure(tmp_path: Path, stdout: str) -> None:
     assert _gate(tmp_path, stdout, {}) == 2
@@ -150,6 +160,8 @@ def test_a_report_that_cannot_be_read_is_a_failure(tmp_path: Path, stdout: str) 
     {"range": None},
     {"range": {"start": {}}},
     {"range": {"start": {"line": "one"}}},
+    {"range": {"start": {"line": True}}},
+    {"range": {"start": {"line": -1}}},
     {"file": None, "range": {"start": {"line": 1}}, "drop": "file"},
 ])
 def test_an_error_without_a_file_or_a_line_is_a_failure(
@@ -203,7 +215,12 @@ def test_output_that_is_not_utf8_is_a_failure(tmp_path: Path) -> None:
     assert code == 2
 
 
-@pytest.mark.parametrize("text", ["", "{}", '{"errorCount": 0}', '{"errors": []}', '{"errors": {"a.py": 3}}'])
+@pytest.mark.parametrize("text", [
+    "", "{}", '{"errorCount": 0}', '{"errors": []}', '{"errors": {"a.py": 3}}',
+    # An allowance that is not a whole number of errors.
+    '{"errors": {"a.py": {"reportReturnType": true}}}', '{"errors": {"a.py": {"reportReturnType": "3"}}}',
+    '{"errors": {"a.py": {"reportReturnType": 2.5}}}', '{"errors": {"a.py": {"reportReturnType": -1}}}',
+])
 def test_a_baseline_that_cannot_be_read_is_a_failure(tmp_path: Path, text: str) -> None:
     """The baseline of the old format (`{"errorCount": 0}`) is one of these."""
     path = tmp_path / "pyright_baseline.json"

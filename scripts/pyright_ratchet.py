@@ -81,11 +81,19 @@ def _is_error(item: Any) -> bool:
     return item.get("severity") == "error"
 
 
+def _count(value: Any) -> int:
+    """Return a count read from JSON; `true`, a text, a fraction or a negative number is not one."""
+    # `int()` would take all of them: `false` for no errors, `"0"` and `0.9` for zero.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise TypeError(f"{value!r} is not a count")
+    return value
+
+
 def _describe(item: dict[str, Any], root: Path) -> tuple[str, str, str]:
     """Return the file, the rule and a printable line of one diagnostic."""
     try:
         file = _relative(str(item["file"]), root)
-        row = int(item["range"]["start"]["line"]) + 1
+        row = _count(item["range"]["start"]["line"]) + 1
     except (KeyError, TypeError, ValueError) as exc:
         raise CannotMeasure(f"an error of the report has no file or line ({exc!r})") from exc
     rule = str(item.get("rule") or NO_RULE)
@@ -98,7 +106,7 @@ def _fields(stdout: str) -> tuple[Any, int, int, str]:
     try:
         report = json.loads(stdout)
         summary = report["summary"]
-        return (report["generalDiagnostics"], int(summary["filesAnalyzed"]), int(summary["errorCount"]),
+        return (report["generalDiagnostics"], _count(summary["filesAnalyzed"]), _count(summary["errorCount"]),
                 str(report.get("version", "unknown")))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise CannotMeasure(f"the report is not what `pyright --outputjson` writes ({exc!r})") from exc
@@ -148,7 +156,7 @@ def read_baseline(path: Path = BASELINE) -> Counts:
     """Read the baseline; one that is missing or malformed cannot be compared with."""
     try:
         errors = json.loads(path.read_text(encoding="utf-8"))["errors"]
-        return {str(file): {str(rule): int(n) for rule, n in rules.items()} for file, rules in errors.items()}
+        return {str(file): {str(rule): _count(n) for rule, n in rules.items()} for file, rules in errors.items()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise CannotMeasure(f"{path.name} cannot be read ({exc!r}); write it with --write-baseline") from exc
 
