@@ -7,11 +7,11 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / ".github" / "scripts" / "change_scope.py"
 WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
-yaml = pytest.importorskip("yaml")
 
 EXPENSIVE = {
     "test",

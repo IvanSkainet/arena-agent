@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 MANIFEST = REPO / "integrations" / "book_of_eternity_compatibility.json"
@@ -17,7 +18,6 @@ CANDIDATE = REPO / ".github" / "workflows" / "release-candidate.yml"
 RUNTIMES = REPO / ".github" / "action-runtimes.json"
 HARNESS = REPO / "scripts" / "boe_cross_repo_contract.py"
 DOC = REPO / "docs" / "integrations" / "BOOK_OF_ETERNITY.md"
-yaml = pytest.importorskip("yaml")
 
 
 def _workflow(path: Path) -> dict:

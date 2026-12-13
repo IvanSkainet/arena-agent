@@ -3,14 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 CANDIDATE = REPO / ".github" / "workflows" / "release-candidate.yml"
 SIGN = REPO / ".github" / "workflows" / "sign-release.yml"
 BUILD = REPO / "scripts" / "build_android_apk.sh"
 CERT = REPO / "android_app" / "release-signing-cert.sha256"
-yaml = pytest.importorskip("yaml")
 
 
 def _workflow(path: Path) -> dict:
