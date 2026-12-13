@@ -107,6 +107,14 @@ def test_a_log_that_is_there_and_cannot_be_read_is_a_failure_and_not_an_empty_lo
     )
 
 
+def _can_be_read(path):
+    try:
+        path.read_bytes()
+    except PermissionError:
+        return False
+    return True
+
+
 @pytest.mark.parametrize("tool", ["audit.digest", "audit.export"])
 def test_a_log_in_a_directory_that_may_not_be_entered_is_a_failure(tmp_path, monkeypatch, tool):
     # Python 3.14 answers "does it exist" with False here, where 3.13 raised: asking first made an empty log of it.
@@ -116,15 +124,13 @@ def test_a_log_in_a_directory_that_may_not_be_entered_is_a_failure(tmp_path, mon
     monkeypatch.setenv("ARENA_AGENT_HOME", str(closed))
     closed.chmod(0)
     try:
-        try:
-            (closed / "audit.jsonl").read_bytes()
-        except PermissionError:
-            answer = _answer_of(tool, {})
-        else:
-            pytest.skip("this account reads a file in a directory without permissions (root, Windows)")
+        open_to_this_account = _can_be_read(closed / "audit.jsonl")
+        answer = _answer_of(tool, {})
     finally:
         closed.chmod(0o700)
 
+    if open_to_this_account:
+        pytest.skip("this account reads a file in a directory without permissions (root, Windows)")
     assert answer == {"ok": False, "error": "the audit log cannot be read (PermissionError)"}
 
 
@@ -136,7 +142,7 @@ def test_the_two_tools_say_the_same_of_a_log_whose_directory_is_a_file(tmp_path,
     summary, export = _answer_of("audit.digest", {}), _answer_of("audit.export", {})
 
     assert (summary["ok"], summary.get("error")) == (export["ok"], export.get("error"))
-    assert summary.get("error") in (None, "the audit log cannot be read (NotADirectoryError)")
+    assert summary.get("error") in {None, "the audit log cannot be read (NotADirectoryError)"}
 
 
 @pytest.mark.parametrize("tool", ["audit.digest", "audit.export"])
