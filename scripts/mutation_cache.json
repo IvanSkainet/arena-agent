@@ -207,8 +207,8 @@
    "total": 69
   },
   "arena/desktop/wait.py": {
-   "fingerprint": "0832d334fa0e3c81e290a2fe580108c000205e8af7fd36fc1527690e6c5840ae",
-   "reason": "sweep run 47181846707 on 11aa4224: 199 killed, 2 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "eda052bb103103ed26454188c8f5f1100e83e294c63f66e306dbf955bb889254",
+   "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_621.py"
@@ -227,8 +227,8 @@
    "total": 30
   },
   "arena/desktop/wait_looks.py": {
-   "fingerprint": "8e79437fbf05d1527330642f174be9cf27bc162a16f0ea1a1affde9a73d803e5",
-   "reason": "sweep run 47181846707 on 11aa4224: 130 killed",
+   "fingerprint": "8a3951965839027acbc99b3e9a756c3e11e8c5aba1bda892673892af408c5f0a",
+   "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_desktop_wait_looks_621.py"
