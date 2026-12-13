@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from arena import process_identity
 from arena.tasks import worker_tree
 
 # The bridge of these tests is the test process itself: a worker has an identity only as its child.
@@ -98,7 +99,7 @@ class Proc:
     def __init__(self, root, monkeypatch):
         """Point the cleanup at the directory, and record its signals instead of sending them."""
         self.root, self.killed, self.on_kill = root, [], {}
-        monkeypatch.setattr(worker_tree, "_PROC", root)
+        monkeypatch.setattr(process_identity, "_PROC", root)
         monkeypatch.setattr(worker_tree, "_send_kill", self._send_kill)
 
     def add(self, pid, parent, tick="7"):
@@ -397,7 +398,7 @@ class _Unlistable:
 @pytest.mark.usefixtures("no_psutil")
 def test_a_proc_that_cannot_be_listed_is_reported_and_nothing_is_signalled(proc, monkeypatch, caplog):
     proc.fill()
-    monkeypatch.setattr(worker_tree, "_PROC", _Unlistable(proc.root))
+    monkeypatch.setattr(process_identity, "_PROC", _Unlistable(proc.root))
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         _clean_up()
     assert proc.killed == []

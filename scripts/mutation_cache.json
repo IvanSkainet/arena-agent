@@ -461,6 +461,16 @@
    "tool": "mutmut 2.5.1",
    "total": 95
   },
+  "arena/process_identity.py": {
+   "fingerprint": "59e4d1f9a4290c9f588e1440084ffb99d3cfef4e30fd497e706c88fc772fb913",
+   "reason": "fresh run",
+   "survived": 0,
+   "tests": [
+    "tests/test_process_identity_787.py"
+   ],
+   "tool": "mutmut 2.5.1",
+   "total": 87
+  },
   "arena/resources/mission_identifier.py": {
    "fingerprint": "0480ab0580d3df0375378767ec898ac5310e678cd1eff78d98678a68d77ae603",
    "reason": "sweep run 47181846707 on 11aa4224: 127 killed",

@@ -22,6 +22,7 @@ from arena.private_paths import (
     unlink_staged,
 )
 from arena.private_state import private_directory, write_private_json
+from arena.process_identity import same_process
 from arena.tasks.ownership import _windows_pid_is_alive
 
 # Narrow seam for deterministic concurrency and failure tests.
@@ -202,9 +203,14 @@ def reclaim_interrupted_tasks(
     return result
 
 
+# A record that carries a start marker is decided by the marker: the owner is gone only when the
+# marker says so, and a marker that cannot be compared here leaves the task with its owner. A record
+# without one was written by a release up to 4.172.0 and is read as that release reads it.
 def _owner_is_alive(task: dict[str, Any], pid: int, alive: Callable[[int], bool]) -> bool:
     if not alive(pid):
         return False
+    if task.get("owner_start") is not None:
+        return same_process(task["owner_start"], pid) is not False
     identity = task.get("owner_created_at")
     if identity is None:
         return True  # Older records do not establish a process-start identity.

@@ -15,8 +15,9 @@ from typing import Any
 from aiohttp import web
 
 from arena.private_state import private_directory, write_private_json
+from arena.process_identity import own_start_marker, psutil_or_none
 from arena.tasks.queue import reclaim_interrupted_tasks
-from arena.tasks.worker_tree import kill_worker_tree, psutil_or_none, worker_identity
+from arena.tasks.worker_tree import kill_worker_tree, worker_identity
 
 # What a worker gets beyond the task's own timeout to report it, and then to end once its lease is closed.
 _REPORT_GRACE_SECONDS = 5
@@ -104,7 +105,7 @@ def _owner_creation_time() -> float | None:
     try:
         return psutil.Process().create_time()
     except psutil.AccessDenied:
-        # On Android /proc/stat is not readable to apps: retain PID-only ownership.
+        # On Android /proc/stat is not readable to apps; ``owner_start`` identifies the owner there.
         return None
 
 
@@ -148,7 +149,10 @@ def _read_submission(path: Path, ctx: TaskRunnerContext) -> dict | None:
     return task if isinstance(task, dict) else {"invalid_submission": task}
 
 
+# ``owner_start`` says which process claimed the task (#787). ``owner_created_at`` is what releases up
+# to 4.172.0 read for the same question; it stays in the record for a bridge of such a release.
 def _prepare_task(task: dict, running_path: Path) -> tuple[Path, int, int]:
+    task["owner_start"] = own_start_marker()
     task["owner_created_at"] = _owner_creation_time()
     cwd = Path(task.get("cwd") or str(Path.home())).expanduser().resolve()
     task["cwd"] = str(cwd)

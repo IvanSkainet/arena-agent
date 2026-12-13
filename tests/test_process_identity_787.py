@@ -1,0 +1,463 @@
+"""The start marker of a process: what it is, when there is none, and what a task record does with it (#787)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess  # nosec B404 -- a real process is the thing under test
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from arena import process_identity
+from arena.process_identity import NoMarker, same_process, start_marker
+from arena.tasks import queue, runner
+
+BOOT = "81b14356-d5fc-49df-aa2c-5675153ddc9b"
+OTHER_BOOT = "0f0e0d0c-0b0a-4908-8706-050403020100"
+PID = 4400
+HAS_PROC = Path("/proc/sys/kernel/random/boot_id").exists()
+needs_proc = pytest.mark.skipif(not HAS_PROC, reason="this platform has no /proc that names the boot")
+
+
+def _alive(_pid):
+    return True
+
+
+class FakeProc:
+    """A stand-in for /proc in a temporary directory."""
+
+    def __init__(self, root: Path, monkeypatch):
+        """Point the module at the directory, and answer its question about a free number from a list."""
+        self.root, self.free, self.asked = root, set(), []
+        monkeypatch.setattr(process_identity, "_PROC", root)
+        monkeypatch.setattr(process_identity, "_number_is_free", self._number_is_free)
+
+    def _number_is_free(self, pid):
+        self.asked.append(pid)
+        return pid in self.free
+
+    def boot(self, boot=BOOT):
+        directory = self.root / "sys" / "kernel" / "random"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "boot_id").write_text(boot + "\n", encoding="ascii")
+
+    def add(self, pid, tick="62506169", parent=1):
+        (self.root / str(pid)).mkdir(exist_ok=True)
+        filler = " ".join(["0"] * 17)
+        # A process name may hold any bytes, a bracket and a space included.
+        (self.root / str(pid) / "stat").write_bytes(f"{pid} (\u044f b) c) S {parent} {filler} {tick} 0\n".encode())
+
+
+@pytest.fixture
+def proc(tmp_path, monkeypatch):
+    fake = FakeProc(tmp_path / "proc", monkeypatch)
+    fake.boot()
+    return fake
+
+
+class FakePsutil(types.SimpleNamespace):
+    """psutil as far as the marker uses it: one table of start times and of refusals."""
+
+    def __init__(self, table):
+        """Take what each process number answers: a start time, or the exception to raise."""
+        class Error(Exception):
+            pass
+
+        class NoSuchProcess(Error):
+            pass
+
+        class AccessDenied(Error):
+            pass
+
+        super().__init__(Error=Error, NoSuchProcess=NoSuchProcess, AccessDenied=AccessDenied, table=table, asked=[])
+
+    def Process(self, pid):  # noqa: N802 -- the name psutil has
+        self.asked.append(pid)
+        answer = self.table.get(pid, "NoSuchProcess")
+        if isinstance(answer, str):
+            raise getattr(self, answer)(pid)
+        if isinstance(answer, BaseException):
+            raise answer
+        return types.SimpleNamespace(create_time=lambda: answer)
+
+
+@pytest.fixture
+def psutil_only(tmp_path, monkeypatch):
+    """A system whose /proc does not name the boot, with a psutil that answers from a table."""
+    monkeypatch.setattr(process_identity, "_PROC", tmp_path / "no proc here")
+    fake = FakePsutil({PID: 1797160025.19})
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
+    return fake
+
+
+def test_where_proc_names_the_boot_the_marker_is_the_boot_and_the_start_tick(proc):
+    proc.add(PID, tick="62506169")
+    assert start_marker(PID) == f"tick:{BOOT}:62506169"
+    assert proc.asked == []
+
+
+def test_process_one_is_a_process_like_any_other(proc):
+    proc.add(1, tick="3")
+    assert start_marker(1) == f"tick:{BOOT}:3"
+
+
+def test_the_stat_line_gives_the_parent_and_the_start_tick_whatever_the_name_holds(proc):
+    proc.add(PID, tick="62506169", parent=4397)
+    assert process_identity.proc_stat(PID) == (4397, "62506169")
+    assert process_identity.proc_stat(PID + 1) is None
+
+
+def test_the_listing_of_proc_is_its_process_numbers_and_nothing_when_it_cannot_be_listed(proc, monkeypatch):
+    proc.add(PID)
+    proc.add(7)
+    (proc.root / "self").mkdir()
+    (proc.root / "4400x").mkdir()
+    assert sorted(process_identity.proc_pids()) == [7, PID]
+    monkeypatch.setattr(process_identity, "_PROC", proc.root / "no such directory")
+    assert process_identity.proc_pids() is None
+
+
+def test_psutil_is_not_asked_where_proc_names_the_boot(proc, monkeypatch):
+    asked = []
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: asked.append(1))
+    proc.add(PID)
+    assert start_marker(PID).startswith("tick:")
+    assert start_marker(PID + 1) is NoMarker.UNKNOWN
+    assert not asked
+
+
+def test_an_entry_that_is_not_there_is_a_process_that_is_gone_only_when_the_system_says_the_number_is_free(proc):
+    proc.free.add(PID)
+    assert start_marker(PID) is NoMarker.GONE
+    assert proc.asked == [PID]
+
+
+# Android, measured: /proc/1/stat is not there for an app, and a signal to process 1 is refused.
+def test_an_entry_that_is_not_there_while_the_number_is_taken_is_a_process_that_cannot_be_inspected(proc):
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert proc.asked == [PID]
+
+
+def test_an_entry_that_cannot_be_read_is_a_process_that_cannot_be_inspected(proc):
+    (proc.root / str(PID) / "stat").mkdir(parents=True)
+    proc.free.add(PID)
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert proc.asked == []
+
+
+@pytest.mark.parametrize("line", ["", "4400 (name", "4400 (name) S 1", "4400 (name) S 1 " + "0 " * 17 + "soon 0"],
+                         ids=["empty", "no bracket", "too short", "tick is not a number"])
+def test_a_stat_line_that_does_not_hold_a_start_tick_gives_no_marker(proc, line):
+    (proc.root / str(PID)).mkdir()
+    (proc.root / str(PID) / "stat").write_text(line, encoding="ascii")
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert process_identity.proc_stat(PID) is None
+
+
+@pytest.mark.parametrize("pid", [0, -1, -4400, True, "4400", 4400.0, None])
+def test_what_is_not_a_process_number_is_not_looked_up(proc, pid, monkeypatch):
+    monkeypatch.setattr(process_identity, "_boot_id", lambda: pytest.fail("the boot was read"))
+    proc.add(PID)
+    assert start_marker(pid) is NoMarker.UNKNOWN
+    assert same_process(f"tick:{BOOT}:62506169", pid) is None
+    assert proc.asked == []
+
+
+def test_where_proc_does_not_name_the_boot_the_marker_is_the_start_time_psutil_gives(psutil_only):
+    assert start_marker(PID) == "created:1797160025.19"
+    assert psutil_only.asked == [PID]
+
+
+@pytest.mark.parametrize("boot_file", ["", "\n", "\xff\xfe"], ids=["empty", "blank", "not ascii"])
+def test_a_boot_file_that_names_nothing_is_no_boot(proc, psutil_only, boot_file, monkeypatch):
+    monkeypatch.setattr(process_identity, "_PROC", proc.root)
+    (proc.root / "sys" / "kernel" / "random" / "boot_id").write_bytes(boot_file.encode("latin-1"))
+    proc.add(PID)
+    assert start_marker(PID) == "created:1797160025.19"
+
+
+def test_a_boot_file_that_reads_differently_each_time_is_no_boot(proc, psutil_only, monkeypatch):
+    monkeypatch.setattr(process_identity, "_PROC", proc.root)
+    proc.add(PID)
+    names = iter([BOOT, OTHER_BOOT])
+    monkeypatch.setattr(process_identity, "_read_boot_id", lambda: next(names))
+    assert start_marker(PID) == "created:1797160025.19"
+    assert next(names, None) is None
+
+
+@pytest.mark.parametrize(("answer", "expected"), [("NoSuchProcess", NoMarker.GONE), ("AccessDenied", NoMarker.UNKNOWN),
+                                                  ("Error", NoMarker.UNKNOWN)])
+def test_what_psutil_refuses_is_gone_only_when_it_says_no_such_process(psutil_only, answer, expected):
+    psutil_only.table[PID] = answer
+    assert start_marker(PID) is expected
+
+
+@pytest.mark.parametrize("answer", [OSError(1, "refused below psutil"), RuntimeError("anything"), None, [1.0], b"soon"],
+                         ids=["OSError", "RuntimeError", "None", "list", "bytes"])
+def test_whatever_else_psutil_raises_or_answers_leaves_the_question_open(psutil_only, answer):
+    psutil_only.table[PID] = answer
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert process_identity.own_start_marker() is None or PID != os.getpid()
+
+
+def test_a_psutil_that_has_no_name_for_a_missing_process_leaves_the_question_open(psutil_only):
+    del psutil_only.NoSuchProcess
+    psutil_only.table[PID] = "AccessDenied"
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert same_process("created:1797160025.19", PID) is None
+
+
+def test_a_process_that_ends_the_interpreter_is_not_swallowed(psutil_only):
+    psutil_only.table[PID] = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        start_marker(PID)
+
+
+def test_without_proc_and_without_psutil_there_is_no_marker(psutil_only, monkeypatch):
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: None)
+    assert start_marker(PID) is NoMarker.UNKNOWN
+    assert process_identity.own_start_marker() is None
+
+
+class _Finder:
+    """An import hook that answers ``import psutil`` with a module that is missing."""
+
+    def __init__(self, missing):
+        """Take the name of the module that the failing import reports as missing."""
+        self.missing = missing
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "psutil":
+            raise ModuleNotFoundError(f"No module named {self.missing!r}", name=self.missing)
+
+
+@pytest.fixture
+def psutil_import_fails(monkeypatch):
+    def fail(missing):
+        monkeypatch.delitem(sys.modules, "psutil", raising=False)
+        monkeypatch.setattr(sys, "meta_path", [_Finder(missing), *sys.meta_path])
+
+    return fail
+
+
+def test_a_psutil_that_is_not_installed_is_none(psutil_import_fails):
+    psutil_import_fails("psutil")
+    assert process_identity.psutil_or_none() is None
+
+
+def test_a_psutil_that_is_installed_and_cannot_be_imported_is_an_error_and_not_a_missing_psutil(psutil_import_fails):
+    psutil_import_fails("_psutil_linux")
+    with pytest.raises(ModuleNotFoundError, match="_psutil_linux"):
+        process_identity.psutil_or_none()
+
+
+def test_the_number_is_asked_about_with_signal_zero_and_only_where_that_sends_nothing(monkeypatch):
+    sent = []
+
+    def kill(pid, sig):
+        sent.append((pid, sig))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(process_identity.os, "kill", kill)
+    monkeypatch.setattr(process_identity, "_SIGNAL_ZERO_ASKS", True)
+    assert process_identity._number_is_free(PID) is True
+    assert sent == [(PID, 0)]
+    monkeypatch.setattr(process_identity, "_SIGNAL_ZERO_ASKS", False)
+    assert process_identity._number_is_free(PID) is False
+    assert sent == [(PID, 0)]
+
+
+@pytest.mark.parametrize("answer", [None, PermissionError, OSError, OverflowError])
+def test_a_number_is_free_only_when_the_system_says_no_such_process(monkeypatch, answer):
+    def kill(_pid, _sig):
+        if answer is not None:
+            raise answer
+
+    monkeypatch.setattr(process_identity.os, "kill", kill)
+    monkeypatch.setattr(process_identity, "_SIGNAL_ZERO_ASKS", True)
+    assert process_identity._number_is_free(PID) is False
+
+
+def test_signal_zero_asks_on_posix_and_nowhere_else():
+    assert process_identity._SIGNAL_ZERO_ASKS is (os.name == "posix")
+
+
+def test_the_same_marker_is_the_same_process_and_another_tick_or_another_boot_is_not(proc):
+    proc.add(PID, tick="62506169")
+    assert same_process(f"tick:{BOOT}:62506169", PID) is True
+    assert same_process(f"tick:{BOOT}:62506170", PID) is False
+    assert same_process(f"tick:{OTHER_BOOT}:62506169", PID) is False
+
+
+def test_a_process_that_is_gone_is_not_the_same_and_one_that_cannot_be_inspected_is_not_told(proc):
+    recorded = f"tick:{BOOT}:62506169"
+    assert same_process(recorded, PID) is None
+    proc.free.add(PID)
+    assert same_process(recorded, PID) is False
+
+
+@pytest.mark.parametrize("recorded", [
+    None, 62506169, 1797160025.19, ["tick", BOOT, "62506169"], "", "tick", f"tick:{BOOT}", f"tick:{BOOT}:",
+    f"tick:{BOOT}:soon", f"tick:{BOOT}:62506169\n", f" tick:{BOOT}:62506169", "tick:boot:62506169",
+    f"TICK:{BOOT}:62506169", "created:", "created:soon", "created:nan", "created:inf", "created:-1.0", "created:1e9",
+    f"other:{BOOT}:62506169"])
+def test_what_is_not_a_marker_is_not_compared_and_no_process_is_looked_up(proc, recorded, monkeypatch):
+    monkeypatch.setattr(process_identity, "start_marker", lambda pid: pytest.fail("the process was looked up"))
+    assert same_process(recorded, PID) is None
+
+
+def test_a_marker_of_one_kind_is_not_compared_with_a_process_that_has_the_other_kind(
+        proc, psutil_only, monkeypatch):
+    assert same_process(f"tick:{BOOT}:62506169", PID) is None
+    monkeypatch.setattr(process_identity, "_PROC", proc.root)
+    proc.add(PID)
+    assert same_process("created:1797160025.19", PID) is None
+
+
+@pytest.mark.parametrize(("recorded", "expected"), [
+    ("created:1797160025.19", True), ("created:1797160025.195", True), ("created:1797160025.185", True),
+    ("created:1797160025.21", False), ("created:1797160025.17", False), ("created:1797160025", False),
+    ("created:0", False)])
+def test_start_times_from_psutil_are_the_same_within_a_hundredth_of_a_second(psutil_only, recorded, expected):
+    assert same_process(recorded, PID) is expected
+
+
+def test_start_times_that_differ_by_exactly_a_hundredth_of_a_second_are_not_the_same(psutil_only):
+    psutil_only.table[PID] = 0.01
+    assert same_process("created:0.0", PID) is False
+    assert same_process("created:0.01", PID) is True
+
+
+@needs_proc
+def test_on_a_real_proc_the_marker_of_this_process_is_what_proc_says_and_does_not_change():
+    stat = Path(f"/proc/{os.getpid()}/stat").read_text(encoding="ascii", errors="replace")
+    tick = stat.rsplit(")", 1)[1].split()[19]
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    assert start_marker(os.getpid()) == f"tick:{boot}:{tick}" == process_identity.own_start_marker()
+    assert same_process(process_identity.own_start_marker(), os.getpid()) is True
+
+
+def _child(code="import time; time.sleep(60)"):
+    argv = [sys.executable, "-c", code]
+    return subprocess.Popen(argv, stdin=subprocess.DEVNULL)  # nosec B603 # nosemgrep: dangerous-subprocess-use-audit
+
+
+def test_a_real_child_has_a_marker_of_its_own_until_it_is_reaped():
+    child = _child()
+    try:
+        marker = start_marker(child.pid)
+        assert isinstance(marker, str), marker
+        assert marker == start_marker(child.pid)
+        assert same_process(marker, child.pid) is True
+        assert same_process(marker, os.getpid()) is False
+    finally:
+        child.kill()
+        child.wait()
+    assert start_marker(child.pid) is NoMarker.GONE
+    assert same_process(marker, child.pid) is False
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signal 0 asks on POSIX only")
+def test_the_system_says_that_the_number_of_a_reaped_child_is_free_and_that_the_own_number_is_not():
+    child = _child("pass")
+    child.wait()
+    assert process_identity._number_is_free(child.pid) is True
+    assert process_identity._number_is_free(os.getpid()) is False
+
+
+# psutil gives the start time on Linux as the tick plus the boot time, and the boot time follows the
+# wall clock. Setting the clock is imitated here by moving what psutil reads as the boot time.
+@pytest.fixture
+def claimed_before_the_clock_was_set(monkeypatch):
+    """The record of a task this process claimed, after which the wall clock was set two seconds on."""
+    psutil = pytest.importorskip("psutil._pslinux")
+    task: dict = {"cmd": "true"}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(runner, "write_private_json", lambda path, record: None)
+        runner._prepare_task(task, Path("unused.json"))
+    boot_time = psutil.boot_time
+    monkeypatch.setattr(psutil, "boot_time", lambda: boot_time() + 2.0)
+    return task
+
+
+@needs_proc
+def test_setting_the_wall_clock_does_not_take_a_task_from_its_live_owner(claimed_before_the_clock_was_set):
+    assert claimed_before_the_clock_was_set["owner_start"] == process_identity.own_start_marker()
+    assert queue._owner_is_alive(claimed_before_the_clock_was_set, os.getpid(), _alive) is True
+
+
+@needs_proc
+def test_the_start_time_that_releases_up_to_4_172_wrote_does_move_with_the_wall_clock(claimed_before_the_clock_was_set):
+    written = claimed_before_the_clock_was_set["owner_created_at"]
+    if written is None:
+        pytest.skip("psutil does not give the start time here (Android): such a record is owned by number alone")
+    assert queue._owner_is_alive({"owner_created_at": written}, os.getpid(), _alive) is False
+
+
+def test_a_claimed_task_carries_the_marker_of_its_owner_and_the_field_older_releases_read(tmp_path):
+    task: dict = {"cmd": "true", "cwd": str(tmp_path)}
+    runner._prepare_task(task, tmp_path / "t1.json")
+    written = json.loads((tmp_path / "t1.json").read_text(encoding="utf-8"))
+    assert written["owner_start"] == process_identity.own_start_marker()
+    assert "owner_created_at" in written
+    assert written["owner_created_at"] == runner._owner_creation_time()
+
+
+def test_a_task_is_taken_from_a_live_number_whose_marker_differs_and_left_with_one_whose_marker_matches(proc):
+    proc.add(PID, tick="62506169")
+    assert queue._owner_is_alive({"owner_start": f"tick:{BOOT}:62506169"}, PID, _alive) is True
+    assert queue._owner_is_alive({"owner_start": f"tick:{BOOT}:999"}, PID, _alive) is False
+    assert queue._owner_is_alive({"owner_start": f"tick:{OTHER_BOOT}:62506169"}, PID, _alive) is False
+
+
+@pytest.mark.parametrize("recorded", ["created:1797160025.19", "not a marker", 7, f"tick:{BOOT}:", "", 0, False, [],
+                                      {}])
+def test_a_marker_that_cannot_be_compared_here_leaves_the_task_with_its_owner(proc, recorded, monkeypatch):
+    proc.add(PID)
+    # The start time written beside it would say that the owner is another process.
+    monkeypatch.setattr(queue, "_owner_identity_matches", lambda *_: pytest.fail("the older start time was read"))
+    task = {"owner_start": recorded, "owner_created_at": 1.0}
+    assert queue._owner_is_alive(task, PID, _alive) is True
+
+
+def test_a_marker_of_a_process_that_cannot_be_inspected_leaves_the_task_with_its_owner(proc):
+    assert queue._owner_is_alive({"owner_start": f"tick:{BOOT}:62506169"}, PID, _alive) is True
+
+
+def test_a_number_that_is_not_alive_has_no_owner_whatever_the_marker_says(proc):
+    proc.add(PID, tick="62506169")
+    assert queue._owner_is_alive({"owner_start": f"tick:{BOOT}:62506169"}, PID, lambda pid: False) is False
+
+
+def test_a_record_without_a_marker_is_read_as_before(proc, monkeypatch):
+    monkeypatch.setattr(process_identity, "same_process", lambda recorded, pid: pytest.fail("the marker was read"))
+    monkeypatch.setattr(queue, "same_process", lambda recorded, pid: pytest.fail("the marker was read"))
+    assert queue._owner_is_alive({"owner_created_at": None}, PID, _alive) is True
+    assert queue._owner_is_alive({"owner_start": None, "owner_created_at": None}, PID, _alive) is True
+    assert queue._owner_is_alive({}, PID, _alive) is True
+
+
+def _reclaim(tmp_path, record):
+    running, failed = tmp_path / "running", tmp_path / "failed"
+    running.mkdir()
+    (running / "t1.json").write_text(json.dumps(record), encoding="utf-8")
+    result = queue.reclaim_interrupted_tasks(running=running, failed=failed, now_fn=lambda: "now", alive=_alive)
+    return result, running / "t1.json", failed / "t1.json"
+
+
+def test_recovery_moves_a_task_whose_live_number_has_another_marker_to_failed(tmp_path, proc):
+    proc.add(PID, tick="62506169")
+    result, running, failed = _reclaim(tmp_path, {"id": "t1", "pid": PID, "owner_start": f"tick:{BOOT}:1"})
+    assert result == {"ok": True, "reclaimed": ["t1"]}
+    assert not running.exists()
+    assert json.loads(failed.read_text(encoding="utf-8"))["reason"] == "interrupted"
+
+
+def test_recovery_leaves_a_task_whose_live_number_has_the_recorded_marker(tmp_path, proc):
+    proc.add(PID, tick="62506169")
+    result, running, failed = _reclaim(tmp_path, {"id": "t1", "pid": PID, "owner_start": f"tick:{BOOT}:62506169"})
+    assert result == {"ok": True, "reclaimed": []}
+    assert running.exists()
+    assert not failed.exists()
