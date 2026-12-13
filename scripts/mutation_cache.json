@@ -462,9 +462,9 @@
    "total": 95
   },
   "arena/process_identity.py": {
-   "fingerprint": "8b8e53076323083c3760bade93e00ea8cd48d2f15115b1149f9b4db95d182f8f",
+   "fingerprint": "3a844a3d44501fa79ed30204d08ec80aa8b970365edcb13aeaa2ee781f99d853",
    "reason": "fresh run",
-   "survived": 5,
+   "survived": 0,
    "tests": [
     "tests/test_process_identity_787.py"
    ],
