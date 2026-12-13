@@ -19,6 +19,7 @@ BOOT = "81b14356-d5fc-49df-aa2c-5675153ddc9b"
 OTHER_BOOT = "0f0e0d0c-0b0a-4908-8706-050403020100"
 PID = 4400
 HAS_PROC = Path("/proc/sys/kernel/random/boot_id").exists()
+POSIX = os.name == "posix"
 needs_proc = pytest.mark.skipif(not HAS_PROC, reason="this platform has no /proc that names the boot")
 
 
@@ -512,7 +513,7 @@ def _child(code="import time; time.sleep(60)"):
     return subprocess.Popen(argv, stdin=subprocess.DEVNULL)  # nosec B603 # nosemgrep: dangerous-subprocess-use-audit
 
 
-def test_a_real_child_has_a_marker_of_its_own_until_it_is_reaped():
+def test_a_real_child_has_a_marker_of_its_own():
     child = _child()
     try:
         marker = start_marker(child.pid)
@@ -523,6 +524,16 @@ def test_a_real_child_has_a_marker_of_its_own_until_it_is_reaped():
     finally:
         child.kill()
         child.wait()
+
+
+@pytest.mark.skipif(not POSIX, reason="only POSIX is asked whether a number is free")
+def test_a_reaped_child_is_gone_and_its_record_is_not_the_owner():
+    # On POSIX the system answers whether the number is free (signal 0); on Windows it is not asked,
+    # and psutil's answer for a number nobody holds is not a verdict either way (see the module).
+    child = _child()
+    marker = start_marker(child.pid)
+    child.kill()
+    child.wait()
     assert start_marker(child.pid) is NoMarker.GONE
     assert same_process(marker, child.pid) is False
 
