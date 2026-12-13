@@ -54,19 +54,19 @@ CodeRabbit переведён в optional решением оператора 6.
 найденное при одной сверке):
 
 - **Pyright (+ratchet).** `scripts/pyright_ratchet.py`, baseline 10 ошибок.
-  Job `quality-scan` ставит Pyright 1.1.414 из `package-lock.json` и падает,
-  когда измерить не удалось (#818). Запись «pyright — нет» в разделе о
-  MegaLinter пересмотрена там же.
+    Job `quality-scan` ставит Pyright 1.1.414 из `package-lock.json` и падает,
+    когда измерить не удалось (#818). Запись «pyright — нет» в разделе о
+    MegaLinter пересмотрена там же.
 - **Мутационные ворота на mutmut 2.5.1.** `scripts/mutation_gate.py` и
-  `scripts/mutation_cache.py`, 47 модулей. Job `lint` на каждом PR запускает
-  `scripts/mutation_cache.py --check`: изменённый модуль из списка без
-  нового прогона красит PR. Записи «mutation testing не добавлять» ниже
-  пересмотрены там же.
+    `scripts/mutation_cache.py`, 47 модулей. Job `lint` на каждом PR запускает
+    `scripts/mutation_cache.py --check`: изменённый модуль из списка без
+    нового прогона красит PR. Записи «mutation testing не добавлять» ниже
+    пересмотрены там же.
 - **Dashboard в настоящем браузере.** Blocking job `dashboard-browser-e2e`,
-  `tests/e2e/test_dashboard_browser.py`.
+    `tests/e2e/test_dashboard_browser.py`.
 - **Фаззинг API.** Blocking job `api-fuzz` (Schemathesis, #258).
 - **Тесты.** 15 394 теста в 754 файлах (`pytest --collect-only`, Linux,
-  Python 3.13), а не 4764.
+    Python 3.13), а не 4764.
 
 ## Рынок по категориям
 
@@ -155,17 +155,17 @@ e2e-installed — естественное продолжение «продви
 13.12.2026):
 
 - 1: «29 jobs» и «35 jobs» выше не сходятся ни между собой, ни с деревом.
-  Сейчас Harden-Runner стоит в 48 jobs 13 workflow-файлов из 17
-  (`1d88384f`, не `bf7454d`), и это уже не только audit: в 34 jobs
-  политика `block`, в 14 `audit`.
+    Сейчас Harden-Runner стоит в 48 jobs 13 workflow-файлов из 17
+    (`1d88384f`, не `bf7454d`), и это уже не только audit: в 34 jobs
+    политика `block`, в 14 `audit`.
 - 2: `.pre-commit-config.yaml` в репозитории с 1.08.2026 (`0fd9cee3`).
 - 3: мутационные ворота стоят с 4.08.2026 (`de1be134`), на mutmut, а не на
-  cosmic-ray, и не nightly: кэш результатов проверяется на каждом PR
-  (`92cb7545`, 29.11.2026), полный прогон запускается руками
-  (`mutation-sweep.yml`).
+    cosmic-ray, и не nightly: кэш результатов проверяется на каждом PR
+    (`92cb7545`, 29.11.2026), полный прогон запускается руками
+    (`mutation-sweep.yml`).
 - 4: Playwright-тест dashboard стоит с 3.08.2026 как blocking job.
 - 6: Renovate замерен и отклонён 3.08.2026; вместо него
-  `relock-dependabot.yml` (раздел о Renovate ниже).
+    `relock-dependabot.yml` (раздел о Renovate ниже).
 
 ## Перекалибровка AI-review по живым PR (2026-08-14, Asia/Yekaterinburg)
 
@@ -787,16 +787,16 @@ ratchet он потребовал бы отключить половину пр�
 Что стоит сейчас:
 
 - `scripts/pyright_ratchet.py` и `scripts/pyright_baseline.json` в
-  репозитории с 12.08.2026 (`0f39870d`), с baseline «ноль ошибок».
+    репозитории с 12.08.2026 (`0f39870d`), с baseline «ноль ошибок».
 - До #818 (13.12.2026) это были ворота только на бумаге: в CI Pyright не
-  был установлен, скрипт печатал `SKIP`, считал это нулём и выходил с
-  кодом 0. Чем и где был получен ноль, не записано.
+    был установлен, скрипт печатал `SKIP`, считал это нулём и выходил с
+    кодом 0. Чем и где был получен ноль, не записано.
 - Первое измерение в CI (#409, Pyright 1.1.414 с пакетами
-  `requirements-ci.txt`) дало 14 ошибок. Четыре исправлены, десять
-  записаны в baseline по файлам и правилам: `reportMissingImports` для
-  `PIL`, `cv2` и `numpy`, которых `requirements-ci.txt` не ставит.
+    `requirements-ci.txt`) дало 14 ошибок. Четыре исправлены, десять
+    записаны в baseline по файлам и правилам: `reportMissingImports` для
+    `PIL`, `cv2` и `numpy`, которых `requirements-ci.txt` не ставит.
 - С #818 job `quality-scan` ставит Pyright из `package-lock.json`, а скрипт
-  выходит с кодом 2, когда измерить не удалось.
+    выходит с кодом 2, когда измерить не удалось.
 - Оператор 13.12.2026 подтвердил: Pyright остаётся.
 
 Запись от 3.08.2026, как была: 105 находок против 0 у pyrefly
