@@ -1,5 +1,34 @@
 ## v4.173.0 — unreleased
 
+### Tasks: the owner of a task is told by a start marker (#787)
+
+- Tasks: the record of a running task says which process claimed it in a
+    new field, `owner_start`. On Linux and Android it is the kernel's name
+    for the boot together with the start tick of the process; on Windows and
+    macOS it is the start time psutil gives. Two things change. On Android,
+    where psutil may not tell the start time, a task whose owner ended is
+    recovered when another process of the same app has taken the owner's
+    number; before, it stayed `running` for as long as that process lived.
+    A number that passed to a process of another app still cannot be told
+    from the owner's, because Android does not show such a process, and the
+    task stays `running`. On Linux, setting the wall clock no longer makes a
+    running task look abandoned: the start time psutil gives there is
+    computed from the boot time, which follows the clock. `owner_created_at`
+    is still written, so a bridge of 4.172.0 on the same home reads the
+    record as before. The tunnel sweep and the MCP orphan reaper do not use
+    the marker yet (#787).
+
+- A marker is read only from a system whose `/proc` is the kernel's process
+    table (Linux, Android); on Windows `Path("/proc")` is a plain directory
+    on the current drive, and it is never taken for processes. A start time
+    that is not finite is not a marker, and a record of a process the system
+    cannot inspect leaves its task with the owner.
+- The three places that asked "is this number still that process" now use
+    one module, `arena/process_identity.py`: the worker cleanup moved its
+    `/proc` reads there. The record also keeps a `created` marker when the
+    boot cannot be read, and a record of that kind is compared with the
+    start time psutil gives even where the boot is readable.
+
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
 - `auto_cert` made the bridge's self-signed certificate with a 2048-bit
@@ -312,21 +341,6 @@
     token is; a `.github_token.tmp` left by a version up to 4.171.0 is
     removed on save and on clear (#611).
 - A ship smoke run writes its record into the agent home it started in (#555).
-- Tasks: the record of a running task says which process claimed it in a
-    new field, `owner_start`. On Linux and Android it is the kernel's name
-    for the boot together with the start tick of the process; on Windows and
-    macOS it is the start time psutil gives. Two things change. On Android,
-    where psutil may not tell the start time, a task whose owner ended is
-    recovered when another process of the same app has taken the owner's
-    number; before, it stayed `running` for as long as that process lived.
-    A number that passed to a process of another app still cannot be told
-    from the owner's, because Android does not show such a process, and the
-    task stays `running`. On Linux, setting the wall clock no longer makes a
-    running task look abandoned: the start time psutil gives there is
-    computed from the boot time, which follows the clock. `owner_created_at`
-    is still written, so a bridge of 4.172.0 on the same home reads the
-    record as before. The tunnel sweep and the MCP orphan reaper do not use
-    the marker yet (#787).
 
 ### Dependencies
 

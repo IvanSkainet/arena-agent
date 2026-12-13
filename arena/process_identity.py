@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import enum
+import math
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
-_PROC = Path("/proc")
+# /proc is the kernel's process table on Linux and Android only. On Windows Path("/proc") is a plain
+# directory on the current drive, and its entries are not processes; on macOS there is no /proc at
+# all. A caller that points ``_PROC`` at a directory of its own (a test) gets its directory read.
+_SYSTEM_PROC = Path("/proc")
+_PROC = _SYSTEM_PROC
+_PROC_IS_PROCESS_TABLE = os.name == "posix" and sys.platform != "darwin"
 # Fields of /proc/<pid>/stat counted after the closing bracket of the name: parent, start time in ticks.
 _PARENT, _START = 1, 19
 # Two start times that psutil computed for one process may differ in the last digits.
@@ -28,7 +35,8 @@ NoMarker = enum.Enum(
 def psutil_or_none() -> Any:
     """Return psutil, or None where it is not installed: the Termux bootstrap installs it optionally."""
     try:
-        import psutil
+        # Optional on purpose: the Termux bootstrap may not install psutil.
+        import psutil  # pylint: disable=import-outside-toplevel
     except ModuleNotFoundError as exc:
         if exc.name != "psutil":
             raise
@@ -46,6 +54,8 @@ def _read_stat(pid: int) -> tuple[int, str]:
 
 def proc_stat(pid: int) -> tuple[int, str] | None:
     """Parent and start tick of a process from /proc; None when the process or /proc is not there."""
+    if not _reads_the_process_table():
+        return None
     try:
         return _read_stat(pid)
     except (OSError, IndexError, ValueError):
@@ -54,6 +64,8 @@ def proc_stat(pid: int) -> tuple[int, str] | None:
 
 def proc_pids() -> list[int] | None:
     """The process numbers /proc lists; None when it cannot be listed."""
+    if not _reads_the_process_table():
+        return None
     try:
         names = os.listdir(_PROC)
     except OSError:
@@ -62,6 +74,8 @@ def proc_pids() -> list[int] | None:
 
 
 def _read_boot_id() -> str:
+    if not _PROC_IS_PROCESS_TABLE:
+        return ""
     try:
         return (_PROC / "sys" / "kernel" / "random" / "boot_id").read_text(encoding="ascii").strip()
     except (OSError, ValueError):
@@ -78,6 +92,12 @@ def _boot_id() -> str | None:
     return first or None
 
 
+# The only system call this module makes about a process number, kept as a named seam: a test that
+# wants to see the question patches ``_signal`` here and never the ``os`` module the process shares.
+def _signal(pid: int, sig: int) -> None:
+    os.kill(pid, sig)
+
+
 # Android shows an app only its own processes: the entry of a live process of another app is not
 # there, as if the number were free. So a missing entry is not taken for a missing process; the
 # system is asked. Signal 0 asks and sends nothing, on POSIX only: on Windows it is a console event.
@@ -85,7 +105,7 @@ def _number_is_free(pid: int) -> bool:
     if not _SIGNAL_ZERO_ASKS:
         return False
     try:
-        os.kill(pid, 0)
+        _signal(pid, 0)
     except ProcessLookupError:
         return True
     except (OSError, OverflowError):
@@ -93,14 +113,9 @@ def _number_is_free(pid: int) -> bool:
     return False
 
 
-def _tick_marker(pid: int, boot: str) -> str | NoMarker:
-    try:
-        tick = _read_stat(pid)[1]
-    except (FileNotFoundError, ProcessLookupError):
-        return NoMarker.GONE if _number_is_free(pid) else NoMarker.UNKNOWN
-    except (OSError, IndexError, ValueError):
-        return NoMarker.UNKNOWN
-    return f"tick:{boot}:{tick}"
+def _reads_the_process_table() -> bool:
+    """Whether ``_PROC`` may be read as a process table here: the system's on Linux and Android, any on a test."""
+    return _PROC_IS_PROCESS_TABLE or _PROC != _SYSTEM_PROC
 
 
 # Only psutil's own "no such process" says that the number is free. Anything else it raises, and a
@@ -113,8 +128,13 @@ def _created_marker(pid: int) -> str | NoMarker:
     try:
         return f"created:{float(psutil.Process(pid).create_time())!r}"
     except Exception as error:  # pylint: disable=broad-exception-caught
-        gone = getattr(psutil, "NoSuchProcess", None)
-        return NoMarker.GONE if gone is not None and isinstance(error, gone) else NoMarker.UNKNOWN
+        return NoMarker.GONE if isinstance(error, _psutil_errors(psutil)) else NoMarker.UNKNOWN
+
+
+def _psutil_errors(psutil: Any) -> tuple[type[BaseException], ...]:
+    """The errors that mean psutil found no such process; empty where this psutil names none."""
+    gone = getattr(psutil, "NoSuchProcess", None)
+    return (gone,) if isinstance(gone, type) and issubclass(gone, BaseException) else ()
 
 
 def _is_process_number(pid: Any) -> bool:
@@ -131,8 +151,18 @@ def start_marker(pid: Any) -> str | NoMarker:
     """What tells the process that has ``pid`` now from any other that had or will have the number."""
     if not _is_process_number(pid):
         return NoMarker.UNKNOWN
+    # _read_boot_id names a boot only where /proc is a process table, so a boot here means the ticks
+    # below come from one too.
     boot = _boot_id()
-    return _created_marker(pid) if boot is None else _tick_marker(pid, boot)
+    if boot is None:
+        return _created_marker(pid)
+    try:
+        tick = _read_stat(pid)[1]
+    except (FileNotFoundError, ProcessLookupError):
+        return NoMarker.GONE if _number_is_free(pid) else NoMarker.UNKNOWN
+    except (OSError, IndexError, ValueError):
+        return NoMarker.UNKNOWN
+    return f"tick:{boot}:{tick}"
 
 
 def own_start_marker() -> str | None:
@@ -144,17 +174,36 @@ def own_start_marker() -> str | None:
 def _well_formed(marker: Any) -> bool:
     if not isinstance(marker, str):
         return False
-    return bool(_TICK_MARKER.fullmatch(marker) or _CREATED_MARKER.fullmatch(marker))
+    if _TICK_MARKER.fullmatch(marker):
+        return True
+    if not _CREATED_MARKER.fullmatch(marker):
+        return False
+    # A value too large for a float reads as infinity, and compares equal to no start time at all:
+    # such a record would make a live owner look gone. A record whose timestamp is not finite is
+    # not a marker, and the caller keeps its safe answer.
+    return math.isfinite(float(marker.partition(":")[2]))
 
 
-def _agree(recorded: str, current: str) -> bool | None:
+def _agree(recorded: str, current: Any, pid: int) -> bool | None:
     kind, _, value = recorded.partition(":")
     current_kind, _, current_value = current.partition(":")
     if kind != current_kind:
-        return None  # Written with one source, read with the other: they cannot be compared.
+        # Written with one source (the boot was not readable, or this is another system) and read
+        # with the other. The recorded kind is asked again then; if this system cannot give that
+        # kind either, the two cannot be compared.
+        return _compare_as_recorded(kind, value, pid)
     if kind == "created":
         return abs(float(value) - float(current_value)) < _CREATED_TOLERANCE_SECONDS
     return value == current_value
+
+
+def _compare_as_recorded(kind: str, value: str, pid: int) -> bool | None:
+    if kind == "created":
+        created = _created_marker(pid)
+        if isinstance(created, str):
+            return abs(float(value) - float(created.partition(":")[2])) < _CREATED_TOLERANCE_SECONDS
+        return False if created is NoMarker.GONE else None
+    return None  # A tick cannot be read without the boot it was taken at.
 
 
 # False means the process is gone or the number belongs to another one. None is the answer for a
@@ -169,4 +218,4 @@ def same_process(recorded: Any, pid: Any) -> bool | None:
         return False
     if not isinstance(current, str):
         return None
-    return _agree(recorded, current)
+    return _agree(recorded, current, pid)

@@ -22,6 +22,7 @@ from arena.private_paths import (
     unlink_staged,
 )
 from arena.private_state import private_directory, write_private_json
+from arena import process_identity
 from arena.process_identity import same_process
 from arena.tasks.ownership import _windows_pid_is_alive
 
@@ -203,9 +204,10 @@ def reclaim_interrupted_tasks(
     return result
 
 
-# A record that carries a start marker is decided by the marker: the owner is gone only when the
-# marker says so, and a marker that cannot be compared here leaves the task with its owner. A record
-# without one was written by a release up to 4.172.0 and is read as that release reads it.
+# The number is asked first: an owner that is not alive leaves the task to reclaim whatever the marker
+# says. A live number is then decided by its start marker, and a marker that cannot be compared here
+# leaves the task with its owner. A record with no marker (absent, the field a release up to 4.172.0
+# wrote, or null, this one when no marker was available) is read as that release read it.
 def _owner_is_alive(task: dict[str, Any], pid: int, alive: Callable[[int], bool]) -> bool:
     if not alive(pid):
         return False
@@ -214,17 +216,13 @@ def _owner_is_alive(task: dict[str, Any], pid: int, alive: Callable[[int], bool]
     identity = task.get("owner_created_at")
     if identity is None:
         return True  # Older records do not establish a process-start identity.
-    try:
-        import psutil
-    except ModuleNotFoundError as exc:
-        if exc.name != "psutil":
-            raise
+    return _owner_identity_matches(pid, identity)
+
+
+def _owner_identity_matches(pid: int, identity: Any) -> bool:
+    psutil = process_identity.psutil_or_none()
+    if psutil is None:
         return True  # Without an identity probe, never steal a live PID.
-
-    return _owner_identity_matches(psutil, pid, identity)
-
-
-def _owner_identity_matches(psutil, pid: int, identity) -> bool:
     try:
         return abs(psutil.Process(pid).create_time() - float(identity)) < .01
     except psutil.NoSuchProcess:

@@ -24,7 +24,7 @@ WORKER, SHELL, LEAF_A, LEAF_B, SIBLING, STRANGER, NOBODY = (5_000_000 + n for n 
 PARENTS = {BRIDGE: 1, WORKER: BRIDGE, SHELL: WORKER, LEAF_A: SHELL, LEAF_B: SHELL, SIBLING: BRIDGE, STRANGER: 1}
 TREE = [WORKER, SHELL, LEAF_A, LEAF_B]
 LOGGER = "arena.tasks.worker_tree"
-HAS_PROC = Path("/proc/self/stat").exists()
+HAS_PROC = Path("/proc/sys/kernel/random/boot_id").exists()  # what the /proc fallback reads (#787)
 
 
 class _Error(Exception):
@@ -100,6 +100,8 @@ class Proc:
         """Point the cleanup at the directory, and record its signals instead of sending them."""
         self.root, self.killed, self.on_kill = root, [], {}
         monkeypatch.setattr(process_identity, "_PROC", root)
+        # A stand-in stands for the /proc of Linux and Android wherever the test runs (Windows too).
+        monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", True)
         monkeypatch.setattr(worker_tree, "_send_kill", self._send_kill)
 
     def add(self, pid, parent, tick="7"):

@@ -29,9 +29,15 @@ class FakeProc:
     """A stand-in for /proc in a temporary directory."""
 
     def __init__(self, root: Path, monkeypatch):
-        """Point the module at the directory, and answer its question about a free number from a list."""
+        """Point the module at the directory, and answer its question about a free number from a list.
+
+        A stand-in stands for the /proc of Linux and Android, whatever this machine runs: the module
+        reads it as a process table even where the platform itself has none (Windows), so the flag
+        travels with the directory the way the directory travels with ``_PROC``.
+        """
         self.root, self.free, self.asked = root, set(), []
         monkeypatch.setattr(process_identity, "_PROC", root)
+        monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", True)
         monkeypatch.setattr(process_identity, "_number_is_free", self._number_is_free)
 
     def _number_is_free(self, pid):
@@ -260,7 +266,7 @@ def test_the_number_is_asked_about_with_signal_zero_and_only_where_that_sends_no
         sent.append((pid, sig))
         raise ProcessLookupError
 
-    monkeypatch.setattr(process_identity.os, "kill", kill)
+    monkeypatch.setattr(process_identity, "_signal", kill)
     monkeypatch.setattr(process_identity, "_SIGNAL_ZERO_ASKS", True)
     assert process_identity._number_is_free(PID) is True
     assert sent == [(PID, 0)]
@@ -275,7 +281,7 @@ def test_a_number_is_free_only_when_the_system_says_no_such_process(monkeypatch,
         if answer is not None:
             raise answer
 
-    monkeypatch.setattr(process_identity.os, "kill", kill)
+    monkeypatch.setattr(process_identity, "_signal", kill)
     monkeypatch.setattr(process_identity, "_SIGNAL_ZERO_ASKS", True)
     assert process_identity._number_is_free(PID) is False
 
@@ -313,7 +319,63 @@ def test_a_marker_of_one_kind_is_not_compared_with_a_process_that_has_the_other_
     assert same_process(f"tick:{BOOT}:62506169", PID) is None
     monkeypatch.setattr(process_identity, "_PROC", proc.root)
     proc.add(PID)
-    assert same_process("created:1797160025.19", PID) is None
+    # A ``created`` record on a system that has the boot: the start time is asked for and compared,
+    # so a number that passed to another process is still told from the owner.
+    assert same_process("created:1797160025.19", PID) is True
+    assert same_process("created:1.0", PID) is False
+
+
+@pytest.mark.parametrize("asked", ["proc_stat", "proc_pids", "start_marker"])
+def test_on_a_system_whose_proc_is_not_a_process_table_nothing_is_read_from_it(monkeypatch, tmp_path, asked):
+    # The system's /proc on a platform that has none (Windows): _PROC is that path, and it is not a table.
+    monkeypatch.setattr(process_identity, "_PROC", tmp_path)
+    monkeypatch.setattr(process_identity, "_SYSTEM_PROC", tmp_path)
+    (tmp_path / "sys" / "kernel" / "random").mkdir(parents=True)
+    # This directory does answer like a boot; the guard, not the answer, is what keeps it unread.
+    (tmp_path / "sys" / "kernel" / "random" / "boot_id").write_text(BOOT + "\n", encoding="ascii")
+    monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", False)
+    monkeypatch.setattr(process_identity, "_read_stat", lambda pid: (1, 7))
+    if asked == "proc_stat":
+        assert process_identity.proc_stat(PID) is None
+    elif asked == "proc_pids":
+        assert process_identity.proc_pids() is None
+    else:
+        assert process_identity._read_boot_id() == ""
+        # With no boot named, the marker comes from psutil (macOS and Windows) and never from /proc.
+        marker = process_identity.start_marker(PID)
+        assert not (isinstance(marker, str) and marker.startswith("tick:"))
+
+
+def test_the_stock_path_is_read_as_a_table_exactly_where_the_platform_has_one():
+    # No monkeypatching: this is the default the module ships with on this platform.
+    assert process_identity._PROC == process_identity._SYSTEM_PROC
+    assert process_identity._reads_the_process_table() is HAS_PROC
+    if HAS_PROC:
+        assert isinstance(process_identity.proc_pids(), list)
+    else:
+        assert process_identity.proc_pids() is None
+
+
+def test_the_stock_proc_path_that_the_platform_has_no_table_for_is_not_read_as_one(monkeypatch, tmp_path):
+    # On Windows Path("/proc") is a plain directory on the current drive; when _PROC is that stock path
+    # and the platform has no table there, nothing is read from it.
+    monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", False)
+    monkeypatch.setattr(process_identity, "_PROC", tmp_path)
+    monkeypatch.setattr(process_identity, "_SYSTEM_PROC", tmp_path)
+    assert process_identity._reads_the_process_table() is False
+    assert process_identity.proc_stat(PID) is None
+    assert process_identity.proc_pids() is None
+
+
+def test_where_the_platform_has_no_proc_a_dir_given_by_a_test_is_still_read(monkeypatch, tmp_path):
+    # The other side of the guard: on such a platform a directory the caller chose is read as given.
+    monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", False)
+    monkeypatch.setattr(process_identity, "_PROC", tmp_path)
+    monkeypatch.setattr(process_identity, "_SYSTEM_PROC", Path("/proc"))
+    (tmp_path / "4242").mkdir()
+    (tmp_path / "4242" / "stat").write_text("4242 (x) S 1 " + " ".join(["0"] * 17) + " 31 0\n", encoding="ascii")
+    assert process_identity._reads_the_process_table() is True
+    assert process_identity.proc_stat(4242) == (1, "31")
 
 
 @pytest.mark.parametrize(("recorded", "expected"), [
@@ -412,14 +474,41 @@ def test_a_task_is_taken_from_a_live_number_whose_marker_differs_and_left_with_o
     assert queue._owner_is_alive({"owner_start": f"tick:{OTHER_BOOT}:62506169"}, PID, _alive) is False
 
 
-@pytest.mark.parametrize("recorded", ["created:1797160025.19", "not a marker", 7, f"tick:{BOOT}:", "", 0, False, [],
-                                      {}])
+@pytest.mark.parametrize("recorded", ["not a marker", 7, f"tick:{BOOT}:", "", 0, False, [], {}])
 def test_a_marker_that_cannot_be_compared_here_leaves_the_task_with_its_owner(proc, recorded, monkeypatch):
     proc.add(PID)
     # The start time written beside it would say that the owner is another process.
     monkeypatch.setattr(queue, "_owner_identity_matches", lambda *_: pytest.fail("the older start time was read"))
     task = {"owner_start": recorded, "owner_created_at": 1.0}
     assert queue._owner_is_alive(task, PID, _alive) is True
+
+
+@pytest.mark.parametrize(("recorded", "expected"), [
+    ("created:1797160025.19", True), ("created:1797160025.185", True), ("created:1.0", False)])
+def test_a_created_marker_is_compared_with_the_start_time_even_where_the_boot_is_readable(
+        proc, psutil_only, recorded, expected):
+    proc.add(PID)
+    assert queue._owner_is_alive({"owner_start": recorded}, PID, _alive) is expected
+
+
+def test_a_created_marker_of_a_process_that_is_gone_has_no_owner(proc, psutil_only, monkeypatch):
+    fake = FakePsutil({})
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
+    proc.add(PID)
+    assert queue._owner_is_alive({"owner_start": "created:1797160025.19"}, PID, _alive) is False
+
+
+def test_a_created_marker_that_psutil_cannot_answer_for_leaves_the_task_with_its_owner(
+        proc, psutil_only, monkeypatch):
+    fake = FakePsutil({PID: "AccessDenied"})
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
+    proc.add(PID)
+    assert queue._owner_is_alive({"owner_start": "created:1797160025.19"}, PID, _alive) is True
+
+
+@pytest.mark.parametrize("recorded", [f"created:{'9' * 400}", f"created:{float('inf')!r}", f"created:{float('nan')!r}"])
+def test_a_start_time_that_is_not_finite_is_not_a_marker(recorded):
+    assert same_process(recorded, PID) is None
 
 
 def test_a_marker_of_a_process_that_cannot_be_inspected_leaves_the_task_with_its_owner(proc):
