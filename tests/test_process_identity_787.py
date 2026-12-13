@@ -181,10 +181,19 @@ def test_where_proc_does_not_name_the_boot_the_marker_is_the_start_time_psutil_g
 
 
 @pytest.mark.parametrize("boot_file", ["", "\n", "\xff\xfe"], ids=["empty", "blank", "not ascii"])
-def test_a_boot_file_that_names_nothing_is_no_boot(proc, psutil_only, boot_file, monkeypatch):
-    monkeypatch.setattr(process_identity, "_PROC", proc.root)
+def test_a_boot_file_that_names_nothing_is_no_boot(proc, boot_file):
+    # A process table whose boot file says nothing: no boot, and no marker is taken from the wall clock.
     (proc.root / "sys" / "kernel" / "random" / "boot_id").write_bytes(boot_file.encode("latin-1"))
     proc.add(PID)
+    assert start_marker(PID) is NoMarker.UNKNOWN
+
+
+@pytest.mark.parametrize("boot_file", ["", "\n", "\xff\xfe"], ids=["empty", "blank", "not ascii"])
+def test_a_boot_file_that_names_nothing_on_a_platform_without_a_table_is_never_read(
+    psutil_only, boot_file, monkeypatch, tmp_path
+):
+    # On Windows and macOS there is no boot file at all; psutil's start time is the marker there.
+    (tmp_path / "no proc here").mkdir(exist_ok=True)
     assert start_marker(PID) == "created:1797160025.19"
 
 
@@ -200,13 +209,15 @@ def test_where_proc_is_a_process_table_but_names_no_boot_no_marker_is_taken_from
     assert not asked
 
 
-def test_a_boot_file_that_reads_differently_each_time_is_no_boot(proc, psutil_only, monkeypatch):
-    monkeypatch.setattr(process_identity, "_PROC", proc.root)
+def test_a_boot_file_that_reads_differently_each_time_is_no_boot(proc, monkeypatch):
+    asked = []
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: asked.append(1))
     proc.add(PID)
     names = iter([BOOT, OTHER_BOOT])
     monkeypatch.setattr(process_identity, "_read_boot_id", lambda: next(names))
-    assert start_marker(PID) == "created:1797160025.19"
+    assert start_marker(PID) is NoMarker.UNKNOWN
     assert next(names, None) is None
+    assert not asked
 
 
 @pytest.mark.parametrize(
@@ -357,7 +368,10 @@ def test_what_is_not_a_marker_is_not_compared_and_no_process_is_looked_up(proc, 
 
 def test_a_marker_of_one_kind_is_not_compared_with_a_process_that_has_the_other_kind(proc, psutil_only, monkeypatch):
     assert same_process(f"tick:{BOOT}:62506169", PID) is None
+    # Back to a process table with a readable boot (the psutil fixture above said the platform has none),
+    # so the live marker is a tick and the recorded value is asked of psutil by its own kind.
     monkeypatch.setattr(process_identity, "_PROC", proc.root)
+    monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", True)
     proc.add(PID)
     # A ``created`` record on a system that has the boot: the start time is asked for and compared,
     # so a number that passed to another process is still told from the owner.
@@ -580,8 +594,12 @@ def test_a_marker_that_cannot_be_compared_here_leaves_the_task_with_its_owner(pr
     [("created:1797160025.19", True), ("created:1797160025.185", True), ("created:1.0", False)],
 )
 def test_a_created_marker_is_compared_with_the_start_time_even_where_the_boot_is_readable(
-    proc, psutil_only, recorded, expected
+    proc, monkeypatch, recorded, expected
 ):
+    # The boot is readable here, so the marker of the live process is a tick; the record is a created value.
+    # On a platform without a table the standalone psutil fixture covers the same comparison.
+    fake = FakePsutil({PID: 1797160025.19})
+    monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
     proc.add(PID)
     assert queue._owner_is_alive({"owner_start": recorded}, PID, _alive) is expected
 
