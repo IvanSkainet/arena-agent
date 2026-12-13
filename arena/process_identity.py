@@ -15,7 +15,14 @@ from typing import Any
 # all. A caller that points ``_PROC`` at a directory of its own (a test) gets its directory read.
 _SYSTEM_PROC = Path("/proc")
 _PROC = _SYSTEM_PROC
-_PROC_IS_PROCESS_TABLE = os.name == "posix" and sys.platform != "darwin"
+
+
+def _the_platform_has_a_process_table(os_name: str, platform: str) -> bool:
+    """Whether ``/proc`` on this platform is the kernel's process table: it is on Linux and Android only."""
+    return os_name == "posix" and platform != "darwin"
+
+
+_PROC_IS_PROCESS_TABLE = _the_platform_has_a_process_table(os.name, sys.platform)
 # Fields of /proc/<pid>/stat counted after the closing bracket of the name: parent, start time in ticks.
 _PARENT, _START = 1, 19
 # Two start times that psutil computed for one process may differ in the last digits.

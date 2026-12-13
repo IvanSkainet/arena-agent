@@ -390,6 +390,20 @@ def test_the_stock_path_is_read_as_a_table_exactly_where_the_platform_has_one():
         assert process_identity.proc_pids() is None
 
 
+@pytest.mark.parametrize(
+    ("os_name", "platform", "expected"),
+    [
+        ("posix", "linux", True),
+        ("posix", "android", True),
+        ("nt", "win32", False),
+        ("posix", "darwin", False),
+        ("nt", "darwin", False),
+    ],
+)
+def test_the_platform_decides_whether_proc_is_a_process_table(os_name, platform, expected):
+    assert process_identity._the_platform_has_a_process_table(os_name, platform) is expected
+
+
 def test_the_stock_proc_path_that_the_platform_has_no_table_for_is_not_read_as_one(monkeypatch, tmp_path):
     # On Windows Path("/proc") is a plain directory on the current drive; when _PROC is that stock path
     # and the platform has no table there, nothing is read from it.
@@ -573,6 +587,31 @@ def test_a_created_marker_that_psutil_cannot_answer_for_leaves_the_task_with_its
     monkeypatch.setattr(process_identity, "psutil_or_none", lambda: fake)
     proc.add(PID)
     assert queue._owner_is_alive({"owner_start": "created:1797160025.19"}, PID, _alive) is True
+
+
+def test_a_process_that_ends_between_the_two_reads_is_not_the_same(monkeypatch):
+    # The kind was taken with the boot readable; then psutil says the number is free. The two answers
+    # disagree, and the record is not the owner of a number nobody holds.
+    calls = []
+
+    def current_then_gone(pid):
+        calls.append(pid)
+        return f"tick:{BOOT}:62506169" if len(calls) == 1 else NoMarker.GONE
+
+    monkeypatch.setattr(process_identity, "start_marker", current_then_gone)
+    assert same_process("tick:" + OTHER_BOOT + ":62506169", PID) is False
+
+
+def test_a_created_record_of_a_process_that_ends_between_the_two_reads_is_not_the_same(monkeypatch):
+    calls = []
+
+    def tick_then_gone(pid):
+        calls.append(pid)
+        return f"tick:{BOOT}:62506169" if len(calls) == 1 else NoMarker.GONE
+
+    monkeypatch.setattr(process_identity, "start_marker", tick_then_gone)
+    monkeypatch.setattr(process_identity, "_created_marker", lambda pid: NoMarker.GONE)
+    assert same_process("created:1797160025.19", PID) is False
 
 
 @pytest.mark.parametrize("recorded", [f"created:{'9' * 400}", f"created:{float('inf')!r}", f"created:{float('nan')!r}"])
