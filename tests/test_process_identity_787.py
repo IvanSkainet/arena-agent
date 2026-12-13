@@ -423,6 +423,28 @@ def test_start_times_from_psutil_are_the_same_within_a_hundredth_of_a_second(psu
     assert same_process(recorded, PID) is expected
 
 
+def test_a_created_record_is_not_the_owner_when_psutil_says_the_process_is_gone(psutil_only):
+    # GONE is the one answer that settles the question the other way: the number is free, nobody owns it.
+    psutil_only.table[PID] = "NoSuchProcess"
+    assert same_process("created:1797160025.19", PID) is False
+
+
+def test_a_created_record_is_undecided_when_psutil_could_not_inspect_the_process(psutil_only):
+    psutil_only.table[PID] = "AccessDenied"
+    assert same_process("created:1797160025.19", PID) is None
+
+
+def test_a_created_record_matches_a_psutil_start_time_of_the_same_second(psutil_only):
+    # The recorded value and the live one come from the same clock; a drift below the tolerance is the same
+    # process, and a difference above it is another one.
+    psutil_only.table[PID] = 1797160025.19
+    assert same_process("created:1797160025.19", PID) is True
+    psutil_only.table[PID] = 1797160025.195
+    assert same_process("created:1797160025.19", PID) is True
+    psutil_only.table[PID] = 1797160025.25
+    assert same_process("created:1797160025.19", PID) is False
+
+
 def test_start_times_that_differ_by_exactly_a_hundredth_of_a_second_are_not_the_same(psutil_only):
     psutil_only.table[PID] = 0.01
     assert same_process("created:0.0", PID) is False
