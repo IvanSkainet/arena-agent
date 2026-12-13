@@ -246,7 +246,11 @@ once; none is guesswork.
 - The Pyright ratchet (`python scripts/pyright_ratchet.py`) needs Pyright,
   which comes from npm, not from pip: `npm ci --no-audit --no-fund
   --ignore-scripts` in the repository root installs the pinned version into
-  `node_modules/.bin`. Without it the ratchet exits 2 and preflight is red.
+  `node_modules/.bin`. When that directory has no Pyright, one found on
+  `PATH` is used; it may be another version than the pinned one, and the
+  ratchet prints the version it measured with. Exit 2 means "not measured",
+  whatever the reason: no Pyright at all, a crash, a timeout, a report or
+  a baseline that cannot be read. Preflight is red then.
   Until #409 it printed `SKIP` and exited 0, and CI never ran Pyright.
   Pyright reads the packages of the interpreter that runs the script; the
   baseline is written with the packages of `requirements-ci.txt`. With
@@ -410,7 +414,7 @@ ruff check .                            # must print "All checks passed!"
 python scripts/lint_ratchet.py --fail-on-any     # must print LINT DEBT ZERO
 python scripts/quality_ratchet.py --fail-on-any  # must print QUALITY DEBT ZERO
 python scripts/js_lint_ratchet.py       # only if you touched .js
-python scripts/pyright_ratchet.py       # after npm ci; exit 2: no Pyright
+python scripts/pyright_ratchet.py       # after npm ci; exit 2: not measured
 ```
 
 Scope as of v4.157.0: **ruff covers the whole tree** (`TARGETS = (".",)`),
