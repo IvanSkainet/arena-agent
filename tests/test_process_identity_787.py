@@ -30,12 +30,10 @@ class FakeProc:
     """A stand-in for /proc in a temporary directory."""
 
     def __init__(self, root: Path, monkeypatch):
-        """Point the module at the directory, and answer its question about a free number from a list.
-
-        A stand-in stands for the /proc of Linux and Android, whatever this machine runs: the module
-        reads it as a process table even where the platform itself has none (Windows), so the flag
-        travels with the directory the way the directory travels with ``_PROC``.
-        """
+        """Point the module at the directory, and answer its question about a free number from a list."""
+        # A stand-in stands for the /proc of Linux and Android, whatever this machine runs: the module
+        # reads it as a process table even where the platform itself has none (Windows), so the flag
+        # travels with the directory the way the directory travels with ``_PROC``.
         self.root, self.free, self.asked = root, set(), []
         monkeypatch.setattr(process_identity, "_PROC", root)
         monkeypatch.setattr(process_identity, "_PROC_IS_PROCESS_TABLE", True)
