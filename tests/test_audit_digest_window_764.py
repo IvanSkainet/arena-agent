@@ -104,3 +104,15 @@ def test_a_shell_command_run_through_mcp_is_a_high_risk_action_of_the_digest(tmp
 
     assert [(entry["tool"], entry["risk"]) for entry in result["recent_high_risk"]] == [("exec.exec", "high")]
     assert result["by_risk"] == {"high": 1, "low": 3}
+
+
+def test_the_export_holds_as_many_of_the_last_events_as_were_asked_for(tmp_path):
+    now = datetime.datetime.now(_UTC).isoformat()
+    path = tmp_path / "audit.jsonl"
+    events = [{"ts": now, "type": "exec_start", "cmd": f"command {n}"} for n in range(5)]
+    path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+
+    assert [event["cmd"] for event in export_audit(path, lines=2)["events"]] == ["command 3", "command 4"]
+    # Fewer than one line cannot be asked for: the export then holds the last event.
+    assert [event["cmd"] for event in export_audit(path, lines=0)["events"]] == ["command 4"]
+    assert export_audit(path, lines=9)["event_count"] == 5
