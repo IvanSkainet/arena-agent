@@ -352,6 +352,11 @@ def test_a_marker_of_one_kind_is_not_compared_with_a_process_that_has_the_other_
     # so a number that passed to another process is still told from the owner.
     assert same_process("created:1797160025.19", PID) is True
     assert same_process("created:1.0", PID) is False
+    # The edge of the tolerance, reached through the same comparison: exactly a hundredth apart is
+    # another process, a hair below is the same one.
+    psutil_only.table[PID] = 0.0
+    assert same_process("created:0.01", PID) is False
+    assert same_process("created:0.0099", PID) is True
 
 
 @pytest.mark.parametrize("asked", ["proc_stat", "proc_pids", "start_marker"])
@@ -443,6 +448,9 @@ def test_a_created_record_matches_a_psutil_start_time_of_the_same_second(psutil_
     assert same_process("created:1797160025.19", PID) is True
     psutil_only.table[PID] = 1797160025.25
     assert same_process("created:1797160025.19", PID) is False
+    # Exactly the tolerance apart, as floats hold it: the edge is open, so these are two processes.
+    psutil_only.table[PID] = 1.0
+    assert same_process("created:1.01", PID) is False
 
 
 def test_start_times_that_differ_by_exactly_a_hundredth_of_a_second_are_not_the_same(psutil_only):
