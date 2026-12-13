@@ -81,10 +81,15 @@ def _is_error(item: Any) -> bool:
     return item.get("severity") == "error"
 
 
+def _whole(value: Any) -> bool:
+    """Whether a JSON value is a whole number; `true` is an `int` to Python and is not one here."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _count(value: Any) -> int:
     """Return a count read from JSON; `true`, a text, a fraction or a negative number is not one."""
     # `int()` would take all of them: `false` for no errors, `"0"` and `0.9` for zero.
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if not _whole(value) or value < 0:
         raise TypeError(f"{value!r} is not a count")
     return value
 

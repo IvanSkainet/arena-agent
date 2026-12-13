@@ -410,7 +410,7 @@ ruff check .                            # must print "All checks passed!"
 python scripts/lint_ratchet.py --fail-on-any     # must print LINT DEBT ZERO
 python scripts/quality_ratchet.py --fail-on-any  # must print QUALITY DEBT ZERO
 python scripts/js_lint_ratchet.py       # only if you touched .js
-python scripts/pyright_ratchet.py       # needs `npm ci --no-audit --no-fund --ignore-scripts` first; exits 2 without Pyright
+python scripts/pyright_ratchet.py       # after npm ci; exit 2: no Pyright
 ```
 
 Scope as of v4.157.0: **ruff covers the whole tree** (`TARGETS = (".",)`),
