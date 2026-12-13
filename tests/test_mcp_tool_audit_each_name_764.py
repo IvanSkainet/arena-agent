@@ -135,11 +135,12 @@ def test_a_sink_that_fails_costs_the_record_and_is_said_once_per_record(caplog):
     def broken_sink(event):
         raise RuntimeError("disk full")
 
-    call = ToolCallAudit(ToolCallAuditContext(broken_sink, "test", 7), "exec.echo", {"text": "hello"})
+    # Both records inside the capture: with `--log-level=DEBUG` the message of the start record is captured
+    # wherever the call is made.
     with caplog.at_level(logging.DEBUG, logger=call_audit.logger.name):
-        call.finish(_TEXT_RESULT)
+        ToolCallAudit(ToolCallAuditContext(broken_sink, "test", 7), "exec.echo", {"text": "hello"}).finish(_TEXT_RESULT)
 
-    assert [record.getMessage() for record in caplog.records] == ["MCP tool audit failed (RuntimeError)"]
+    assert [record.getMessage() for record in caplog.records] == ["MCP tool audit failed (RuntimeError)"] * 2
 
 
 def test_a_call_whose_records_could_not_be_started_says_so_once_and_nothing_else(monkeypatch, caplog):

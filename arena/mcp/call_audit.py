@@ -416,7 +416,8 @@ class ToolCallAudit:
         self._nested: tuple[Any, dict[str, Any]] | None  # pragma: no mutate
         self._base: dict[str, Any] | None  # pragma: no mutate
         self._nested = None
-        # Read only once the records have been started, and by then it is the name of the tool.
+        # The name of the tool as soon as it can be made a text. When it cannot, no record is written, and what
+        # is built from this value is the same for any text that names no tool.
         self._name = ""  # pragma: no mutate
         self._started = time.monotonic()
         self._lifted: dict[str, Any] = {}
@@ -468,10 +469,12 @@ class ToolCallAudit:
 
     def _emit(self, event_type: str, fields: Callable[[], dict[str, Any]]) -> None:
         # The audit log must not be able to fail the call it describes: neither building a record nor writing it.
-        if self._base is None:
-            return
+        # A call without an id builds its records too and writes none: building the completion is what tells
+        # the call around this one how it went.
         try:
-            self._context.audit({"type": event_type, **self._base, **fields()})
+            record = fields()
+            if self._base is not None:
+                self._context.audit({"type": event_type, **self._base, **record})
         except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             logger.debug("MCP tool audit failed (%s)", type(exc).__name__)
 

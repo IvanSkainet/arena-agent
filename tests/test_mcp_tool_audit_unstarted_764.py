@@ -55,6 +55,24 @@ def test_a_call_made_inside_one_that_has_no_records_keeps_its_own(tmp_path, monk
     ]
 
 
+def test_a_call_with_no_records_still_tells_the_call_around_it_how_it_went(monkeypatch):
+    # A custom tool that hands back what `fs.read` returned: a file that holds `{"ok": false}`. The read
+    # succeeded, and the text is the file's. Only the read has no records (no id could be made for it).
+    events: list[dict] = []
+    read = {"content": [{"type": "text", "text": '{"ok": false, "error": "PRIVATE"}'}]}
+    outer = call_audit.ToolCallAudit(call_audit.ToolCallAuditContext(events.append, "test", 7), "custom.reader", {})
+    monkeypatch.setattr(call_audit.secrets, "token_hex", _no_random_source)
+    inner_context = call_audit.ToolCallAuditContext(events.append, "test", 7, parent=outer)
+
+    call_audit.ToolCallAudit(inner_context, "fs.read", {"path": "notes.txt"}).finish(read)
+    outer.finish(read)
+
+    assert [(event["type"], event["tool"]) for event in events] == [
+        ("mcp_tool_call_start", "custom.reader"), ("mcp_tool_call", "custom.reader"),
+    ]
+    assert events[1]["ok"] is True
+
+
 def test_a_command_with_half_a_surrogate_pair_has_a_fingerprint_of_its_own():
     lone, mark = sanitize_audit_event({"cmd": "echo \ud83d"}), sanitize_audit_event({"cmd": "echo ?"})
 
