@@ -173,12 +173,8 @@ def digest(
     total = 0
     recent_high: list[dict[str, Any]] = []
 
-    if not audit_path.exists():
-        return {
-            "ok": True, "total": 0, "minutes": minutes, "by_risk": {}, "by_category": {},
-            "external_count": 0, "recent_high_risk": [], "skipped_lines": 0,
-        }
-
+    # No question whether the file exists comes first: Python 3.14 answers it with False for a file it may not
+    # reach, and that made an empty log of a log that cannot be read. A file that is not there has no lines.
     events, passed_over = window(last_lines(audit_path, max(100, limit)), cutoff)
     for event in events:
         ts = event.get("ts", "")

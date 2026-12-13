@@ -108,6 +108,38 @@ def test_a_log_that_is_there_and_cannot_be_read_is_a_failure_and_not_an_empty_lo
 
 
 @pytest.mark.parametrize("tool", ["audit.digest", "audit.export"])
+def test_a_log_in_a_directory_that_may_not_be_entered_is_a_failure(tmp_path, monkeypatch, tool):
+    # Python 3.14 answers "does it exist" with False here, where 3.13 raised: asking first made an empty log of it.
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (closed / "audit.jsonl").write_text('{"ts": "2026-12-13T09:00:00+00:00", "type": "exec_start"}\n', encoding="utf-8")
+    monkeypatch.setenv("ARENA_AGENT_HOME", str(closed))
+    closed.chmod(0)
+    try:
+        try:
+            (closed / "audit.jsonl").read_bytes()
+        except PermissionError:
+            answer = _answer_of(tool, {})
+        else:
+            pytest.skip("this account reads a file in a directory without permissions (root, Windows)")
+    finally:
+        closed.chmod(0o700)
+
+    assert answer == {"ok": False, "error": "the audit log cannot be read (PermissionError)"}
+
+
+def test_the_two_tools_say_the_same_of_a_log_whose_directory_is_a_file(tmp_path, monkeypatch):
+    # Linux and macOS refuse to open it (NotADirectoryError); Windows says that it is not there.
+    (tmp_path / "home").write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv("ARENA_AGENT_HOME", str(tmp_path / "home"))
+
+    summary, export = _answer_of("audit.digest", {}), _answer_of("audit.export", {})
+
+    assert (summary["ok"], summary.get("error")) == (export["ok"], export.get("error"))
+    assert summary.get("error") in (None, "the audit log cannot be read (NotADirectoryError)")
+
+
+@pytest.mark.parametrize("tool", ["audit.digest", "audit.export"])
 def test_a_log_that_is_not_there_is_an_empty_log(tmp_path, monkeypatch, tool):
     monkeypatch.setenv("ARENA_AGENT_HOME", str(tmp_path))
 

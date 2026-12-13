@@ -212,9 +212,13 @@
     offset; one without an offset is read as UTC.
 - `audit.digest` and `audit.export` answer `ok: false` with
     `the audit log cannot be read (<the name of the error>)` when
-    `audit.jsonl` is there and cannot be opened (no permission, a
-    directory under that name). They answered `ok: true` with no
-    events, the same as for a log in which nothing happened. A log that
+    `audit.jsonl` is there and cannot be opened (no permission for the
+    file or for a directory above it, a directory under that name, on
+    Linux and macOS a file where its directory should be). The log is
+    opened without asking first whether it exists: Python 3.14 answers
+    that with "no" for a file it may not reach. They answered
+    `ok: true` with no events, the same as for a log in which nothing
+    happened. A log that
     is not there is still an empty one. A `limit` or `lines` that no
     file can reach (`10**30`) reads the whole file; it also gave the
     answer of an empty log.
