@@ -71,6 +71,9 @@ def classify_action(tool_name: str) -> str:
 # ---------------------------------------------------------------------------
 
 _HIGH_RISK_TOOLS = frozenset({
+    # `exec.exec` is the MCP tool that runs a shell command (#764). The three names after it are neither tools
+    # of the catalogue nor types of an audit event: no record matches them.
+    "exec.exec",
     "exec.run", "exec.script", "exec.stream",
     "admin.update.apply", "admin.token.regenerate",
     "control.halt", "control.restart",

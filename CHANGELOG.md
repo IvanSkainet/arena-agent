@@ -181,6 +181,15 @@
     is not an ISO 8601 time), so a summary that is short by them says
     so. The time of an event is compared as a time, whatever its
     offset; one without an offset is read as UTC.
+- `audit.digest`, `audit.export` and `audit.classify` score `exec.exec`
+    as high risk, so a shell command run through MCP is listed in
+    `recent_high_risk`; it was `low`, and the list was empty whatever
+    the tools did. Only that one name is added. Of the twelve names the
+    high-risk list had, `admin.update.apply` is the only one the audit
+    log ever holds; the catalogue has 243 tools, and none of the other
+    eleven is one of them. So `sudo.run`, `admin.run` and
+    `subagent.spawn` are still `low`, and a command run through
+    `/v1/exec` (the event `exec_start`) is still `other` and `low`.
 - `NaN` and the infinities in the arguments of a tool call, and in the
     id of its request, are recorded as text (`<float:nan>`), since JSON
     has no spelling for them.

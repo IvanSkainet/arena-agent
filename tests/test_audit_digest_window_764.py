@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from arena.mcp.tools import MCP_TOOLS
 from arena.observability.audit_enhanced import digest, export_audit
 from arena.observability.audit_window import last_lines, window
 
@@ -86,3 +87,20 @@ def test_the_last_lines_are_read_from_the_end_and_a_file_that_cannot_be_read_has
     assert last_lines(path, 2) == []
     assert (digest(path, minutes=60)["total"], digest(path, minutes=60)["skipped_lines"]) == (0, 0)
     assert export_audit(path, lines=2)["events"] == []
+
+
+def test_a_shell_command_run_through_mcp_is_a_high_risk_action_of_the_digest(tmp_path):
+    # The four `exec.` tools of the catalogue: one of them runs a command, three do not.
+    tools = sorted(tool["name"] for tool in MCP_TOOLS if tool["name"].startswith("exec."))
+    assert tools == ["exec.echo", "exec.exec", "exec.ping", "exec.snapshot"]
+    now = datetime.datetime.now(_UTC).isoformat()
+    path = tmp_path / "audit.jsonl"
+    records = [
+        {"ts": now, "type": "mcp_tool_call", "call_id": f"{n:016x}", "tool": tool} for n, tool in enumerate(tools)
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+
+    result = digest(path, minutes=60)
+
+    assert [(entry["tool"], entry["risk"]) for entry in result["recent_high_risk"]] == [("exec.exec", "high")]
+    assert result["by_risk"] == {"high": 1, "low": 3}
