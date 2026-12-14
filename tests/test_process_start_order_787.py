@@ -38,8 +38,8 @@ def _psutil_only(tmp_path, monkeypatch):
 def test_where_proc_is_the_process_table_the_order_is_the_start_tick_as_a_number(table):
     table.add(PID, tick="999")
     table.add(PID + 1, tick="1000")
-    assert start_order(PID) == 999
-    assert isinstance(start_order(PID), int)
+    assert start_order(PID) == 999.0
+    assert isinstance(start_order(PID), float)
     assert start_order(PID) < start_order(PID + 1)
     assert table.asked == []
 

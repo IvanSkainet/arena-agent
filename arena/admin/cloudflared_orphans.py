@@ -56,12 +56,12 @@ def _started_by_live_process(proc: Any, starter: int) -> bool:
     owner = _start_order(starter)
     if owner is NoMarker.GONE:
         return False  # Nobody holds the number: the bridge that started this tunnel is gone.
-    if NoMarker.UNKNOWN in (owner, tunnel):
-        # A process that cannot be inspected is not a process that is gone (#784): the tunnel stays.
-        _log.warning("Skipping tunnel pid %s: when it or its owner (pid %s) started cannot be told", proc.pid, starter)
-        return True
-    # A PID that was reused after the tunnel started is not the starter.
-    return owner <= tunnel
+    if isinstance(owner, float) and isinstance(tunnel, float):
+        # A PID that was reused after the tunnel started is not the starter.
+        return owner <= tunnel
+    # A process that cannot be inspected is not a process that is gone (#784): the tunnel stays.
+    _log.warning("Skipping tunnel pid %s: when it or its owner (pid %s) started cannot be told", proc.pid, starter)
+    return True
 
 
 def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> bool:

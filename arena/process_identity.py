@@ -191,7 +191,8 @@ def start_marker(pid: Any) -> str | NoMarker:
 # Linux and Android, needs no boot (both ticks are read in this one), and Android does not refuse
 # it for a process of the same app, while it refuses psutil's start time for every process, the
 # caller's own included. Where there is no process table (Windows, macOS) psutil's start time is the
-# number. A number from one call is compared only with a number from another call made here.
+# number. A number from one call is compared only with a number from another call made here. It is
+# a float on every platform; a tick count stays exact in one for longer than any system runs.
 def start_order(pid: Any) -> float | NoMarker:
     """A number that is smaller for the process that started earlier; GONE or UNKNOWN when there is none."""
     if not _is_process_number(pid):
@@ -199,7 +200,7 @@ def start_order(pid: Any) -> float | NoMarker:
     if not _PROC_IS_PROCESS_TABLE:
         return _created_time(pid)
     tick = _start_tick(pid)
-    return int(tick) if isinstance(tick, str) else tick
+    return float(tick) if isinstance(tick, str) else tick
 
 
 def own_start_marker() -> str | None:
