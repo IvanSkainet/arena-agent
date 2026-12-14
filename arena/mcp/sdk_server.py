@@ -102,7 +102,9 @@ def _is_selection_refusal(body: bytes) -> bool:
     except ValueError:
         return False
     error = message.get("error") if isinstance(message, dict) else None
-    return isinstance(error, dict) and error.get("code") == -32602 and str(error.get("message", "")).startswith(catalogue.PARAM + ":")
+    if not isinstance(error, dict) or error.get("code") != -32602:
+        return False
+    return str(error.get("message", "")).startswith(catalogue.PARAM + ":")
 
 
 def _selection_refusal_as_400(app: Any) -> Any:
