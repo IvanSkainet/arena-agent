@@ -246,6 +246,7 @@ TARGETS: dict[str, tuple[str, ...]] = {
     # #787: whether a process number still belongs to the process that was recorded.
     "arena/process_identity.py": (
         "tests/test_process_identity_787.py",
+        "tests/test_process_start_order_787.py",
     ),
     "arena/memory/recall_relevance.py": (
         "tests/test_memory_recall_relevance.py",

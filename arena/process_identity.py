@@ -127,16 +127,22 @@ def _reads_the_process_table() -> bool:
 
 
 # Only psutil's own "no such process" says that the number is free. Anything else it raises, and a
-# start time that is not a number, leave the question open: a caller that writes the marker into a
-# record goes on without one, and a caller that compares keeps its safe answer.
-def _created_marker(pid: int) -> str | NoMarker:
+# start time that is not a finite number, leave the question open: a caller that writes the marker
+# into a record goes on without one, and a caller that compares keeps its safe answer.
+def _created_time(pid: int) -> float | NoMarker:
     psutil = psutil_or_none()
     if psutil is None:
         return NoMarker.UNKNOWN
     try:
-        return f"created:{float(psutil.Process(pid).create_time())!r}"
+        created = float(psutil.Process(pid).create_time())
     except Exception as error:  # pylint: disable=broad-exception-caught
         return NoMarker.GONE if isinstance(error, _psutil_errors(psutil)) else NoMarker.UNKNOWN
+    return created if math.isfinite(created) else NoMarker.UNKNOWN
+
+
+def _created_marker(pid: int) -> str | NoMarker:
+    created = _created_time(pid)
+    return f"created:{created!r}" if isinstance(created, float) else created
 
 
 def _psutil_errors(psutil: Any) -> tuple[type[BaseException], ...]:
@@ -149,6 +155,15 @@ def _is_process_number(pid: Any) -> bool:
     if isinstance(pid, bool) or not isinstance(pid, int):
         return False
     return pid > 0
+
+
+def _start_tick(pid: int) -> str | NoMarker:
+    try:
+        return _read_stat(pid)[1]
+    except (FileNotFoundError, ProcessLookupError):
+        return NoMarker.GONE if _number_is_free(pid) else NoMarker.UNKNOWN
+    except (OSError, IndexError, ValueError):
+        return NoMarker.UNKNOWN
 
 
 # Where /proc names the boot (Linux, Android) the marker is the boot together with the start tick of
@@ -168,13 +183,23 @@ def start_marker(pid: Any) -> str | NoMarker:
         # (cubic, P2 on #823). Nothing is taken from it then: the caller keeps its safe answer.
         # Where there is no process table at all (Windows, macOS), psutil's start time is the marker.
         return NoMarker.UNKNOWN if _PROC_IS_PROCESS_TABLE else _created_marker(pid)
-    try:
-        tick = _read_stat(pid)[1]
-    except (FileNotFoundError, ProcessLookupError):
-        return NoMarker.GONE if _number_is_free(pid) else NoMarker.UNKNOWN
-    except (OSError, IndexError, ValueError):
+    tick = _start_tick(pid)
+    return f"tick:{boot}:{tick}" if isinstance(tick, str) else tick
+
+
+# For two processes that are both alive now: which of them started first. The start tick answers on
+# Linux and Android, needs no boot (both ticks are read in this one), and Android does not refuse
+# it for a process of the same app, while it refuses psutil's start time for every process, the
+# caller's own included. Where there is no process table (Windows, macOS) psutil's start time is the
+# number. A number from one call is compared only with a number from another call made here.
+def start_order(pid: Any) -> float | NoMarker:
+    """A number that is smaller for the process that started earlier; GONE or UNKNOWN when there is none."""
+    if not _is_process_number(pid):
         return NoMarker.UNKNOWN
-    return f"tick:{boot}:{tick}"
+    if not _PROC_IS_PROCESS_TABLE:
+        return _created_time(pid)
+    tick = _start_tick(pid)
+    return int(tick) if isinstance(tick, str) else tick
 
 
 def own_start_marker() -> str | None:

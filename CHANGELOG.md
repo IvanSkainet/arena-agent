@@ -15,8 +15,8 @@
     running task look abandoned: the start time psutil gives there is
     computed from the boot time, which follows the clock. `owner_created_at`
     is still written, so a bridge of 4.172.0 on the same home reads the
-    record as before. The tunnel sweep and the MCP orphan reaper do not use
-    the marker yet (#787).
+    record as before. The MCP orphan reaper does not use the module yet
+    (#786).
 
 - A marker is read only from a system whose `/proc` is the kernel's process
     table (Linux, Android); on Windows `Path("/proc")` is a plain directory
@@ -25,19 +25,25 @@
     cannot inspect leaves its task with the owner.
 - The three places that asked "is this number still that process" now use
     one module, `arena/process_identity.py`: the worker cleanup moved its
-    `/proc` reads there. The record also keeps a `created` marker when the
-    boot cannot be read, and a record of that kind is compared with the
-    start time psutil gives even where the boot is readable.
+    `/proc` reads there. A record whose marker is a start time (written on
+    Windows or macOS) is compared with the start time psutil gives even
+    where the boot is readable. Where `/proc` is the process table and does
+    not name the boot, no marker is written.
 
-### Tunnel: an owner that cannot be inspected is not an owner that is gone (#784)
+### Tunnel: the sweep tells an owner that is gone from one it cannot inspect (#784, #787)
 
-- The sweep of quick tunnels left by an earlier bridge treated every answer
-    psutil refused as a dead owner, and stopped a tunnel whose owner merely
-    could not be inspected (Android denies the start time of every process).
-    Now a refused tunnel identity keeps the tunnel, a refused owner identity
-    keeps it, and only a number nobody holds or a start time later than the
-    tunnel's marks an owner as gone or reused. The price is a stale tunnel
-    in a state where nothing can be told, which is what #784 chose.
+- The sweep of quick tunnels left by an earlier bridge asked psutil when the
+    tunnel and its owner started, and took every refusal for an owner that
+    is gone. Android refuses that start time for every process, the
+    caller's own included, so there every marked tunnel on the port was
+    stopped, whether its owner lived or not. Which of the two started first
+    is now read by `arena/process_identity.py`: from the start ticks in
+    `/proc` on Linux and Android, from psutil on Windows and macOS. A tunnel
+    is stopped when nobody holds its owner's number, or when the process
+    that holds it started after the tunnel. It is left, with a warning in
+    the log, when either start cannot be told: a process that cannot be
+    inspected is not a process that is gone. A tunnel that had ended by the
+    time it was inspected is no longer reported as stopped.
 
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 

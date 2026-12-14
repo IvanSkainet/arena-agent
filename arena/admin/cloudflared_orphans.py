@@ -43,38 +43,25 @@ def _marked_owner(proc: Any, port: int) -> int | None:
     return int(owner)
 
 
-def _start_time(proc_or_pid: Any, psutil: Any) -> float | NoMarker:
-    """When the process behind ``proc_or_pid`` started by psutil's clock; GONE or UNKNOWN when it cannot be told.
-
-    psutil says "no such process" for a process this app may not see (Android shows a process of another
-    app as absent), so the number itself is asked: only a number nobody holds is GONE (#787, #784).
-    """
-    try:
-        handle = proc_or_pid if hasattr(proc_or_pid, "create_time") else psutil.Process(proc_or_pid)
-        return handle.create_time()
-    except psutil.NoSuchProcess:
-        pid = getattr(proc_or_pid, "pid", proc_or_pid)
-        return NoMarker.GONE if process_identity._number_is_free(pid) else NoMarker.UNKNOWN
-    except psutil.Error:
-        log.warning("Skipping tunnel pid %s: its start time is unavailable", getattr(proc_or_pid, "pid", proc_or_pid))
-        return NoMarker.UNKNOWN
+# Which of the two started first is asked of ``arena.process_identity``: the start tick on Linux and
+# Android (Android refuses psutil's start time for every process), psutil's start time elsewhere.
+# A test that stands in for the process table puts its own answer here.
+_start_order = process_identity.start_order
 
 
-def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
-    tunnel_time = _start_time(proc, psutil)
-    if tunnel_time is NoMarker.GONE:
-        return True  # The tunnel itself vanished: nothing to stop.
-    if not isinstance(tunnel_time, float):
-        # Without the tunnel's own start time there is nothing to compare an owner against (#784).
+def _started_by_live_process(proc: Any, starter: int) -> bool:
+    tunnel = _start_order(proc.pid)
+    if tunnel is NoMarker.GONE:
+        return True  # The tunnel itself has ended: there is nothing to stop.
+    owner = _start_order(starter)
+    if owner is NoMarker.GONE:
+        return False  # Nobody holds the number: the bridge that started this tunnel is gone.
+    if isinstance(owner, NoMarker) or isinstance(tunnel, NoMarker):
+        # A process that cannot be inspected is not a process that is gone (#784): the tunnel stays.
+        log.warning("Skipping tunnel pid %s: when it or its owner (pid %s) started cannot be told", proc.pid, starter)
         return True
-    owner_time = _start_time(starter, psutil)
-    if owner_time is NoMarker.GONE:
-        return False  # The owner is gone: a PID nobody holds did not start this tunnel.
-    if not isinstance(owner_time, float):
-        log.warning("Skipping tunnel pid %s: its owner cannot be identified", proc.pid)
-        return True  # An inaccessible owner is not proof that the owner is gone (#784).
     # A PID that was reused after the tunnel started is not the starter.
-    return owner_time <= tunnel_time
+    return owner <= tunnel
 
 
 def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> bool:
@@ -84,8 +71,8 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         owner = _marked_owner(proc, port)
         if owner == os.getpid():
             # Same PID, earlier program image: the bridge restarted itself with execv.
-            # The mark is proof that this number started the tunnel; only a vanished tunnel is let be.
-            return _start_time(proc, psutil) is not NoMarker.GONE
+            # The mark says that this number started the tunnel; only a tunnel that has ended is let be.
+            return _start_order(proc.pid) is not NoMarker.GONE
         if owner is None and parent_pid_survives:
             # A tunnel from a bridge older than the mark. Windows keeps the PID of a dead parent;
             # elsewhere the orphan is re-parented and its starter cannot be told.
@@ -95,7 +82,7 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         return False
     if owner is None:
         return False
-    return not _started_by_live_process(proc, owner, psutil)
+    return not _started_by_live_process(proc, owner)
 
 
 def _signal(procs: list[Any], action: str, psutil: Any) -> list[Any]:
