@@ -3,7 +3,7 @@ name = "skainet-bridge"
 version = "4.172.0"
 description = "Cross-platform local automation bridge for AI agents — one process, one port, modular Python architecture."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "IvanSkainet" }]
 keywords = ["ai", "agent", "automation", "mcp", "bridge", "cdp", "desktop-automation"]
@@ -13,7 +13,7 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
     "Topic :: Software Development :: Libraries :: Application Frameworks",
 ]
 
@@ -24,12 +24,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The official MCP SDK serves /mcp, /sse and /messages (#732). Without it the bridge starts and serves
+# everything else; those three endpoints answer 503 and name this extra.
+mcp = [
+    "mcp==2.3.0",
+    "python-multipart>=0.0.32",
+]
 # Recommended extras for the complete local bridge experience.
 full = [
     "websockets>=12.0",
     "requests>=2.32",
     "certifi>=2026.10.19",
     "idna>=3.15",
+    # The same two pins as the `mcp` extra: `full` is everything optional.
+    "mcp==2.3.0",
+    "python-multipart>=0.0.32",
 ]
 # Tooling for contributors. v4.61.0 adds:
 #   * hypothesis>=6.0  -- property-based testing (skip if missing, tests self-skip)
@@ -213,7 +222,7 @@ show_missing = true
 # scripts/pyrefly_preset_ratchet.py fails closed if this section vanishes
 # or if pyrefly stops resolving to `legacy`.
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true

@@ -14,6 +14,7 @@ from aiohttp import web
 
 from arena import cli, lifecycle
 from arena.admin import cloudflared as cf_mod, cloudflared_orphans as orphans
+from arena.process_identity import NoMarker
 
 PORT = 8765
 URL = f"http://127.0.0.1:{PORT}"
@@ -89,6 +90,13 @@ class Table:
             raise psutil.NoSuchProcess(pid)
         return SimpleNamespace(create_time=lambda: self.live[pid])
 
+    def start_order(self, pid):
+        """Answer as `process_identity.start_order` does: a start time, or GONE for a number nobody holds."""
+        for proc in self.procs:
+            if proc.pid == pid:
+                return NoMarker.GONE if proc.traits["vanished"] else proc.traits["created"]
+        return self.live.get(pid, NoMarker.GONE)
+
     def wait_procs(self, procs, timeout=None):
         return [], [proc for proc in procs if proc.running or proc.traits["unreaped"]]
 
@@ -99,7 +107,10 @@ class Table:
 @pytest.fixture(name="table")
 def _table(monkeypatch):
     monkeypatch.delenv(orphans.SWEEP_ENV, raising=False)
-    return Table()
+    table = Table()
+    # The sweep asks which process started first of `arena.process_identity`; here the table answers.
+    monkeypatch.setattr(orphans, "_start_order", table.start_order)
+    return table
 
 
 def marked(port=PORT, owner=4242):
@@ -145,6 +156,13 @@ def test_reused_owner_pid_does_not_protect_the_orphan(table):
     orphan = FakeProc(900, env=marked(owner=4242), created=100.0)
     table.procs, table.live = [orphan], {4242: 100.5}
     assert table.sweep() == [900]
+
+
+def test_owner_that_started_in_the_same_instant_as_the_tunnel_is_its_owner(table):
+    owned = FakeProc(900, env=marked(owner=4242), created=100.0)
+    table.procs, table.live = [owned], {4242: 100.0}
+    assert table.sweep() == []
+    assert owned.signals == []
 
 
 def test_tunnel_from_before_an_execv_restart_is_stopped(table):

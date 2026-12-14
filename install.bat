@@ -52,13 +52,24 @@ if not defined PYTHON if not errorlevel 1 set "PYTHON=py"
 if not defined PYTHON (
     echo.
     echo  [ERROR] Python not found^^!
-    echo  Install Python 3.10+ and add to PATH.
+    echo  Install Python 3.11+ and add to PATH.
     echo  Download: https://www.python.org/downloads/
     echo  Check "Add Python to PATH" during install.
     echo.
     goto :end
 )
 for /f "delims=" %%v in ('!PYTHON! --version 2^>^&1') do echo       %%v found
+
+REM >>> python floor (tests/test_installers_floor_790.py runs this block)
+!PYTHON! -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo  [ERROR] This release needs Python 3.11+.
+    echo  Install Python 3.11+ from https://www.python.org/downloads/ and add to PATH.
+    echo.
+    goto :end
+)
+REM <<< python floor
 
 REM --- Read version via helper ---
 set "VERSION=unknown"
@@ -140,6 +151,52 @@ echo.
 echo [2/6] Installing Python dependencies...
 set "REQ_FILE=!BRIDGE_DIR!\requirements.txt"
 if not exist "!REQ_FILE!" set "REQ_FILE="
+REM >>> requirements selection (tests/test_installers_lite_790.py runs this block)
+REM The MCP SDK goes into the interpreter that runs the bridge. When another tool there needs a
+REM different "mcp", pip would replace it and that tool would stop working, so the SDK is left out.
+set "FULL_REQ=!REQ_FILE!"
+set "OWNER_LITE=!ARENA_LITE!"
+set "SDK_CONFLICT="
+set "SDK_CHECK_FAILED="
+REM The check answers 0 (nothing objects) or 3 (a tool does, and it is named). Anything else is a
+REM check that did not run to its end, in an incomplete checkout for one: the installer then knows
+REM nothing, and leaves the SDK out. A checkout without the script is that case too: Python
+REM exits 2 for a file it cannot open.
+if defined REQ_FILE if not "!ARENA_LITE!"=="1" (
+    !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
+    set "SDK_CONFLICT_RC=!errorlevel!"
+    if "!SDK_CONFLICT_RC!"=="3" set "SDK_CONFLICT=1"
+    if not "!SDK_CONFLICT_RC!"=="3" if not "!SDK_CONFLICT_RC!"=="0" set "SDK_CHECK_FAILED=1"
+)
+if defined SDK_CONFLICT (
+    echo       [WARN] The MCP SDK is NOT installed: the tool named above needs another version of it,
+    echo       and installing it into this Python would break that tool. MCP over HTTP ^(/mcp, /sse,
+    echo       /messages^) will answer 503; the rest of the bridge works. To have both, run the bridge
+    echo       from its own virtual environment.
+    set "ARENA_LITE=1"
+)
+if defined SDK_CHECK_FAILED (
+    echo       [WARN] The MCP SDK is NOT installed: the check for a tool that needs another version of it
+    echo       failed in this Python ^(exit code !SDK_CONFLICT_RC!^), and without its answer pip could
+    echo       replace that tool's copy. Unless this Python already has the SDK, MCP over HTTP ^(/mcp,
+    echo       /sse, /messages^) will answer 503; the rest of the bridge works. To see the error, run:
+    echo         !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
+    set "ARENA_LITE=1"
+)
+REM ARENA_LITE=1: every line of requirements.txt except the two of the MCP SDK, so the version
+REM floors of the core packages still apply. Nothing is removed: an SDK that this Python already
+REM has stays and keeps working. Without one, MCP over HTTP answers 503 until the command that the
+REM 503 names is run.
+set "LITE_REQ="
+if "!ARENA_LITE!"=="1" (
+    echo       ARENA_LITE=1: installing the core packages only; unless this Python already has the SDK, MCP over HTTP answers 503
+    if defined REQ_FILE (
+        set "LITE_REQ=!TEMP!\arena-requirements-lite-!RANDOM!.txt"
+        findstr /v /b /i /c:"mcp==" /c:"python-multipart" "!REQ_FILE!" > "!LITE_REQ!"
+        set "REQ_FILE=!LITE_REQ!"
+    )
+)
+REM <<< requirements selection
 
 set "DEPS_OK="
 
@@ -180,6 +237,50 @@ if not defined DEPS_OK (
         goto :end
     )
     set "PYTHON=!BRIDGE_DIR!\.venv\Scripts\python.exe"
+    REM >>> venv requirements (tests/test_installers_lite_790.py runs this block)
+    REM The project venv is another interpreter, so the question is asked again in it, whatever
+    REM the first Python answered: an existing ".venv" can hold a tool that needs another "mcp"
+    REM when the first Python holds none, and the other way round. OWNER_LITE is the ARENA_LITE
+    REM the owner gave: it stays in force.
+    if not "!OWNER_LITE!"=="1" if defined FULL_REQ (
+        if defined SDK_CONFLICT (
+            !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py" >nul 2>&1
+        ) else (
+            !PYTHON! "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
+        )
+        set "VENV_CONFLICT_RC=!errorlevel!"
+        set "VENV_LITE="
+        if "!VENV_CONFLICT_RC!"=="3" (
+            if not defined SDK_CONFLICT (
+                echo       [WARN] The MCP SDK is NOT installed: the tool named above is in the project venv
+                echo       and needs another version of it; installing it there would break that tool.
+                echo       MCP over HTTP ^(/mcp, /sse, /messages^) will answer 503; the rest of the bridge
+                echo       works. To have both, keep that tool in an environment of its own.
+            )
+            set "VENV_LITE=1"
+        )
+        if "!VENV_CONFLICT_RC!"=="0" (
+            if defined SDK_CONFLICT echo       The project venv does not have that tool: the MCP SDK is installed into it after all
+            if defined SDK_CHECK_FAILED echo       The check ran in the project venv and nothing there objects: the MCP SDK is installed into it after all
+            set "REQ_FILE=!FULL_REQ!"
+        )
+        if not "!VENV_CONFLICT_RC!"=="3" if not "!VENV_CONFLICT_RC!"=="0" (
+            echo       [WARN] The MCP SDK is NOT installed: the check for a tool that needs another version of it
+            echo       failed in the project venv ^(exit code !VENV_CONFLICT_RC!^), and without its answer pip could
+            echo       replace that tool's copy. Unless that venv already has the SDK, MCP over HTTP ^(/mcp,
+            echo       /sse, /messages^) will answer 503; the rest of the bridge works. To see the error, run:
+            echo         "!PYTHON!" "!BRIDGE_DIR!\scripts\mcp_sdk_conflict.py"
+            set "VENV_LITE=1"
+        )
+        if defined VENV_LITE (
+            if not defined LITE_REQ (
+                set "LITE_REQ=!TEMP!\arena-requirements-lite-!RANDOM!.txt"
+                findstr /v /b /i /c:"mcp==" /c:"python-multipart" "!FULL_REQ!" > "!LITE_REQ!"
+            )
+            set "REQ_FILE=!LITE_REQ!"
+        )
+    )
+    REM <<< venv requirements
     if defined REQ_FILE (
         !PYTHON! -m pip install -r "!REQ_FILE!"
     ) else (
@@ -203,6 +304,7 @@ if errorlevel 1 (
     echo         "!BRIDGE_DIR!\.venv\Scripts\python.exe" -m pip install -r "!REQ_FILE!"
     goto :end
 )
+if defined LITE_REQ del /q "!LITE_REQ!" >nul 2>&1
 echo       Done. (via: %DEPS_OK%)
 
 REM ============================================================

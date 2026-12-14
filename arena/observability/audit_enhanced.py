@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from arena.observability.audit_window import last_lines, window
+
 # ---------------------------------------------------------------------------
 # Action classification
 # ---------------------------------------------------------------------------
@@ -69,6 +71,9 @@ def classify_action(tool_name: str) -> str:
 # ---------------------------------------------------------------------------
 
 _HIGH_RISK_TOOLS = frozenset({
+    # `exec.exec` is the MCP tool that runs a shell command (#764). The three names after it are neither tools
+    # of the catalogue nor types of an audit event: no record matches them.
+    "exec.exec",
     "exec.run", "exec.script", "exec.stream",
     "admin.update.apply", "admin.token.regenerate",
     "control.halt", "control.restart",
@@ -160,7 +165,7 @@ def digest(
     """
     import datetime as dt
 
-    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=max(1, minutes))).isoformat()
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=max(1, minutes))
 
     by_risk: dict[str, int] = collections.Counter()
     by_category: dict[str, int] = collections.Counter()
@@ -168,28 +173,11 @@ def digest(
     total = 0
     recent_high: list[dict[str, Any]] = []
 
-    if not audit_path.exists():
-        return {"ok": True, "total": 0, "minutes": minutes, "by_risk": {}, "by_category": {}, "external_count": 0, "recent_high_risk": []}
-
-    # Read last N lines
-    lines: list[str] = []
-    try:
-        with audit_path.open("r", encoding="utf-8", errors="replace") as f:
-            lines = list(collections.deque(f, maxlen=max(100, limit)))
-    except Exception:
-        pass
-
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except Exception:
-            continue
+    # No question whether the file exists comes first: Python 3.14 answers it with False for a file it may not
+    # reach, and that made an empty log of a log that cannot be read. A file that is not there has no lines.
+    events, passed_over = window(last_lines(audit_path, max(100, limit)), cutoff)
+    for event in events:
         ts = event.get("ts", "")
-        if ts < cutoff:
-            continue
         total += 1
         tool = str(event.get("tool") or event.get("type") or "")
         risk = score_risk(tool)
@@ -216,6 +204,8 @@ def digest(
         "by_category": dict(by_category),
         "external_count": external_count,
         "recent_high_risk": recent_high[-20:],
+        # Lines of the window that are not events, or are events without a time: the summary is short by them.
+        "skipped_lines": passed_over,
     }
 
 
@@ -233,13 +223,7 @@ def export_audit(
 
     ``format`` is ``json`` or ``markdown``.
     """
-    raw_lines: list[str] = []
-    if audit_path.exists():
-        try:
-            with audit_path.open("r", encoding="utf-8", errors="replace") as f:
-                raw_lines = list(collections.deque(f, maxlen=max(1, lines)))
-        except Exception:
-            pass
+    raw_lines = last_lines(audit_path, max(1, lines))
 
     events: list[dict[str, Any]] = []
     for line in raw_lines:

@@ -1,3 +1,298 @@
+## v4.173.0 — unreleased
+
+### Tasks: the owner of a task is told by a start marker (#787)
+
+- Tasks: the record of a running task says which process claimed it in a
+    new field, `owner_start`. On Linux and Android it is the kernel's name
+    for the boot together with the start tick of the process; on Windows and
+    macOS it is the start time psutil gives. Two things change. On Android,
+    where psutil may not tell the start time, a task whose owner ended is
+    recovered when another process of the same app has taken the owner's
+    number; before, it stayed `running` for as long as that process lived.
+    A number that passed to a process of another app still cannot be told
+    from the owner's, because Android does not show such a process, and the
+    task stays `running`. On Linux, setting the wall clock no longer makes a
+    running task look abandoned: the start time psutil gives there is
+    computed from the boot time, which follows the clock. `owner_created_at`
+    is still written, so a bridge of 4.172.0 on the same home reads the
+    record as before. The MCP orphan reaper does not use the module yet
+    (#786).
+
+- A marker is read only from a system whose `/proc` is the kernel's process
+    table (Linux, Android); on Windows `Path("/proc")` is a plain directory
+    on the current drive, and it is never taken for processes. A start time
+    that is not finite is not a marker, and a record of a process the system
+    cannot inspect leaves its task with the owner.
+- The three places that asked "is this number still that process" now use
+    one module, `arena/process_identity.py`: the worker cleanup moved its
+    `/proc` reads there. A record whose marker is a start time (written on
+    Windows or macOS) is compared with the start time psutil gives even
+    where the boot is readable. Where `/proc` is the process table and does
+    not name the boot, no marker is written.
+
+### Tunnel: the sweep tells an owner that is gone from one it cannot inspect (#784, #787)
+
+- The sweep of quick tunnels left by an earlier bridge asked psutil when the
+    tunnel and its owner started, and took every refusal for an owner that
+    is gone. Android refuses that start time for every process, the caller's
+    own included, so there every marked tunnel on the port was stopped,
+    whether its owner lived or not. Which of the two started first is now
+    read by `arena/process_identity.py`: from the start ticks in `/proc` on
+    Linux and Android, from psutil on Windows and macOS. A tunnel is stopped
+    when nobody holds its owner's number, whatever is known about the
+    tunnel's own start, or when the process that holds the number started
+    after the tunnel. In every other case where one of the two starts cannot
+    be told the tunnel is left, with a warning in the log: a process that
+    cannot be inspected is not a process that is gone. A tunnel marked with
+    the number of the sweeping bridge itself (the bridge restarted with
+    execv) is stopped without that comparison, a start that cannot be told
+    included. A tunnel that had ended by the time it was inspected is no
+    longer reported as stopped.
+
+### TLS: the self-signed certificate has a 3072-bit key (#811)
+
+- `auto_cert` made the bridge's self-signed certificate with a 2048-bit
+    RSA key, through `openssl` or through the `cryptography` package. Both
+    now make a 3072-bit key, from one constant (`RSA_KEY_BITS` in
+    `arena/tls/handlers.py`). A `POST /v1/tls` with `auto_cert: true`,
+    while no certificate path is configured, writes the certificate anew,
+    so the next such request replaces a 2048-bit one.
+- The reason it is here now: the semgrep rule
+    `insufficient-rsa-key-size` began to report the 2048-bit key on
+    12 December, and the required check `Security required` went red on
+    every pull request for code none of them changed.
+
+### CI: the Pyright check runs Pyright (#409)
+
+- The step "Pyright typing ratchet (blocking)" was green without ever
+    running Pyright: nothing installed it, and `scripts/pyright_ratchet.py`
+    printed `SKIP: pyright not installed on PATH` and exited 0. Pyright
+    1.1.414 is now pinned in `package.json` and installed from the committed
+    lock in the `quality-scan` job, the same way as oxlint. The script exits
+    2 when Pyright is missing, crashes, times out, or writes a report that
+    cannot be read.
+- Run for the first time, Pyright reported 14 errors in `arena/` against a
+    recorded baseline of 0. Four were real and are fixed: methods of a
+    `Protocol` whose body was only a docstring, declared to return a value
+    (`arena/desktop/input_sequence.py`, `wait.py`, `wait_looks.py`,
+    `arena/mcp/sse_transport.py`). They end in `raise NotImplementedError`
+    now. No behaviour changes: nothing calls the body of a `Protocol`
+    method. The other ten are
+    imports of `PIL`, `cv2` and `numpy`, optional packages that the CI
+    environment does not install; the baseline records them per file and
+    per rule, and a new error anywhere else is red.
+- For a developer: `python scripts/preflight.py` now fails until Pyright is
+    installed. Install it with Node 20.19 or newer:
+    `npm ci --no-audit --no-fund --ignore-scripts`.
+- Seven test files imported PyYAML through `pytest.importorskip`, so
+    without PyYAML they were skipped and the run was green. They import it
+    directly now, as `AGENTS.md` requires.
+
+### MCP on the official SDK, and the Python floor (#732, #766, #790)
+
+- **Behaviour change.** `/mcp`, `/sse` and `/messages` are served by the
+    official MCP Python SDK (the extra `mcp`, pinned to `mcp==2.3.0`)
+    behind the bridge's Bearer token; `GET /sse` needs the token now.
+    Streamable HTTP is stateless (no `Mcp-Session-Id`), the protocol
+    version is negotiated by the SDK, and `DELETE /mcp` answers `405`.
+- **Behaviour change.** The floor is Python 3.11: `requires-python` in
+    `pyproject.toml`, the CI matrix `3.11–3.14`, the installers' version
+    checks and the README badges. Python 3.10 is no longer supported (it
+    reached end of life on 1 October 2026). The auto-updater does not check
+    `requires-python`, so nothing stops a 3.10 installation from taking this
+    release: bring the installation's interpreter to 3.11 before updating
+    it. The Termux installers (`scripts/install_termux.sh`,
+    `scripts/bootstrap_android.sh`) refuse an interpreter older than 3.11
+    before the first pip install, as the desktop installers do; they used
+    to install the bridge there without the SDK. `pkg install` of Python
+    comes before that check, and in the bootstrap so does the download
+    and unpacking of the release.
+    `python scripts/agentctl_extras.py update` now exits 1, and no
+    longer prints "Update completed successfully!", when the installer it
+    runs refuses.
+- The SDK is optional. Without it the four MCP routes answer `503` with
+    the JSON-RPC error `-32000`, whose `data.install` names the
+    conflict-aware install command and `data.conflicts` names another
+    tool's `mcp` when there is one; the bridge starts and serves
+    everything else. `ARENA_LITE=1` skips the SDK installation step; an SDK
+    that is already in the interpreter the bridge runs keeps working — a
+    fresh virtual environment the install creates for the bridge has none.
+    `install.sh` and `install.bat` leave the SDK out when another tool in
+    the Python they install into needs a different `mcp`; when they fall
+    back to the project `.venv`, they ask again there, so a tool in an
+    existing `.venv` keeps its `mcp` too. They also leave it out, and say
+    so, when that check itself fails (an exit code other than 0 or 3);
+    the check exits 1 when `requirements.txt` cannot be read or has no
+    `mcp==` line, where it used to exit 0.
+    `install.sh` refuses an existing `.venv` whose Python is older than
+    3.11: `python -m venv` over it keeps the old interpreter.
+    The paths in the command of the `503` are in single quotes on Linux,
+    macOS and Termux, so a path with `$` in it is passed as it is.
+- Termux: the SDK installs from its own hash-pinned lock
+    `scripts/requirements-termux-mcp.txt` as an optional step (Python
+    3.11+, compiles two packages with Rust). A failed step does not fail
+    the install, and `ARENA_LITE=1` skips the step; either way an SDK that
+    is already in that Python stays and keeps working, and without one MCP
+    over HTTP answers `503`. The command that `503` names starts with
+    `ARENA_LITE=0`, so a shell that still exports `ARENA_LITE=1` does not
+    make it skip the step again; the step still installs nothing when
+    another tool there needs a different `mcp`. That command also sets
+    `ARENA_MCP_PYTHON` to the interpreter of the bridge that answered: the
+    installer's default is the `python3` on `PATH`, and a bridge that runs
+    from a virtual environment or another Python would get the SDK beside
+    it. The Termux installers use that one interpreter for the whole run:
+    the pinned packages and the SDK go to its own `pip` (`-m pip`, not the
+    `pip` on `PATH`), the import check runs in it, and the start command
+    and the autostart hook name it. The printed start command and the
+    hook write its path as one shell word (a space or a `$` in it
+    survives), and the hook gets the absolute path. An interpreter that does not see the `cryptography` package of
+    Termux (a virtual environment made without `--system-site-packages`)
+    gets no SDK, and the step says why. The step reports the SDK as
+    installed only after that interpreter imports it.
+- The SDK's answer codes: on `POST /mcp` a body that is not valid JSON,
+    or nests too deeply, is `400 -32700`; a body over 50 MiB is `413 -32600`, valid JSON
+    that is not one JSON-RPC message (a batch such as `[]`) is `400 -32602`
+    on `POST /mcp` (`400 -32600` when the request carries
+    `MCP-Protocol-Version: 2026-07-28`), a notification sent with an
+    `id` is `-32601`, and an unusable `id` is `400 -32600` on `POST /mcp`
+    and `POST /messages` before anything runs.
+
+### Tool calls are in the audit log (#764)
+
+- A tool called through the bridge by MCP (`/mcp`, `/sse`, `/ws`), by
+    the gateway (`POST /tool`) or by the browser extension left nothing
+    in `audit.jsonl`. (The standalone servers,
+    `scripts/mcp_stream_server.py` and `scripts/mcp_ws_server.py`, have
+    a tool set of their own and no audit log; they are not changed.)
+    Each call now leaves two records with one `call_id`:
+    `mcp_tool_call_start` before the tool runs (the tool, the transport,
+    the request id, `cmd` / `cwd` / `path` when given, and a redacted,
+    bounded copy of the arguments) and `mcp_tool_call` after it returned
+    (`ok`, `duration_ms`, and `exit_code` / `timed_out` where they apply).
+    A bridge killed in the middle of a command keeps the start record.
+    For a call through `POST /tool` the request id is the one the
+    answer carries in `X-Request-Id`, also when the client sent none.
+    Recording is best-effort: a record that cannot be written (a full
+    disk, a log that cannot be opened) is skipped and the call still
+    runs. A call whose `call_id` cannot be made (the system gives no
+    random bytes) runs with neither record, and the bridge's own log
+    gets a warning.
+- `ok` is `false` for an error result, and for an answer in which the
+    tool itself says so: `ok: false`, a non-zero exit code or a timeout.
+    The text of a tool that hands back somebody else's text (a file, a
+    diff, a page) is not read for this. Four of those, `browser.read`,
+    `browser.search`, `subagent.spawn` and `subagent.list`, answer a
+    failure of their helper as ordinary text, so such a call is recorded
+    `ok: true`. That is what an MCP or gateway caller was told; the
+    extension bridge reads `ok: false` out of that text and tells its
+    caller that the call failed (#800).
+    The output of a command, the content of a file and the text of an
+    error that a tool returned are not copied into the log; `error` holds
+    only what the dispatcher itself said (an unknown tool, the kill
+    switch, the name of an exception).
+- The value of an argument that holds content is recorded as
+    `<omitted:N chars>`. Those arguments are `content`, `data`,
+    `base64`, `image`, `stdin`, `body`, `bytes`, `filedata`,
+    `attachment`, `script`, `source`, `patch`, `text`, `code`,
+    `new_content`, `old_content`, `new_text`, `old_text`, `json`,
+    `yaml`, `stdout`, `stderr` and `result`, whatever their case and
+    separators. Every other text argument is recorded, redacted by
+    pattern and cut at 2000 characters: the `message` of `sys.notify`,
+    a search query, a commit message. A command is kept longer: an
+    argument named `cmd` or `command` (of `exec.exec`, of
+    `input_helper.send_chat_command`, of any tool but a custom one) is
+    also carried by both records in `cmd`, redacted, where the audit
+    sink cuts it at 4000 characters. Its `cmd_len` and `cmd_sha256` are
+    of the command after redaction, so that the fingerprint cannot be
+    used to guess a secret that redaction cut out; two commands that
+    differ only in such a secret have one fingerprint. A secret that
+    redaction does not recognise (`--password hunter2`) stays in the
+    recorded text and in what is hashed. Like every audit event, the two
+    records are written to `audit.jsonl` and offered to the webhooks
+    the operator has configured, if any: an event is sent when the
+    `events` filter of the webhook configuration lets its type through,
+    and not to a URL that is being left alone after failures.
+- The arguments of a custom tool (`custom.<name>`) are recorded by name
+    only, each value as `<omitted:...>`: such a tool gives its inputs
+    names of its own, so a name does not say whether the value is
+    content. The call it makes is recorded under the real names.
+- An object under `arguments`, `args` or `test_arguments` is recorded
+    the same way, by name only, for every tool: it holds the arguments
+    of another tool. `mcp.ext_call` hands it to a tool of an external
+    MCP server, and a step of a mission or of a scenario carries it for
+    the tool the step names; that tool's call has a record of its own
+    when the bridge makes it.
+- In a list of words (the command line that `mcp.add`, `skill.run` or
+    `code.run` is given) the value of a flag that names a credential is
+    recorded as `<redacted>`: `--password X`, `--api-key=X`. A flag
+    names a credential when its name is a credential key (the next
+    entry): `--token`, `--db-pass`, `--client-secret`. A flag under
+    another name (`-p`, `--key`, `--pin`) is not recognised, and its
+    value is recorded. A
+    credential inside the text of a command (`cmd`) is redacted only
+    when it has a known shape, as in every other audit event.
+- Values under credential keys, header values and `env` values are
+    recorded as `<redacted>`; `headers` or `env` that is not an object
+    (a list of pairs, a text) is redacted whole. A credential key is a
+    name that contains `token`, `secret`, `password`, `passphrase`,
+    `credential`, `api_key`, `private_key`, `cookie`, `auth` (but not
+    `author`) or `authorization`, with or without separators and in any
+    case. For the arguments of a tool call the
+    credential keys also include `passwd`, `pwd`, `passcode`, `jwt`,
+    `bearer`, `access_key`, `ssh_key`, `signing_key` and
+    `encryption_key`, and
+    `pass` when it is a word by itself (`pass`, `db_pass`, `userPass`;
+    not `bypass` or `passed`), which the shared list does not have.
+- `audit.digest` counts a tool call once (a command run through
+    `/v1/exec` is still two events, `exec_start` and `exec_done`, as
+    before), and no longer fails on a line
+    of the log that is not a JSON object or has a `ts` that is not text.
+    It reads the last `limit` lines of the log (500 by default, never
+    fewer than 100) and a
+    tool call takes two of them, so in a busy hour it is a count of the
+    most recent events, not of the whole hour; pass a larger `limit`.
+    Only the current `audit.jsonl` is read: after the log is rotated (at
+    50 MB) the events that went to `audit.jsonl.1` are not counted,
+    whatever the `limit`.
+    The new `skipped_lines` in its answer counts the lines of that
+    window that are not events or have no time (no `ts`, or one that
+    is not an ISO 8601 time), so a summary that is short by them says
+    so. The time of an event is compared as a time, whatever its
+    offset; one without an offset is read as UTC.
+- `audit.digest` and `audit.export` answer `ok: false` with
+    `the audit log cannot be read (<the name of the error>)` when
+    `audit.jsonl` is there and cannot be opened (no permission for the
+    file or for a directory above it, a directory under that name, on
+    Linux and macOS a file where its directory should be). The log is
+    opened without asking first whether it exists: Python 3.14 answers
+    that with "no" for a file it may not reach. They answered
+    `ok: true` with no events, the same as for a log in which nothing
+    happened. A log that
+    is not there is still an empty one. A `limit` or `lines` that no
+    file can reach (`10**30`) reads the whole file; it also gave the
+    answer of an empty log.
+- `audit.digest`, `audit.export` and `audit.classify` score `exec.exec`
+    as high risk, so a shell command run through MCP is listed in
+    `recent_high_risk`; it was `low`, and the list was empty whatever
+    the tools did. Only that one name is added. Of the twelve names the
+    high-risk list had, `admin.update.apply` is the only one the audit
+    log ever holds; the catalogue has 243 tools, and none of the other
+    eleven is one of them. So `sudo.run`, `admin.run` and
+    `subagent.spawn` are still `low`, and a command run through
+    `/v1/exec` (the event `exec_start`) is still `other` and `low`.
+- `NaN` and the infinities in the arguments of a tool call, and in the
+    id of its request, are recorded as text (`<float:nan>`), since JSON
+    has no spelling for them.
+- A text that UTF-8 cannot encode (a lone surrogate, which JSON can
+    carry) no longer makes the audit log drop the event, for any event
+    type: it is written as its `\uXXXX` escape, and sent to a webhook
+    and by `GET /v1/audit/stream` the same way. `cmd_sha256` of a
+    command with such a text is of its bytes with the surrogate kept
+    (`surrogatepass`), so it differs from the fingerprint of the same
+    command with a `?` in that place; the fingerprint of a command
+    that UTF-8 can encode is what it was.
+- Expect the log to grow by about 460 bytes for each tool call.
+
 ## v4.172.0 — 2026-12-01
 
 ### Desktop: input an agent can time, and waiting on the host

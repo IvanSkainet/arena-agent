@@ -40,6 +40,7 @@ import pathlib
 import sys
 import urllib.parse
 import urllib.request
+from functools import partial
 from typing import TYPE_CHECKING
 
 from arena.termux_artifacts import usable_hashes
@@ -92,11 +93,55 @@ TRANSITIVE = (
     "idna",          # via yarl
 )
 
+# The MCP SDK (#732) and what it needs beyond the main lock. It is optional, so it has its own
+# file and its own pip run: `pydantic-core` and `rpds-py` have no Android wheel and are compiled
+# on the phone with Rust, and a phone where that fails must still get a working bridge.
+MCP_TARGET = ROOT / "scripts" / "requirements-termux-mcp.txt"
+
+# Pinned to the version CI locks, so the phone runs the same SDK the tests exercised.
+PINNED = {"mcp": "2.3.0"}
+
+# Python 3.11 and newer only. The SDK's HTTP client `httpx2` needs 3.11 from 2.17.0 on, and a lock
+# that also had to fit 3.10 stayed on 2.14.0, which Snyk reports three advisories against (fixed in
+# 2.18.0). On Python 3.10 the installers skip this file.
+MCP_PYTHON_VERSIONS = ("3.11", "3.12", "3.13", "3.14")
+
+# Provided by Termux's own package repository (`pkg install python-cryptography`), not by pip:
+# the generator validates the SDK closure against this version and the lock leaves it out.
+TERMUX_INSTALLED = (("cryptography", "51.0.1", []),)
+
+# `pyjwt[crypto]` pulls cryptography, which is TERMUX_INSTALLED. Packages that the main lock
+# already pins (attrs, idna, typing_extensions) are not repeated here.
+MCP = (
+    "mcp",
+    "annotated-types",
+    "anyio",
+    "click",
+    "h11",
+    "httpcore2",
+    "httpx2",
+    "jsonschema",
+    "jsonschema-specifications",
+    "mcp-types",
+    "opentelemetry-api",
+    "pydantic",
+    "pydantic-core",
+    "pyjwt",
+    "python-multipart",
+    "referencing",
+    "rpds-py",
+    "sse-starlette",
+    "starlette",
+    "truststore",
+    "typing-inspection",
+    "uvicorn",
+)
+
 TIMEOUT_S = 60
 # Keep this list in step with the supported-Python matrix in ci.yml. A lock
 # accepted by the floor but rejected by a newer supported Termux Python is
 # still an unusable lock.
-SUPPORTED_PYTHON_VERSIONS = ("3.10", "3.11", "3.12", "3.13", "3.14")
+SUPPORTED_PYTHON_VERSIONS = ("3.11", "3.12", "3.13", "3.14")
 
 
 def _pypi_opener():
@@ -183,20 +228,29 @@ def _supports_python(requires_python: str) -> bool:
                for version in SUPPORTED_PYTHON_VERSIONS)
 
 
-def _usable_hashes(detail: dict) -> list[str]:
-    return usable_hashes(detail, SUPPORTED_PYTHON_VERSIONS)
+def _usable_hashes(detail: dict, versions: tuple[str, ...] | None = None) -> list[str]:
+    return usable_hashes(detail, SUPPORTED_PYTHON_VERSIONS if versions is None else versions)
 
 
-def collect(package: str) -> tuple[str, list[str]]:
-    """Return the newest stable usable release and its artifact hashes."""
+def _pinned_release(package: str, version: str, versions: tuple[str, ...] | None) -> tuple[str, list[str]]:
+    digests = _usable_hashes(_fetch(f"https://pypi.org/pypi/{package}/{version}/json"), versions)
+    if not digests:
+        raise RuntimeError(f"{package}=={version} has no usable artifacts for the matrix")
+    return version, digests
+
+
+def collect(package: str, versions: tuple[str, ...] | None = None) -> tuple[str, list[str]]:
+    """Return the newest stable release usable on every Python in `versions`, and its artifact hashes."""
+    if package in PINNED:
+        return _pinned_release(package, PINNED[package], versions)
     project = _fetch(f"https://pypi.org/pypi/{package}/json")
     for version in _candidate_versions(project.get("releases", {})):
         detail = _fetch(f"https://pypi.org/pypi/{package}/{version}/json")
-        digests = _usable_hashes(detail)
+        digests = _usable_hashes(detail, versions)
         if digests:
             return version, digests
 
-    supported = ", ".join(SUPPORTED_PYTHON_VERSIONS)
+    supported = ", ".join(SUPPORTED_PYTHON_VERSIONS if versions is None else versions)
     raise RuntimeError(
         f"{package}: no non-yanked release with usable artifacts supports "
         f"Python versions {supported}"
@@ -222,6 +276,28 @@ OPTIONAL_HEADER = """# OPTIONAL, hash-verified extras for the on-device (Termux)
 # in the main list its failure took aiohttp down with it and aborted the
 # install, even though every psutil import in the bridge is lazy and
 # guarded. Optional must mean the install survives without it.
+#
+# Verified against PyPI on {today}.
+"""
+
+
+MCP_HEADER = """# The MCP SDK and what it needs beyond requirements-termux.txt, hash-verified,
+# for the on-device (Termux) install.
+#
+# GENERATED FILE -- do not edit by hand.
+#     python scripts/refresh_termux_requirements.py
+#
+# Optional, so it is a separate file installed in a separate pip run after
+# requirements-termux.txt. `pydantic-core` and `rpds-py` have no Android wheel
+# and are compiled on the phone with Rust; a phone where that fails must still
+# get a working bridge. Without these packages the bridge starts and answers
+# 503 on /mcp, /sse and /messages.
+#
+# Selected for Python 3.11-3.14. On Python 3.10 the installers skip this file.
+#
+# `cryptography` (for `pyjwt[crypto]`) is not listed: it comes from
+# `pkg install python-cryptography`. Packages that requirements-termux.txt
+# already pins are not repeated.
 #
 # Verified against PyPI on {today}.
 """
@@ -270,12 +346,12 @@ def render(rows: list[tuple[str, str, list[str]]], *, header: str | None = None)
 
 
 def _collect_rows(
-    packages: tuple[str, ...], *, optional: bool = False,
+    packages: tuple[str, ...], *, optional: bool = False, versions: tuple[str, ...] | None = None,
 ) -> list[tuple[str, str, list[str]]] | None:
     rows: list[tuple[str, str, list[str]]] = []
     for package in packages:
         try:
-            version, digests = collect(package)
+            version, digests = collect(package, versions)
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             label = "optional " if optional else ""
             print(f"FAILED to resolve {label}{package}: {exc}", file=sys.stderr)
@@ -309,36 +385,52 @@ def _check_current(rendered: str, target: pathlib.Path | None = None) -> int:
     return 0
 
 
+def _collect_all() -> tuple[list, list, list] | None:
+    """Rows of the main, the optional and the MCP SDK lock, or None when any package cannot be resolved."""
+    collected = []
+    for rows_of in (
+        partial(_collect_rows, (*DIRECT, *TRANSITIVE)),
+        partial(_collect_rows, OPTIONAL, optional=True),
+        partial(_collect_rows, MCP, versions=MCP_PYTHON_VERSIONS),
+    ):
+        rows = rows_of()
+        if rows is None:
+            return None
+        collected.append(rows)
+    return collected[0], collected[1], collected[2]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(
-        "Regenerate both hash-locked Termux requirements from PyPI; validate "
-        "dependency closure and artifact coverage for Python 3.10-3.14. "
-        "Install packaging first. --check verifies both files without writing."
+        "Regenerate the three hash-locked Termux requirements from PyPI; validate "
+        "dependency closure and artifact coverage for Python 3.10-3.14 (the MCP SDK "
+        "lock: 3.11-3.14). Install packaging first. --check verifies the files without writing."
     ))
     parser.add_argument("--check", action="store_true",
-                        help="fail if the committed file is out of date")
+                        help="fail if a committed file is out of date")
     args = parser.parse_args()
-    rows = _collect_rows((*DIRECT, *TRANSITIVE))
-    if rows is None:
+    collected = _collect_all()
+    if collected is None:
         return 2
-    rendered = render(rows)
-    optional_rows = _collect_rows(OPTIONAL, optional=True)
-    if optional_rows is None:
-        return 2
+    rows, optional_rows, mcp_rows = collected
     try:
         validate_closure(rows, _fetch, SUPPORTED_PYTHON_VERSIONS)
         validate_closure(optional_rows, _fetch, SUPPORTED_PYTHON_VERSIONS, installed=rows)
+        validate_closure(mcp_rows, _fetch, MCP_PYTHON_VERSIONS, installed=[*rows, *TERMUX_INSTALLED])
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         print(f"FAILED to validate dependency closure: {exc}", file=sys.stderr)
         return 2
+    outputs = (
+        (TARGET, render(rows)),
+        (OPTIONAL_TARGET, render(optional_rows, header=OPTIONAL_HEADER)),
+        (MCP_TARGET, render(mcp_rows, header=MCP_HEADER)),
+    )
     if args.check:
-        return max(_check_current(rendered), _check_current(
-            render(optional_rows, header=OPTIONAL_HEADER), OPTIONAL_TARGET))
-    TARGET.write_text(rendered, encoding="utf-8")
-    OPTIONAL_TARGET.write_text(
-        render(optional_rows, header=OPTIONAL_HEADER), encoding="utf-8")
-    print(f"wrote {TARGET.relative_to(ROOT)}")
-    print(f"wrote {OPTIONAL_TARGET.relative_to(ROOT)}")
+        return max(_check_current(text, target) for target, text in outputs)
+    for target, text in outputs:
+        target.write_text(text, encoding="utf-8")
+    for target, _ in outputs:
+        print(f"wrote {target.relative_to(ROOT)}")
     return 0
 
 

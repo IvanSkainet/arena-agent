@@ -15,7 +15,13 @@ from typing import Any
 from aiohttp import web
 
 from arena.private_state import private_directory, write_private_json
+from arena.process_identity import own_start_marker, psutil_or_none
 from arena.tasks.queue import reclaim_interrupted_tasks
+from arena.tasks.worker_tree import kill_worker_tree, worker_identity
+
+# What a worker gets beyond the task's own timeout to report it, and then to end once its lease is closed.
+_REPORT_GRACE_SECONDS = 5
+_LEASE_GRACE_SECONDS = 12
 
 
 @dataclass(frozen=True)
@@ -54,39 +60,38 @@ def move_atomic(src: Path, dst: Path) -> None:
 
 
 
-def kill_worker_tree(pid: int) -> None:
-    """Last-resort cleanup for a worker that did not honor its lease EOF."""
-    import psutil
-
+def _kill_by_handle(process) -> None:
+    """Kill the worker through the handle the bridge holds; it may have ended already."""
     try:
-        worker = psutil.Process(pid)
-        descendants = worker.children(recursive=True)
-    except psutil.NoSuchProcess:
-        return
-    for process in reversed(descendants):
-        try:
-            process.kill()
-        except psutil.NoSuchProcess:
-            pass
-    try:
-        worker.kill()
-    except psutil.NoSuchProcess:
+        process.kill()
+    except ProcessLookupError:
         pass
-    psutil.wait_procs(descendants, timeout=5)
+
+
+def _stop_worker(process, identity) -> None:
+    """Kill a worker that outlived its lease, and what it started."""
+    try:
+        if process.returncode is None:  # Once reaped, its number may belong to another process.
+            kill_worker_tree(process.pid, identity)
+    finally:
+        _kill_by_handle(process)  # Whatever the tree cleanup could list or do (#782).
 
 
 async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
     """Read output without communicate(), which would close the owner lease."""
-    readers = asyncio.gather(process.stdout.read(), process.stderr.read(), process.wait())
+    identity = None
     try:
-        stdout, stderr, _ = await asyncio.wait_for(readers, timeout=timeout + 5)
+        # Read before the first wait; inside the ``try``, so that a failing read still closes the lease.
+        identity = worker_identity(process.pid) if process.returncode is None else None
+        readers = asyncio.gather(process.stdout.read(), process.stderr.read(), process.wait())
+        stdout, stderr, _ = await asyncio.wait_for(readers, timeout=timeout + _REPORT_GRACE_SECONDS)
         return stdout, stderr
     except (asyncio.TimeoutError, asyncio.CancelledError):
         process.stdin.close()
         try:
-            await asyncio.wait_for(process.wait(), timeout=12)
+            await asyncio.wait_for(process.wait(), timeout=_LEASE_GRACE_SECONDS)
         except asyncio.TimeoutError:
-            kill_worker_tree(process.pid)
+            _stop_worker(process, identity)
             await process.wait()
         raise
     finally:
@@ -94,13 +99,14 @@ async def _task_process_output(process, timeout: int) -> tuple[bytes, bytes]:
 
 
 def _owner_creation_time() -> float | None:
+    psutil = psutil_or_none()
+    if psutil is None:
+        return None
     try:
-        import psutil
-    except ModuleNotFoundError as exc:
-        if exc.name != "psutil":
-            raise
-        return None  # The supported Termux bootstrap installs psutil optionally.
-    return psutil.Process().create_time()
+        return psutil.Process().create_time()
+    except psutil.AccessDenied:
+        # On Android /proc/stat is not readable to apps; ``owner_start`` identifies the owner there.
+        return None
 
 
 def _reclaim_quietly(ctx_: TaskRunnerContext, when: str) -> None:
@@ -143,7 +149,10 @@ def _read_submission(path: Path, ctx: TaskRunnerContext) -> dict | None:
     return task if isinstance(task, dict) else {"invalid_submission": task}
 
 
+# ``owner_start`` says which process claimed the task (#787). ``owner_created_at`` is what releases up
+# to 4.172.0 read for the same question; it stays in the record for a bridge of such a release.
 def _prepare_task(task: dict, running_path: Path) -> tuple[Path, int, int]:
+    task["owner_start"] = own_start_marker()
     task["owner_created_at"] = _owner_creation_time()
     cwd = Path(task.get("cwd") or str(Path.home())).expanduser().resolve()
     task["cwd"] = str(cwd)

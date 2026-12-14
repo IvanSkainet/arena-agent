@@ -70,7 +70,7 @@ def test_no_unescaped_last_error_reaches_innerhtml():
     # (04c-net-breaker.js tooltip) are text-safe and must stay silent --
     # a noisy detector is worse than none.
     # No possessive quantifiers here: re only grew them in Python 3.11 and
-    # the 3.10 CI cell must still parse these patterns. The capture-based
+    # the oldest CI cell must still parse these patterns. The capture-based
     # form does not need them anyway -- `(\w+)` can only start matching at
     # a non-space, so a greedy `\s*` has nothing useful to backtrack into.
     innerhtml_arrays = re.compile(r'\.innerHTML\s*=\s*(\w+)\.map\(')

@@ -66,7 +66,9 @@ def sanitize_audit_event(event: dict[str, Any]) -> dict[str, Any]:
             continue
         if key == "cmd" and isinstance(value, str):
             out["cmd_len"] = len(value)
-            out["cmd_sha256"] = hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+            # `surrogatepass`: half a surrogate pair is hashed as its own three bytes. With `replace` it was
+            # hashed as `?`, and the log, which keeps the two apart, gave them one fingerprint.
+            out["cmd_sha256"] = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
             # v4.44.0: scrub embedded credentials from the
             # command string before truncation. Pre-v4.44.0 an
             # audit event capturing e.g. ``curl -H "Authorization:
@@ -107,8 +109,10 @@ def write_audit_event(
     written = {"ts": utc_now_fn(), **sanitize_audit_event(event)}
     line = json.dumps(written, ensure_ascii=False, sort_keys=True) + "\n"
     with lock:
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(line)
+        # A lone surrogate (JSON `"\\ud83d"` gives one) cannot be encoded; written as that same escape, the
+        # line stays valid JSON and reads back to the same text, where a strict write would lose the event.
+        with audit_path.open("a", encoding="utf-8", errors="backslashreplace") as log_file:
+            log_file.write(line)
         restrict(audit_path, 0o600, what="the audit log")
         try:
             if audit_path.exists() and audit_path.stat().st_size > 50 * 1024 * 1024:

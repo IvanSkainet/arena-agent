@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 import yaml
 
-try:  # 3.11+ ships it; the 3.10 matrix cell installs tomli instead
+try:  # 3.11+ ships it; pre-3.11 interpreters install tomli instead
     import tomllib
-except ModuleNotFoundError:  # pragma: no cover - only on Python 3.10
+except ModuleNotFoundError:  # pragma: no cover - only before Python 3.11
     import tomli as tomllib
 
 REPO = Path(__file__).resolve().parents[1]

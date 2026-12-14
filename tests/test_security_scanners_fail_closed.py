@@ -3,12 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "security-scan.yml"
 MAKEFILE = REPO / "Makefile"
-yaml = pytest.importorskip("yaml")
 
 
 def _workflow() -> dict:

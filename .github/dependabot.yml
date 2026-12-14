@@ -106,10 +106,9 @@ updates:
         # it is pyrefly's config, guarded by
         # scripts/pyrefly_preset_ratchet.py.
       - dependency-name: "websockets"
-        # websockets 17.0 requires Python >= 3.11; this package promises
-        # requires-python = ">=3.10" and CI keeps a 3.10 matrix cell to
-        # prove it. Raising the floor is a decision about who can install
-        # the bridge, not a dependency bump.
+        # websockets 17.0 requires Python >= 3.11. The floor rose to 3.11
+        # in #790, but a dependency bump is not part of a floor change:
+        # the 17.x move lands as its own PR with its own CI run.
         versions: [">=17.0"]
     labels:
       - "dependencies"

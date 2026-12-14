@@ -1,16 +1,21 @@
 """Stop quick tunnels that an earlier bridge process left pointing at this port (#540)."""
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from collections.abc import Callable, Mapping
 from typing import Any
+
+from arena import process_identity
+from arena.process_identity import NoMarker
 
 OWNER_ENV = "ARENA_BRIDGE_TUNNEL_OWNER"
 SWEEP_ENV = "ARENA_TUNNEL_ORPHAN_SWEEP"
 _NAMES = ("cloudflared", "cloudflared.exe")
 _OFF = ("0", "false", "no", "off")
 _STOP_WAIT_SECONDS = 3.0
+_log = logging.getLogger(__name__)
 
 
 def owner_env(port: int, base: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -38,12 +43,25 @@ def _marked_owner(proc: Any, port: int) -> int | None:
     return int(owner)
 
 
-def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
-    try:
+# Which of the two started first is asked of ``arena.process_identity``: the start tick on Linux and
+# Android (Android refuses psutil's start time for every process), psutil's start time elsewhere.
+# A test that stands in for the process table puts its own answer here.
+_start_order = process_identity.start_order
+
+
+def _started_by_live_process(proc: Any, starter: int) -> bool:
+    tunnel = _start_order(proc.pid)
+    if tunnel is NoMarker.GONE:
+        return True  # The tunnel itself has ended: there is nothing to stop.
+    owner = _start_order(starter)
+    if owner is NoMarker.GONE:
+        return False  # Nobody holds the number: the bridge that started this tunnel is gone.
+    if isinstance(owner, float) and isinstance(tunnel, float):
         # A PID that was reused after the tunnel started is not the starter.
-        return psutil.Process(starter).create_time() <= proc.create_time()
-    except psutil.Error:
-        return False
+        return owner <= tunnel
+    # A process that cannot be inspected is not a process that is gone (#784): the tunnel stays.
+    _log.warning("Skipping tunnel pid %s: when it or its owner (pid %s) started cannot be told", proc.pid, starter)
+    return True
 
 
 def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> bool:
@@ -53,7 +71,8 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         owner = _marked_owner(proc, port)
         if owner == os.getpid():
             # Same PID, earlier program image: the bridge restarted itself with execv.
-            return True
+            # The mark says that this number started the tunnel; only a tunnel that has ended is let be.
+            return _start_order(proc.pid) is not NoMarker.GONE
         if owner is None and parent_pid_survives:
             # A tunnel from a bridge older than the mark. Windows keeps the PID of a dead parent;
             # elsewhere the orphan is re-parented and its starter cannot be told.
@@ -63,7 +82,7 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         return False
     if owner is None:
         return False
-    return not _started_by_live_process(proc, owner, psutil)
+    return not _started_by_live_process(proc, owner)
 
 
 def _signal(procs: list[Any], action: str, psutil: Any) -> list[Any]:

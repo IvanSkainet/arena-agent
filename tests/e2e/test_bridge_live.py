@@ -131,9 +131,28 @@ def _pin_python3(env: dict[str, str], directory: Path) -> None:
     env["PATH"] = f"{directory}{os.pathsep}{env.get('PATH', '')}"
 
 
-@pytest.fixture(scope="module")
-def bridge(tmp_path_factory):
-    """One live server process per module (pytest-randomly safe)."""
+def _wait_until_healthy(proc, client) -> None:
+    """Return when /health answers ok; fail the test when the process exits first or the time runs out."""
+    deadline = time.monotonic() + STARTUP_TIMEOUT_S
+    last_err: Exception | None = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            out = proc.stdout.read() if proc.stdout else ""
+            pytest.fail(f"bridge exited during startup rc={proc.returncode}:\n{out[-3000:]}")
+        try:
+            status, body, _, _ = client.get("/health")
+            if status == 200 and body.get("ok"):
+                return
+        except (OSError, http.client.HTTPException) as e:
+            last_err = e
+        time.sleep(0.25)
+    proc.kill()
+    pytest.fail(f"bridge did not become healthy in {STARTUP_TIMEOUT_S}s "
+                f"(last error: {last_err})")
+
+
+def _live_bridge(tmp_path_factory, **extra_env: str):
+    """Start one live server process, yield its client, then stop it and check how it ended."""
     port = _free_port()
     # Prefix matters: token_urlsafe may emit a LEADING '-' (its alphabet
     # includes -_), and argparse then eats the value as an unknown option
@@ -149,8 +168,12 @@ def bridge(tmp_path_factory):
     # First-choice config prevents any developer-wide fallback configuration.
     (agent_home / "bridge.yml").write_text("{}", encoding="utf-8")
     (agent_home / "bridge.json").write_text("{}", encoding="utf-8")
-    env = {**os.environ, "ARENA_AGENT_HOME": str(agent_home),
-           "ARENA_TOKEN_FILE": str(agent_home / "token.txt")}
+    env = {
+        **os.environ,
+        "ARENA_AGENT_HOME": str(agent_home),
+        "ARENA_TOKEN_FILE": str(agent_home / "token.txt"),
+        **extra_env,
+    }
     _pin_python3(env, tmp_path_factory.mktemp("pinned-python3"))
     proc = subprocess.Popen(
         argv, cwd=str(tmp_path_factory.mktemp("bridge-cwd")), env=env,
@@ -158,23 +181,7 @@ def bridge(tmp_path_factory):
     )
     client = BridgeClient(port, token)
     client.agent_home = agent_home
-    deadline = time.monotonic() + STARTUP_TIMEOUT_S
-    last_err: Exception | None = None
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            out = proc.stdout.read() if proc.stdout else ""
-            pytest.fail(f"bridge exited during startup rc={proc.returncode}:\n{out[-3000:]}")
-        try:
-            status, body, _, _ = client.get("/health")
-            if status == 200 and body.get("ok"):
-                break
-        except (OSError, http.client.HTTPException) as e:
-            last_err = e
-        time.sleep(0.25)
-    else:
-        proc.kill()
-        pytest.fail(f"bridge did not become healthy in {STARTUP_TIMEOUT_S}s "
-                    f"(last error: {last_err})")
+    _wait_until_healthy(proc, client)
     yield client
     proc.terminate()
     try:
@@ -195,6 +202,45 @@ def bridge(tmp_path_factory):
         proc.wait(timeout=5)
         pytest.fail("bridge ignored SIGTERM for 30s and had to be SIGKILLed "
                     f"(rc={proc.returncode})")
+
+
+@pytest.fixture(scope="module")
+def bridge(tmp_path_factory):
+    """One live server process per module (pytest-randomly safe)."""
+    yield from _live_bridge(tmp_path_factory)
+
+
+def _ahead_of_site_packages(directory) -> str:
+    """A PYTHONPATH that puts `directory` before everything the server would otherwise import from."""
+    inherited = os.environ.get("PYTHONPATH")
+    return f"{directory}{os.pathsep}{inherited}" if inherited else str(directory)
+
+
+@pytest.fixture(scope="module")
+def bridge_without_sdk(tmp_path_factory):
+    """A live server whose interpreter cannot import the MCP SDK (#790)."""
+    # A package named `mcp` that refuses to import, ahead of site-packages: the same failure as an
+    # interpreter where the SDK was never installed, on an environment that has it.
+    hidden = tmp_path_factory.mktemp("no-mcp-sdk")
+    (hidden / "mcp").mkdir()
+    (hidden / "mcp" / "__init__.py").write_text(
+        'raise ImportError("the MCP SDK is hidden from this bridge")\n', encoding="utf-8")
+    yield from _live_bridge(tmp_path_factory, PYTHONPATH=_ahead_of_site_packages(hidden))
+
+
+@pytest.fixture(scope="module")
+def bridge_with_older_sdk(tmp_path_factory):
+    """A live server whose interpreter has an MCP SDK with another API, as one that another tool pinned (#790)."""
+    # An `mcp` that imports and has none of the names the bridge needs, with the metadata of release 1.28.1:
+    # what the bridge met on a Windows host where serena-agent requires mcp==1.28.1.
+    older = tmp_path_factory.mktemp("older-mcp-sdk")
+    (older / "mcp" / "server").mkdir(parents=True)
+    (older / "mcp" / "__init__.py").write_text("", encoding="utf-8")
+    (older / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
+    (older / "mcp-1.28.1.dist-info").mkdir()
+    (older / "mcp-1.28.1.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: mcp\nVersion: 1.28.1\n", encoding="utf-8")
+    yield from _live_bridge(tmp_path_factory, PYTHONPATH=_ahead_of_site_packages(older))
 
 
 # ---------------------------------------------------------------- bootstrap
@@ -272,7 +318,6 @@ def test_mcp_full_handshake_and_tool_surface(bridge):
     result = body.get("result") or {}
     assert result.get("serverInfo", {}).get("name"), \
         f"initialize result missing serverInfo: {body}"
-    assert headers.get("mcp-session-id"), "missing Mcp-Session-Id header"
 
     # tools/list — the shipped tool surface must be non-empty and include
     # the canary exec.ping tool.

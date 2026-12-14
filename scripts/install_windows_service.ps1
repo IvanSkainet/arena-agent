@@ -68,7 +68,10 @@ $pythonCandidates = @(
     "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe"
 )
 foreach ($p in $pythonCandidates) {
-    if (Test-Path $p) { $PYTHON = $p; break }
+    if (-not (Test-Path $p)) { continue }
+    $minor = & $p -c "import sys; print(sys.version_info.minor)" 2>$null
+    # An old interpreter in a known directory must not hide a supported one on PATH.
+    if ([int]$minor -ge 11) { $PYTHON = $p; break }
 }
 if (-not $PYTHON) {
     $PYTHON = (Get-Command python -ErrorAction SilentlyContinue).Source
@@ -77,11 +80,13 @@ if ($PYTHON) {
     $PY_VER = & $PYTHON -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
     Ok "Python: $PYTHON ($PY_VER)"
     $PY_MINOR = $PY_VER.Split('.')[1]
-    if ([int]$PY_MINOR -lt 10) {
-        Warn "Python $PY_VER found but 3.10+ recommended. Consider upgrading."
+    if ([int]$PY_MINOR -lt 11) {
+        Err "Python $PY_VER is unsupported. Install Python 3.11+ from https://python.org"
+        Read-Host "Press Enter to exit"
+        exit 1
     }
 } else {
-    Err "Python not found. Install Python 3.10+ from https://python.org"
+    Err "Python not found. Install Python 3.11+ from https://python.org"
     Read-Host "Press Enter to exit"
     exit 1
 }
