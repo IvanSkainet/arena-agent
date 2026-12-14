@@ -74,3 +74,24 @@ def test_same_pid_exec_path_does_not_signal_without_tunnel_identity():
 
     assert table.sweep() == []
     assert tunnel.signals == []
+
+def test_a_denied_owner_is_not_a_missing_owner():
+    # #784: an owner that cannot be inspected is not an owner that is gone, and the tunnel stays.
+    table = Table()
+    tunnel = FakeProc(900, env=marked(owner=4242), created=100.0)
+    table.procs.append(tunnel)
+    table.live[4242] = 50.0
+    original = table.Process
+
+    def process(pid):
+        handle = original(pid)
+        if pid == 4242:
+            def denied():
+                raise psutil.AccessDenied(pid)
+            handle.create_time = denied
+        return handle
+
+    table.Process = process
+
+    assert table.sweep() == []
+    assert tunnel.signals == []

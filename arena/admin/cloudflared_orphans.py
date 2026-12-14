@@ -7,6 +7,8 @@ import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from arena.process_identity import NoMarker
+
 OWNER_ENV = "ARENA_BRIDGE_TUNNEL_OWNER"
 SWEEP_ENV = "ARENA_TUNNEL_ORPHAN_SWEEP"
 _NAMES = ("cloudflared", "cloudflared.exe")
@@ -40,29 +42,33 @@ def _marked_owner(proc: Any, port: int) -> int | None:
     return int(owner)
 
 
-def _tunnel_creation_time(proc: Any, psutil: Any) -> float | None:
+def _start_time(proc_or_pid: Any, psutil: Any) -> float | NoMarker:
+    """When the process behind ``proc_or_pid`` started, by psutil's clock; GONE or UNKNOWN when it cannot be told."""
     try:
-        return proc.create_time()
+        handle = proc_or_pid if hasattr(proc_or_pid, "create_time") else psutil.Process(proc_or_pid)
+        return handle.create_time()
     except psutil.NoSuchProcess:
-        return None
+        return NoMarker.GONE
     except psutil.Error:
-        log.warning("Skipping tunnel pid %s: creation time is unavailable", proc.pid)
-        return None
+        log.warning("Skipping tunnel pid %s: its start time is unavailable", getattr(proc_or_pid, "pid", proc_or_pid))
+        return NoMarker.UNKNOWN
 
 
 def _started_by_live_process(proc: Any, starter: int, psutil: Any) -> bool:
-    tunnel_time = _tunnel_creation_time(proc, psutil)
-    if tunnel_time is None:
-        return True  # The tunnel vanished or its identity is unavailable.
-    try:
-        # A PID that was reused after the tunnel started is not the starter.
-        return psutil.Process(starter).create_time() <= tunnel_time
-    except psutil.NoSuchProcess:
-        return False
-    except psutil.Error:
-        # Unknown owner identity is not proof that the owner is gone.
-        log.warning("Skipping tunnel pid %s: owner identity is unavailable", proc.pid)
+    tunnel_time = _start_time(proc, psutil)
+    if tunnel_time is NoMarker.GONE:
+        return True  # The tunnel itself vanished: nothing to stop.
+    if not isinstance(tunnel_time, float):
+        # Without the tunnel's own start time there is nothing to compare an owner against (#784).
         return True
+    owner_time = _start_time(starter, psutil)
+    if owner_time is NoMarker.GONE:
+        return False  # The owner is gone: a PID nobody holds did not start this tunnel.
+    if not isinstance(owner_time, float):
+        log.warning("Skipping tunnel pid %s: its owner cannot be identified", proc.pid)
+        return True  # An inaccessible owner is not proof that the owner is gone (#784).
+    # A PID that was reused after the tunnel started is not the starter.
+    return owner_time <= tunnel_time
 
 
 def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> bool:
@@ -72,7 +78,7 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         owner = _marked_owner(proc, port)
         if owner == os.getpid():
             # Same PID, earlier program image: the bridge restarted itself with execv.
-            return _tunnel_creation_time(proc, psutil) is not None
+            return isinstance(_start_time(proc, psutil), float)
         if owner is None and parent_pid_survives:
             # A tunnel from a bridge older than the mark. Windows keeps the PID of a dead parent;
             # elsewhere the orphan is re-parented and its starter cannot be told.

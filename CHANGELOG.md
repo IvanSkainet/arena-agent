@@ -15,8 +15,8 @@
     running task look abandoned: the start time psutil gives there is
     computed from the boot time, which follows the clock. `owner_created_at`
     is still written, so a bridge of 4.172.0 on the same home reads the
-    record as before. The tunnel sweep and the MCP orphan reaper do not use
-    the marker yet (#787).
+    record as before. The MCP orphan reaper does not use the marker yet
+    (#787).
 
 - A marker is read only from a system whose `/proc` is the kernel's process
     table (Linux, Android); on Windows `Path("/proc")` is a plain directory
@@ -28,6 +28,16 @@
     `/proc` reads there. The record also keeps a `created` marker when the
     boot cannot be read, and a record of that kind is compared with the
     start time psutil gives even where the boot is readable.
+
+### Tunnel: an owner that cannot be inspected is not an owner that is gone (#784)
+
+- The sweep of quick tunnels left by an earlier bridge treated every answer
+    psutil refused as a dead owner, and stopped a tunnel whose owner merely
+    could not be inspected (Android denies the start time of every process).
+    Now a refused tunnel identity keeps the tunnel, a refused owner identity
+    keeps it, and only a number nobody holds or a start time later than the
+    tunnel's marks an owner as gone or reused. The price is a stale tunnel
+    in a state where nothing can be told, which is what #784 chose.
 
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
