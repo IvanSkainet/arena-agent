@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 from typing import Any
 
@@ -25,10 +26,13 @@ from mcp.types import (  # pylint: disable=no-name-in-module
 
 from arena.constants import VERSION
 from arena.handler_context import McpHandlerContext
+from arena.mcp import catalogue
 from arena.mcp.asgi_aiohttp import serve_asgi
 from arena.web_utils import CORS_HEADERS
 
 TOOL_CALL_S = 210.0
+# The selection `/mcp?tools=...` asked for, for the one request being answered; None means the full catalogue.
+_SELECTION: contextvars.ContextVar[catalogue.Selection | None] = contextvars.ContextVar("mcp_catalogue_selection", default=None)
 MAX_BODY_BYTES = 50 * 1024 * 1024
 _ACCEPT = (b"accept", b"application/json, text/event-stream")
 
@@ -117,6 +121,16 @@ def _refusing_invalid(app: Any, *, require_method: bool = False) -> Any:
     return wrapped
 
 
+def _selected(tools: list[dict[str, Any]], wanted: catalogue.Selection | None) -> list[dict[str, Any]]:
+    """The tools of the selection the request asked for; a name that matches nothing is refused."""
+    if wanted is None:
+        return tools
+    unknown = catalogue.unknown_names(wanted, [t["name"] for t in tools])
+    if unknown:
+        raise MCPError(-32602, f"{catalogue.PARAM}: no such set, group or tool: " + ", ".join(unknown))
+    return catalogue.filter_tools(tools, wanted)
+
+
 class SdkMcp:
     def __init__(self, ctx: McpHandlerContext) -> None:
         """Expose the bridge dispatcher through the SDK server."""
@@ -143,7 +157,7 @@ class SdkMcp:
         out = self._ctx.handle_rpc({"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}})
         if out is None or "result" not in out:
             raise MCPError(-32603, "bridge returned no catalogue for tools/list")
-        return ListToolsResult(tools=[Tool.model_validate(t) for t in out["result"]["tools"]])
+        return ListToolsResult(tools=[Tool.model_validate(t) for t in _selected(out["result"]["tools"], _SELECTION.get())])
 
     async def _call_tool(
         self, request_context: ServerRequestContext[Any], params: CallToolRequestParams
@@ -186,8 +200,16 @@ class SdkMcp:
             task.result()
 
     async def streamable(self, request: web.Request) -> web.StreamResponse:
-        await self._ensure_running()
-        return await serve_asgi(request, _accepting_both(_refusing_invalid(self._manager.handle_request)), headers=CORS_HEADERS)
+        try:
+            wanted = catalogue.parse(request.query.get(catalogue.PARAM))
+        except ValueError as e:
+            return web.json_response(_error_body(-32602, str(e)), status=400, headers=CORS_HEADERS)
+        token = _SELECTION.set(wanted)
+        try:
+            await self._ensure_running()
+            return await serve_asgi(request, _accepting_both(_refusing_invalid(self._manager.handle_request)), headers=CORS_HEADERS)
+        finally:
+            _SELECTION.reset(token)
 
     async def streamable_delete(self, request: web.Request) -> web.StreamResponse:
         await self._ensure_running()
