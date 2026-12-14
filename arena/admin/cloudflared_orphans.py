@@ -15,7 +15,7 @@ SWEEP_ENV = "ARENA_TUNNEL_ORPHAN_SWEEP"
 _NAMES = ("cloudflared", "cloudflared.exe")
 _OFF = ("0", "false", "no", "off")
 _STOP_WAIT_SECONDS = 3.0
-log = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 
 def owner_env(port: int, base: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -56,9 +56,9 @@ def _started_by_live_process(proc: Any, starter: int) -> bool:
     owner = _start_order(starter)
     if owner is NoMarker.GONE:
         return False  # Nobody holds the number: the bridge that started this tunnel is gone.
-    if isinstance(owner, NoMarker) or isinstance(tunnel, NoMarker):
+    if NoMarker.UNKNOWN in (owner, tunnel):
         # A process that cannot be inspected is not a process that is gone (#784): the tunnel stays.
-        log.warning("Skipping tunnel pid %s: when it or its owner (pid %s) started cannot be told", proc.pid, starter)
+        _log.warning("Skipping tunnel pid %s: when it or its owner (pid %s) started cannot be told", proc.pid, starter)
         return True
     # A PID that was reused after the tunnel started is not the starter.
     return owner <= tunnel

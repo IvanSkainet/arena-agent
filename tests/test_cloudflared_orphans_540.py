@@ -20,7 +20,10 @@ PORT = 8765
 URL = f"http://127.0.0.1:{PORT}"
 TUNNEL = ["cloudflared", "tunnel", "--url", URL]
 STOPPED_900 = f"[Cloudflared] stopped 1 quick tunnel(s) left by an earlier bridge on port {PORT}: pid 900"
-LINUX_ONLY = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="relies on a script's name becoming the process name")
+# Android runs the Linux kernel, and a script's name becomes the process name there too; Python calls
+# that platform "android" from 3.13 on.
+LINUX_ONLY = pytest.mark.skipif(not sys.platform.startswith(("linux", "android")),
+                                reason="relies on a script's name becoming the process name")
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script with a shebang line")
 
 

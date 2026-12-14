@@ -87,7 +87,8 @@ def test_without_a_process_table_only_psutils_no_such_process_says_the_number_is
     assert start_order(PID) is expected
 
 
-def test_without_a_process_table_and_without_psutil_the_order_is_not_told(psutil_only, monkeypatch):
+@pytest.mark.usefixtures("psutil_only")
+def test_without_a_process_table_and_without_psutil_the_order_is_not_told(monkeypatch):
     monkeypatch.setattr(process_identity, "psutil_or_none", lambda: None)
     assert start_order(PID) is NoMarker.UNKNOWN
 
@@ -105,7 +106,8 @@ def test_a_start_time_that_is_not_a_finite_number_is_no_order_and_no_marker(psut
 @pytest.mark.skipif(not POSIX, reason="the parent of the test run may be out of reach on Windows")
 def test_this_process_started_no_earlier_than_its_parent_and_no_later_than_its_child():
     argv = [sys.executable, "-c", "import sys; sys.stdin.read()"]
-    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603 # nosemgrep: dangerous-subprocess-use-audit
+    # nosemgrep: dangerous-subprocess-use-audit
+    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603
         orders = [start_order(os.getppid()), start_order(os.getpid()), start_order(child.pid)]
         child.stdin.close()
     assert not any(isinstance(order, NoMarker) for order in orders), orders
