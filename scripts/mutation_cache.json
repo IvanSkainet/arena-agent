@@ -462,14 +462,15 @@
    "total": 95
   },
   "arena/process_identity.py": {
-   "fingerprint": "7f9f0224a6811515d0d030f4530c50f2b98dfb16ecfc753a994758878b2902f4",
+   "fingerprint": "95ac68cc3039f042019adf7b5e6c0e266d9316206550dbf62d402b0e135f8bc4",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
-    "tests/test_process_identity_787.py"
+    "tests/test_process_identity_787.py",
+    "tests/test_process_start_order_787.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 112
+   "total": 117
   },
   "arena/resources/mission_identifier.py": {
    "fingerprint": "0480ab0580d3df0375378767ec898ac5310e678cd1eff78d98678a68d77ae603",
