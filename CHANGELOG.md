@@ -34,16 +34,20 @@
 
 - The sweep of quick tunnels left by an earlier bridge asked psutil when the
     tunnel and its owner started, and took every refusal for an owner that
-    is gone. Android refuses that start time for every process, the
-    caller's own included, so there every marked tunnel on the port was
-    stopped, whether its owner lived or not. Which of the two started first
-    is now read by `arena/process_identity.py`: from the start ticks in
-    `/proc` on Linux and Android, from psutil on Windows and macOS. A tunnel
-    is stopped when nobody holds its owner's number, or when the process
-    that holds it started after the tunnel. It is left, with a warning in
-    the log, when either start cannot be told: a process that cannot be
-    inspected is not a process that is gone. A tunnel that had ended by the
-    time it was inspected is no longer reported as stopped.
+    is gone. Android refuses that start time for every process, the caller's
+    own included, so there every marked tunnel on the port was stopped,
+    whether its owner lived or not. Which of the two started first is now
+    read by `arena/process_identity.py`: from the start ticks in `/proc` on
+    Linux and Android, from psutil on Windows and macOS. A tunnel is stopped
+    when nobody holds its owner's number, whatever is known about the
+    tunnel's own start, or when the process that holds the number started
+    after the tunnel. In every other case where one of the two starts cannot
+    be told the tunnel is left, with a warning in the log: a process that
+    cannot be inspected is not a process that is gone. A tunnel marked with
+    the number of the sweeping bridge itself (the bridge restarted with
+    execv) is stopped without that comparison, a start that cannot be told
+    included. A tunnel that had ended by the time it was inspected is no
+    longer reported as stopped.
 
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
