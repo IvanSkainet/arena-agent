@@ -389,26 +389,28 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "b17ecc5cb0cc7a1e1a21972bc1e5ccb059e45703dcc0344b2f0d1a7700f43e86",
+   "fingerprint": "651c6fec693cc1b4bfad7f94786248a762b7798f89d50cef9258af34818492d1",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
     "tests/test_mcp_client_output_bounds.py",
-    "tests/test_mcp_client_parity_v4_169_39.py"
+    "tests/test_mcp_client_parity_v4_169_39.py",
+    "tests/test_mcp_orphans_records_786.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 272
+   "total": 273
   },
   "arena/mcp_client/orphans.py": {
-   "fingerprint": "456cc16dd4d94e9f73ac3b5685d134ea480ef00d9dd6797b980afbdac0aff3b3",
+   "fingerprint": "4f6364f13e1818d2f08ed903b5ca96f4a44c37aec30567698642856df40bbd21",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
-    "tests/test_mcp_orphans_786.py"
+    "tests/test_mcp_orphans_786.py",
+    "tests/test_mcp_orphans_records_786.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 100
+   "total": 115
   },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
