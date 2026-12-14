@@ -354,10 +354,14 @@ def test_process_start_identity_prevents_reused_pid_from_hiding_a_dead_owner():
     import os
 
     import psutil
+    import pytest
 
     from arena.tasks.queue import _owner_is_alive
 
-    created = psutil.Process().create_time()
+    try:
+        created = psutil.Process().create_time()
+    except psutil.AccessDenied:
+        pytest.skip("psutil does not give the start time here (Android); tests/test_process_identity_787.py covers it")
     assert _owner_is_alive({"owner_created_at": created}, os.getpid(), lambda pid: True)
     assert not _owner_is_alive({"owner_created_at": created - 1000}, os.getpid(), lambda pid: True)
     assert not pid_is_alive(True)

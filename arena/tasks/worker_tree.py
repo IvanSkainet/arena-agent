@@ -5,28 +5,21 @@ import logging
 import os
 import signal
 import time
-from pathlib import Path
 from typing import Any
 
+from arena import process_identity
+from arena.process_identity import psutil_or_none
+
 log = logging.getLogger(__name__)
-_PROC = Path("/proc")
 _KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
 # How long the killed descendants get, together, to leave the process table, and the clock that measures it.
 _GONE_WAIT_SECONDS = 5.0
 _now = time.monotonic
-# Fields of /proc/<pid>/stat counted after the closing bracket of the name: parent, start time in ticks.
-_PARENT, _START = 1, 19
 
 
-def psutil_or_none() -> Any:
-    """Return psutil, or None where it is not installed: the Termux bootstrap installs it optionally."""
-    try:
-        import psutil
-    except ModuleNotFoundError as exc:
-        if exc.name != "psutil":
-            raise
-        return None
-    return psutil
+def _stat(pid: int) -> tuple[int, str] | None:
+    """Parent and start tick of a process from /proc; None when the process or /proc is not there."""
+    return process_identity.proc_stat(pid)
 
 
 def _psutil_tree(psutil: Any, pid: int, identity: tuple[str, Any]) -> list | None:
@@ -66,16 +59,6 @@ def _wait_until_gone(psutil: Any, processes: list) -> None:
             log.warning("Task cleanup: pid %s could not be waited for (%s)", process.pid, type(exc).__name__)
 
 
-def _stat(pid: int) -> tuple[int, str] | None:
-    """Parent and start tick of a process from /proc; None when the process or /proc is not there."""
-    try:
-        text = (_PROC / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
-        fields = text.rsplit(")", 1)[1].split()
-        return int(fields[_PARENT]), fields[_START]
-    except (OSError, IndexError, ValueError):
-        return None
-
-
 def _start_tick(pid: int) -> str | None:
     stat = _stat(pid)
     return None if stat is None else stat[1]
@@ -109,17 +92,16 @@ def _still_the_worker(pid: int, identity: tuple[str, Any]) -> bool:
 
 def _children_by_parent() -> dict[int, list[tuple[int, str]]] | None:
     """(pid, start tick) of every process /proc shows, under the pid of its parent; None when /proc cannot be listed."""
-    try:
-        names = os.listdir(_PROC)
-    except OSError:
+    pids = process_identity.proc_pids()
+    if pids is None:
         return None
     by_parent: dict[int, list[tuple[int, str]]] = {}
-    for name in names:
+    for pid in pids:
         # An entry that cannot be read is a process that ended since the listing, or one of another
         # user that /proc hides (hidepid): neither is below the worker.
-        stat = _stat(int(name)) if name.isdigit() else None
+        stat = _stat(pid)
         if stat is not None:
-            by_parent.setdefault(stat[0], []).append((int(name), stat[1]))
+            by_parent.setdefault(stat[0], []).append((pid, stat[1]))
     return by_parent
 
 
