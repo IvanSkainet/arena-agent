@@ -27,18 +27,22 @@ _psutil_or_none = process_identity.psutil_or_none
 
 
 class _Verdict(enum.Enum):
-    ENDED = "the server has ended"
-    OWNED = "the bridge that started it runs"
-    UNTOLD = "whose it is cannot be told"
-    REUSED = "another process has the number"
-    ORPHAN = "the bridge that started it is gone"
-    STOPPED = "stopped"
+    ENDED = enum.auto()  # nobody holds the number of the server
+    OWNED = enum.auto()  # the bridge that started it runs
+    UNTOLD = enum.auto()
+    REUSED = enum.auto()
+    ORPHAN = enum.auto()  # the bridge that started it is gone, and the number is still the server's
+    STOPPED = enum.auto()
 
 
 # The record of a server is of no use after these, and the file goes.
 _RECORD_IS_SPENT = frozenset({_Verdict.ENDED, _Verdict.REUSED, _Verdict.STOPPED})
-# These are reported as skipped: a process runs under the number and was not stopped.
-_LEFT_RUNNING = frozenset({_Verdict.UNTOLD, _Verdict.REUSED})
+# These are reported as skipped, with the reason in the log: a process runs under the number and was
+# not stopped.
+_LEFT_RUNNING = {
+    _Verdict.UNTOLD: "whose it is cannot be told",
+    _Verdict.REUSED: "another process has the number",
+}
 # What the log has been told already. The pass runs every time a server is asked for, and a record
 # that cannot be judged stays, so without this the same line would be written on every call.
 _reported: set[tuple[int, _Verdict]] = set()
@@ -75,12 +79,16 @@ def _remove(path: Path) -> None:
         pass
 
 
+def _load(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def _read(path: Path) -> dict[str, Any] | None:
     """The record of a pid file. A file that names no server or no bridge is removed, and nothing is stopped."""
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        record = None
+    record = _load(path)
     if _names_both(record):
         return record
     _remove(path)
@@ -173,7 +181,7 @@ def _report(pid: int, verdict: _Verdict) -> None:
     if (pid, verdict) in _reported:
         return
     _reported.add((pid, verdict))
-    _log.info("MCP server pid %s is left alone: %s", pid, verdict.value)
+    _log.info("MCP server pid %s is left alone: %s", pid, _LEFT_RUNNING[verdict])
 
 
 def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:

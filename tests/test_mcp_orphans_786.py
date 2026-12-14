@@ -184,6 +184,15 @@ def test_a_record_without_two_process_numbers_is_removed_and_nothing_is_stopped(
     assert not table.asked and not table.order_asked
 
 
+def test_one_is_a_process_number_for_a_server_and_for_a_bridge(run, table):
+    table.order[1] = 5.0
+    table.marker[1] = "tick:init"
+    path = write(run, pid=1, bridge_pid=1, process_start="tick:init", owner_start="tick:init")
+    assert orphans.reap([path]) == NOTHING
+    assert path.exists()
+    assert table.order_asked == [1]
+
+
 @pytest.mark.parametrize("text", ["[4100, 4000]", "4100", "null", '"files"'])
 def test_json_that_is_not_an_object_is_removed(run, table, text):
     path = run / "files.json"
@@ -371,6 +380,13 @@ def test_recorded_seconds_that_are_not_a_time_leave_the_server_with_its_record(r
     assert orphans.reap([path]) == SKIPPED
     assert path.exists()
     assert not table.asked
+
+
+@pytest.mark.parametrize("started", [1, 0.5])
+def test_the_first_second_of_the_epoch_is_a_time(run, table, started):
+    an_orphan(table)
+    table.seconds[SERVER] = 5.0
+    assert orphans.reap([unmarked(run, started=started)]) == STOPPED
 
 
 def test_recorded_seconds_written_as_text_are_read(run, table):
