@@ -121,6 +121,7 @@ def test_this_process_has_an_order_on_every_platform():
 @pytest.mark.skipif(not POSIX, reason="Windows keeps the entry of a child while its handle is open")
 def test_a_child_that_ended_and_was_collected_is_gone():
     argv = [sys.executable, "-c", "pass"]
-    with subprocess.Popen(argv) as child:  # nosec B603 # nosemgrep: dangerous-subprocess-use-audit
+    # nosemgrep: dangerous-subprocess-use-audit
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as child:  # nosec B603
         child.wait(timeout=30)
     assert start_order(child.pid) is NoMarker.GONE
