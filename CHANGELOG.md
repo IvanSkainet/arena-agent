@@ -63,6 +63,11 @@
 - The header of `scripts/requirements-termux-optional.txt` said that psutil
     cannot exist on Android. That is true of pip; the header says so, and
     names the Termux package.
+- `tests/test_subagent_safety_489.py` failed on every platform when one of
+    its tests ran before two others: that test replaces `time.monotonic`,
+    its helper was the first to import psutil in the process, and psutil
+    kept the replacement as its clock, so the cleanup of the later tests
+    ended in `StopIteration`. The file imports psutil before any test runs.
 
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
