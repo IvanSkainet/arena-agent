@@ -106,8 +106,8 @@ def test_a_start_time_that_is_not_a_finite_number_is_no_order_and_no_marker(psut
 @pytest.mark.skipif(not POSIX, reason="the parent of the test run may be out of reach on Windows")
 def test_this_process_started_no_earlier_than_its_parent_and_no_later_than_its_child():
     argv = [sys.executable, "-c", "import sys; sys.stdin.read()"]
-    # nosemgrep: dangerous-subprocess-use-audit
-    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603
+    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
+    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603 -- argv is built in this test
         orders = [start_order(os.getppid()), start_order(os.getpid()), start_order(child.pid)]
         child.stdin.close()
     assert not any(isinstance(order, NoMarker) for order in orders), orders
@@ -121,7 +121,7 @@ def test_this_process_has_an_order_on_every_platform():
 @pytest.mark.skipif(not POSIX, reason="Windows keeps the entry of a child while its handle is open")
 def test_a_child_that_ended_and_was_collected_is_gone():
     argv = [sys.executable, "-c", "pass"]
-    # nosemgrep: dangerous-subprocess-use-audit
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as child:  # nosec B603
+    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as child:  # nosec B603 -- argv is built in this test
         child.wait(timeout=30)
     assert start_order(child.pid) is NoMarker.GONE
