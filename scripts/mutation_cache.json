@@ -401,14 +401,14 @@
    "total": 272
   },
   "arena/mcp_client/orphans.py": {
-   "fingerprint": "1ab40569241cf031ce1253abb5d65c20e5387e00fc037a6b5665a0c528b22c9d",
+   "fingerprint": "456cc16dd4d94e9f73ac3b5685d134ea480ef00d9dd6797b980afbdac0aff3b3",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_mcp_orphans_786.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 101
+   "total": 100
   },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
