@@ -160,7 +160,8 @@ def test_a_file_that_is_not_json_is_removed_and_nothing_is_stopped(run, table):
     path.write_text("{", encoding="utf-8")
     assert orphans.reap([path]) == NOTHING
     assert not path.exists()
-    assert not table.asked and not table.order_asked
+    assert not table.asked
+    assert not table.order_asked
 
 
 def test_a_file_that_is_gone_is_passed_over(run, table):
@@ -187,7 +188,8 @@ def test_a_record_without_two_process_numbers_is_removed_and_nothing_is_stopped(
     path = write(run, **fields)
     assert orphans.reap([path]) == NOTHING
     assert not path.exists()
-    assert not table.asked and not table.order_asked
+    assert not table.asked
+    assert not table.order_asked
 
 
 def test_one_is_a_process_number_for_a_server_and_for_a_bridge(run, table):
@@ -475,8 +477,9 @@ def test_an_orphan_that_could_not_be_killed_keeps_its_record(run, table, error):
 def test_an_error_that_is_not_about_the_process_is_not_swallowed(run, table):
     an_orphan(table)
     table.refuses["terminate"] = KeyError("a fault of the program")
+    path = marked(run)
     with pytest.raises(KeyError):
-        orphans.reap([marked(run)])
+        orphans.reap([path])
 
 
 # --- several records ---------------------------------------------------------------------------
@@ -612,7 +615,8 @@ def _recorded(manager, server):
 def test_a_real_server_recorded_by_this_bridge_is_left(tmp_path, server):
     manager = _manager(tmp_path)
     path, record = _recorded(manager, server)
-    assert record["pid"] == server.pid and record["bridge_pid"] == os.getpid()
+    assert record["pid"] == server.pid
+    assert record["bridge_pid"] == os.getpid()
     assert manager.reap_orphans() == NOTHING
     assert path.exists()
     assert server.poll() is None

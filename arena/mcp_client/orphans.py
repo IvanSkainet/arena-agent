@@ -181,7 +181,9 @@ def _report(pid: int, verdict: _Verdict) -> None:
     if (pid, verdict) in _reported:
         return
     _reported.add((pid, verdict))
-    _log.info("MCP server pid %s is left alone: %s", pid, _LEFT_RUNNING[verdict])
+    # The number comes from a file anyone who can write the run directory may have written. It was checked to be
+    # an int when the record was read; int() here says so where the line is written, and the reason is one of ours.
+    _log.info("MCP server pid %d is left alone: %s", int(pid), _LEFT_RUNNING[verdict])
 
 
 def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:
