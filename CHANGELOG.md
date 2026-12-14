@@ -51,7 +51,7 @@
     through psutil: where it is not installed nothing is swept, as before,
     and nothing is logged about it.
 
-### Android: three tests of process cleanup run where psutil may not tell a start time (#771)
+### Android: three process-cleanup tests run without psutil's start time (#771)
 
 - With psutil present on Android (Termux ships it as `python-psutil`), three
     tests failed before they tested anything: the script each of them starts
