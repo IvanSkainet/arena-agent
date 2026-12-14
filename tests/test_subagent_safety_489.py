@@ -1,12 +1,21 @@
 """Destructive subagent maintenance must not escape or delete active work."""
 from __future__ import annotations
 
+import contextlib
+import importlib
 import json
 from types import SimpleNamespace
 
 import pytest
 
 from tests._process_marks import sleeping_pair_source, still_the_marked_process
+
+# psutil binds its clock (`_timer = time.monotonic`) when it is first imported. A test below replaces
+# time.monotonic, and its helper imports psutil: when that was the first import in the process, psutil kept the
+# replacement, and the cleanup of a later test ended in StopIteration. Importing it here, before any test runs,
+# gives it the real clock. Where psutil is not installed the tests that need it say so themselves, as before.
+with contextlib.suppress(ImportError):
+    importlib.import_module("psutil")
 
 
 @pytest.fixture
@@ -246,21 +255,17 @@ def test_normal_command_exit_124_is_failure_not_timeout(cli, tmp_path, monkeypat
     assert result["exit"] == 124
 
 
-def test_cleanup_does_not_adopt_a_recycled_pid(monkeypatch):
+def test_cleanup_does_not_adopt_a_recycled_pid():
     import os
-
-    import psutil
 
     from arena.process_identity import start_marker
 
-    def adopt(_pid):
-        raise AssertionError("must not adopt an unrelated process or its children")
-
-    monkeypatch.setattr(psutil, "Process", adopt)
     mine = start_marker(os.getpid())
     assert isinstance(mine, str)
     kind, _, value = mine.rpartition(":")
     another = f"{kind}:{float(value) + 1000}" if kind == "created" else f"{kind}:{int(value) + 1000}"
+    # A process that is adopted is in the list, after its children; this process runs and holds the number.
+    assert [process.pid for process in _owned_processes([(os.getpid(), mine)])][-1:] == [os.getpid()]
     assert _owned_processes([(os.getpid(), another)]) == []
     assert _owned_processes([(os.getpid(), None)]) == []
 
