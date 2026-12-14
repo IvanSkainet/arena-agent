@@ -389,7 +389,7 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "651c6fec693cc1b4bfad7f94786248a762b7798f89d50cef9258af34818492d1",
+   "fingerprint": "edaff3ac8d0f84dadb976896462ec23ed1a45a43cec180446587aafbb5915592",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
