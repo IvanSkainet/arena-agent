@@ -19,8 +19,13 @@ from arena.mcp.tool_registry import MCP_TOOLS
 
 TOKEN = secrets.token_urlsafe(16)
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/json, text/event-stream",
-           "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list"}
+HEADERS = {
+    "Authorization": f"Bearer {TOKEN}",
+    "Accept": "application/json, text/event-stream",
+    "Content-Type": "application/json",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": "tools/list",
+}
 # A small catalogue with the shape of the real one: a core tool, a group tool and a tool nobody asked for.
 NAMES = ["exec.exec", "fs.read", "fs.zip", "desktop.screenshot", "browser.search", "mobile.shell"]
 LIST_BODY = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": META}}
@@ -35,7 +40,9 @@ def _tools_list(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 def _server() -> TestServer:
     def require_auth(request: web.Request) -> web.Response | None:
-        return None if request.headers.get("Authorization") == HEADERS["Authorization"] else web.json_response({}, status=401)
+        if request.headers.get("Authorization") == HEADERS["Authorization"]:
+            return None
+        return web.json_response({}, status=401)
 
     ctx = McpHandlerContext(
         require_auth=require_auth, record_request=mock.Mock(),
@@ -89,7 +96,8 @@ def test_a_group_and_a_tool_name_select_what_they_name() -> None:
 def test_an_empty_selection_is_refused(value: str) -> None:
     with pytest.raises(ValueError) as refused:
         catalogue.parse(value)
-    assert str(refused.value) == "tools must name at least one set, group or tool, separated by commas, with no empty part"
+    assert str(refused.value) == (
+        "tools must name at least one set, group or tool, separated by commas, with no empty part")
 
 
 def test_a_selection_cannot_change_once_parsed() -> None:

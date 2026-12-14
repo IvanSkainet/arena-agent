@@ -32,7 +32,8 @@ from arena.web_utils import CORS_HEADERS
 
 TOOL_CALL_S = 210.0
 # The selection `/mcp?tools=...` asked for, for the one request being answered; None means the full catalogue.
-_SELECTION: contextvars.ContextVar[catalogue.Selection | None] = contextvars.ContextVar("mcp_catalogue_selection", default=None)
+_SELECTION: contextvars.ContextVar[catalogue.Selection | None] = contextvars.ContextVar(
+    "mcp_catalogue_selection", default=None)
 MAX_BODY_BYTES = 50 * 1024 * 1024
 _ACCEPT = (b"accept", b"application/json, text/event-stream")
 
@@ -157,7 +158,8 @@ class SdkMcp:
         out = self._ctx.handle_rpc({"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}})
         if out is None or "result" not in out:
             raise MCPError(-32603, "bridge returned no catalogue for tools/list")
-        return ListToolsResult(tools=[Tool.model_validate(t) for t in _selected(out["result"]["tools"], _SELECTION.get())])
+        tools = _selected(out["result"]["tools"], _SELECTION.get())
+        return ListToolsResult(tools=[Tool.model_validate(t) for t in tools])
 
     async def _call_tool(
         self, request_context: ServerRequestContext[Any], params: CallToolRequestParams
@@ -202,12 +204,13 @@ class SdkMcp:
     async def streamable(self, request: web.Request) -> web.StreamResponse:
         try:
             wanted = catalogue.parse(request.query.get(catalogue.PARAM))
-        except ValueError as e:
-            return web.json_response(_error_body(-32602, str(e)), status=400, headers=CORS_HEADERS)
+        except ValueError as refused:
+            return web.json_response(_error_body(-32602, str(refused)), status=400, headers=CORS_HEADERS)
         token = _SELECTION.set(wanted)
         try:
             await self._ensure_running()
-            return await serve_asgi(request, _accepting_both(_refusing_invalid(self._manager.handle_request)), headers=CORS_HEADERS)
+            return await serve_asgi(
+                request, _accepting_both(_refusing_invalid(self._manager.handle_request)), headers=CORS_HEADERS)
         finally:
             _SELECTION.reset(token)
 
