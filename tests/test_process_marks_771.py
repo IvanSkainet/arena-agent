@@ -54,20 +54,20 @@ def _pair(tmp_path):
 
 
 def test_the_script_marks_itself_and_its_child(pair):
-    proc, marks = pair
+    _, marks = pair
     assert len(marks) == 2
-    assert marks[0][0] == proc.pid
-    assert marks[1][0] != proc.pid
+    # The first is the script and the second its child. The script is not always the process that was started:
+    # in a virtual environment on Windows python.exe is a launcher, and the interpreter is its child.
+    assert psutil.Process(marks[1][0]).ppid() == marks[0][0]
     for pid, mark in marks:
         assert isinstance(mark, str)
         assert still_the_marked_process(pid, mark)
 
 
 def test_a_process_that_ended_is_not_the_marked_one(pair):
-    proc, marks = pair
+    _, marks = pair
     pid, mark = marks[0]
-    proc.kill()
-    proc.wait(timeout=10)
+    _end(pid)
     assert not still_the_marked_process(pid, mark)
 
 
