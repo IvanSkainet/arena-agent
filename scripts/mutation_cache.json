@@ -401,7 +401,7 @@
    "total": 272
   },
   "arena/mcp_client/orphans.py": {
-   "fingerprint": "30d99a0fd51f1e88ed5023cd22f997224701d5c17fa5d6f46fcf8cada17a5540",
+   "fingerprint": "1ab40569241cf031ce1253abb5d65c20e5387e00fc037a6b5665a0c528b22c9d",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
