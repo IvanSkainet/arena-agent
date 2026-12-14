@@ -117,20 +117,20 @@ def _selection_refusal_as_400(app: Any) -> Any:
     # A JSON answer is held until its body is complete and then sent with the status it earns; a streamed answer
     # is passed through as it comes.
     async def wrapped(scope: dict, receive: Any, send: Any) -> None:
-        start: dict[str, Any] | None = None
+        held_start: list[dict[str, Any]] = []
         body = bytearray()
 
         async def intercept(message: dict) -> None:
-            nonlocal start
             if message["type"] == "http.response.start":
                 if _is_json_start(message):
-                    start = message
+                    held_start.append(message)
                 else:
                     await send(message)
                 return
-            if start is None:
+            if not held_start:
                 await send(message)
                 return
+            start = held_start[0]
             body.extend(message.get("body", b""))
             if message.get("more_body", False):
                 return
