@@ -39,6 +39,9 @@ class _Verdict(enum.Enum):
 _RECORD_IS_SPENT = frozenset({_Verdict.ENDED, _Verdict.REUSED, _Verdict.STOPPED})
 # These are reported as skipped: a process runs under the number and was not stopped.
 _LEFT_RUNNING = frozenset({_Verdict.UNTOLD, _Verdict.REUSED})
+# What the log has been told already. The pass runs every time a server is asked for, and a record
+# that cannot be judged stays, so without this the same line would be written on every call.
+_reported: set[tuple[int, _Verdict]] = set()
 
 
 def identity_fields(pid: int) -> dict[str, str]:
@@ -166,6 +169,13 @@ def _stop(pid: int, psutil: Any) -> _Verdict:
     return _Verdict.STOPPED
 
 
+def _report(pid: int, verdict: _Verdict) -> None:
+    if (pid, verdict) in _reported:
+        return
+    _reported.add((pid, verdict))
+    _log.info("MCP server pid %s is left alone: %s", pid, verdict.value)
+
+
 def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:
     record = _read(path)
     if record is None:
@@ -176,7 +186,7 @@ def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:
     if verdict in _RECORD_IS_SPENT:
         _remove(path)
     if verdict in _LEFT_RUNNING:
-        _log.info("MCP server pid %s is left alone: %s", record["pid"], verdict.value)
+        _report(record["pid"], verdict)
     return record["pid"], verdict
 
 

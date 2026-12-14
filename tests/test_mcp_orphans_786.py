@@ -79,6 +79,7 @@ class Table:
         monkeypatch.setattr(orphans, "_start_seconds", lambda pid: self.seconds.get(pid, NoMarker.UNKNOWN))
         monkeypatch.setattr(orphans, "_same_process", self._same)
         monkeypatch.setattr(orphans, "_psutil_or_none", lambda: self)
+        monkeypatch.setattr(orphans, "_reported", set())
 
     def _order(self, pid):
         self.order_asked.append(pid)
@@ -501,6 +502,26 @@ def test_a_reused_number_is_named_in_the_log(run, table, caplog):
         orphans.reap([marked(run)])
     assert [record.getMessage() for record in caplog.records] == [
         f"MCP server pid {SERVER} is left alone: another process has the number"]
+
+
+def test_the_log_names_a_server_once_for_each_reason_however_many_passes_are_made(run, table, caplog):
+    an_orphan(table)
+    table.marker[BRIDGE] = NoMarker.UNKNOWN
+    table.order[4200] = 900.0
+    table.marker[4200] = NoMarker.UNKNOWN
+    paths = [marked(run), marked(run, "other", pid=4200, bridge_pid=BRIDGE + 1)]
+    with caplog.at_level(logging.INFO, logger=orphans.__name__):
+        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200]}
+        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200]}
+        assert len(caplog.records) == 2
+        table.marker[BRIDGE] = "tick:gone"
+        table.marker[SERVER] = "tick:other"
+        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200]}
+    assert [record.getMessage() for record in caplog.records] == [
+        f"MCP server pid {SERVER} is left alone: whose it is cannot be told",
+        "MCP server pid 4200 is left alone: whose it is cannot be told",
+        f"MCP server pid {SERVER} is left alone: another process has the number",
+    ]
 
 
 @pytest.mark.parametrize("owned", [True, False])

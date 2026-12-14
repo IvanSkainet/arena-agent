@@ -381,6 +381,18 @@ def test_record_pidfile_guard_and_exact_schema(tmp_path, monkeypatch):
     }
 
 
+def test_clear_pidfile_removes_the_record_of_that_server_and_no_other(tmp_path):
+    """The name is made safe the way it was when the record was written; a record that is gone is no error."""
+    mgr = mcp_mod.McpClientManager(config_path=tmp_path / "mcp.json")
+    run_dir = mgr._run_dir()
+    for name in ("a_b.json", "a.json", "b.json", "a_b.txt"):
+        (run_dir / name).write_text("{}", encoding="utf-8")
+    mgr._clear_pidfile("a/b")
+    assert sorted(path.name for path in run_dir.iterdir()) == ["a.json", "a_b.txt", "b.json"]
+    mgr._clear_pidfile("a/b")
+    assert sorted(path.name for path in run_dir.iterdir()) == ["a.json", "a_b.txt", "b.json"]
+
+
 def test_reap_orphans_hands_the_pid_files_to_the_reaper_and_returns_its_answer(tmp_path, monkeypatch):
     """The decisions are in arena/mcp_client/orphans.py and are tested in tests/test_mcp_orphans_786.py."""
     mgr = mcp_mod.McpClientManager(config_path=tmp_path / "mcp.json")
