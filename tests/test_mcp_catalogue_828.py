@@ -122,7 +122,7 @@ def test_tools_list_without_a_parameter_is_the_whole_catalogue() -> None:
 def test_tools_list_with_core_gives_only_the_core_tools_that_exist() -> None:
     status, answer = _list("/mcp?tools=core")
     assert status == 200
-    assert _names(answer) == ["exec.exec", "fs.read", "desktop.screenshot"]
+    assert _names(answer) == ["exec.exec", "fs.read", "desktop.screenshot", "browser.search"]
 
 
 def test_an_unknown_name_is_refused_with_400_and_a_jsonrpc_error() -> None:

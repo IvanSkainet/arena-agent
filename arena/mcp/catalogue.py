@@ -7,9 +7,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-# A named set is a list of tool names. `core` is what a model needs to work on files, run a command and
-# see and drive the desktop: 14 tools, about 10 000 characters of JSON on the 4.172.0 catalogue, so it stays
-# under the 14 000 characters and 128 functions that clients allow (see the tests).
+# A named set is a list of tool names. `core` is what a model needs to work on files, run a command, see and
+# drive the desktop, and search and read the web: 16 tools, about 10 500 characters of JSON on the 4.172.0
+# catalogue, so it stays under the 14 000 characters and 128 functions that clients allow (see the tests).
 # Whole groups, named by the part of a tool name before its first dot (`fs` is every `fs.*` tool), can also be
 # asked for directly, e.g. `tools=fs,exec`.
 CORE_TOOLS = (
@@ -27,6 +27,8 @@ CORE_TOOLS = (
     "desktop.type",
     "desktop.key",
     "desktop.wait",
+    "browser.search",
+    "browser.read",
 )
 NAMED_SETS: dict[str, tuple[str, ...]] = {
     "core": CORE_TOOLS,
