@@ -366,12 +366,10 @@ class McpClientManager:
             pass
 
     def reap_orphans(self) -> dict[str, Any]:
-        """Stop the stdio MCP servers that a bridge which is gone left behind.
-
-        Called at startup and before a server is started. A server whose bridge
-        runs, here or in another instance, is left; so is one whose record
-        cannot be matched with a process (see ``arena/mcp_client/orphans.py``).
-        """
+        """Stop the stdio MCP servers that a bridge which is gone left behind."""
+        # Called at startup and before a server is started. A server whose bridge
+        # runs, here or in another instance, is left; so is one whose record
+        # cannot be matched with a process (see arena/mcp_client/orphans.py).
         return orphans.reap(self._pid_files())
 
     def _load_config(self) -> dict[str, Any]:

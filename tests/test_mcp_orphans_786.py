@@ -76,14 +76,20 @@ class Table:
         self.waits: list[object] = []
         self.refuses: dict[str, Exception] = {}
         monkeypatch.setattr(orphans, "_start_order", self._order)
-        monkeypatch.setattr(orphans, "_start_seconds", lambda pid: self.seconds.get(pid, NoMarker.UNKNOWN))
+        monkeypatch.setattr(orphans, "_start_seconds", self._seconds)
         monkeypatch.setattr(orphans, "_same_process", self._same)
-        monkeypatch.setattr(orphans, "_psutil_or_none", lambda: self)
+        monkeypatch.setattr(orphans, "_psutil_or_none", self._itself)
         monkeypatch.setattr(orphans, "_reported", set())
 
     def _order(self, pid):
         self.order_asked.append(pid)
         return self.order.get(pid, NoMarker.GONE)
+
+    def _seconds(self, pid):
+        return self.seconds.get(pid, NoMarker.UNKNOWN)
+
+    def _itself(self):
+        return self
 
     def _same(self, recorded, pid):
         current = self.marker.get(pid, NoMarker.GONE)
