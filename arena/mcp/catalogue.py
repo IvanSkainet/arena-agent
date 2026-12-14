@@ -50,11 +50,8 @@ def _group(name: str) -> str:
 
 
 def parse(value: str | None) -> Selection | None:
-    """
-    The selection the client asked for, or None for the full catalogue.
-
-    `value` is the query parameter as sent: a comma-separated list of named sets, groups and tool names.
-    """
+    """The selection the client asked for, or None for the full catalogue."""
+    # `value` is the query parameter as sent: a comma-separated list of named sets, groups and tool names.
     if value is None:
         return None
     items = [item.strip() for item in value.split(",")]
