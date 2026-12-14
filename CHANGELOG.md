@@ -84,9 +84,11 @@
     under a name that still has a record overwrote that record; the earlier
     one now moves to `<name>.left-<pid>.json`, where the next pass finds it.
     A clean shutdown removed every pid file of the run directory; it removes
-    the records of the servers it stopped and no other. A pid file that is
-    there and cannot be read was removed; it is kept and named in the answer
-    under the new key `unread`.
+    the file under the name of each server it stopped and no other. Two
+    bridges that share a home and start a server under one name are not
+    told apart there yet (#831). A pid file that is there and cannot be
+    read was removed; it is kept and named in the answer under the new key
+    `unread`.
 - The server is signalled through a psutil handle taken before the record is
     judged for the last time, so a number that went to another process in
     between is not signalled; psutil holds the start time of the handle,
