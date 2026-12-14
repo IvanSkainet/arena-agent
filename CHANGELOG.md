@@ -47,7 +47,9 @@
     the number of the sweeping bridge itself (the bridge restarted with
     execv) is stopped without that comparison, a start that cannot be told
     included. A tunnel that had ended by the time it was inspected is no
-    longer reported as stopped.
+    longer reported as stopped. The tunnels themselves are still found
+    through psutil: where it is not installed nothing is swept, as before,
+    and nothing is logged about it.
 
 ### MCP: the reaper stops a server only when its bridge is known to be gone (#786, #787)
 
