@@ -26,13 +26,13 @@ _own_start_marker = process_identity.own_start_marker
 _psutil_or_none = process_identity.psutil_or_none
 
 
-class _Verdict(enum.Enum):
-    ENDED = enum.auto()  # nobody holds the number of the server
-    OWNED = enum.auto()  # the bridge that started it runs
-    UNTOLD = enum.auto()
-    REUSED = enum.auto()
-    ORPHAN = enum.auto()  # the bridge that started it is gone, and the number is still the server's
-    STOPPED = enum.auto()
+# What is found about one recorded server. ENDED: nobody holds its number. OWNED: the bridge that
+# started it runs. ORPHAN: that bridge is gone and the number is still the server's; it becomes
+# STOPPED, or UNTOLD when it could not be stopped. The reasons for UNTOLD and REUSED are below.
+_Verdict = enum.Enum(
+    "_Verdict",  # pragma: no mutate - this name only shows in repr()
+    ["ENDED", "OWNED", "UNTOLD", "REUSED", "ORPHAN", "STOPPED"],
+)
 
 
 # The record of a server is of no use after these, and the file goes.
