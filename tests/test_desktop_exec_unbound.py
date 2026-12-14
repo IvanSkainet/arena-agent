@@ -33,6 +33,7 @@ from unittest import mock
 import pytest
 
 from arena.desktop.exec import _desktop_exec
+from tests._process_marks import sleeping_pair_source, still_the_marked_process
 
 
 def test_a_normal_command_still_works():
@@ -154,12 +155,7 @@ def test_timeout_promptly_removes_command_and_descendant(tmp_path):
 
     marker = tmp_path / "process-identities.json"
     script = tmp_path / "sleeping child.py"
-    script.write_text(
-        "import subprocess,sys,os,json,time,psutil\nfrom pathlib import Path\n"
-        "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\n"
-        f"Path({str(marker)!r}).write_text(json.dumps([[p,psutil.Process(p).create_time()] "
-        "for p in [os.getpid(),child.pid]]))\n"
-        "time.sleep(60)\n")
+    script.write_text(sleeping_pair_source(marker))
     argv = [sys.executable, str(script)]
     # cmd metacharacters must be quoted even when an executable has no spaces.
     command = ('"' + sys.executable + '" ' + subprocess.list2cmdline(argv[1:])
@@ -234,11 +230,12 @@ def _cleanup_test_processes(marker):
     if not marker.exists():
         return
     # Never signal a recycled numeric PID if an assertion failed.
-    for pid, created in json.loads(marker.read_text()):
+    for pid, mark in json.loads(marker.read_text()):
+        if not still_the_marked_process(pid, mark):
+            continue
         try:
             process = psutil.Process(pid)
-            if process.create_time() == created:
-                process.kill()
-                process.wait(timeout=5)
+            process.kill()
+            process.wait(timeout=5)
         except psutil.NoSuchProcess:
             pass
