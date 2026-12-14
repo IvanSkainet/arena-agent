@@ -142,7 +142,7 @@ def _created_time(pid: int) -> float | NoMarker:
 
 def _created_marker(pid: int) -> str | NoMarker:
     created = _created_time(pid)
-    return f"created:{created!r}" if isinstance(created, float) else created
+    return created if isinstance(created, enum.Enum) else f"created:{created!r}"
 
 
 def _psutil_errors(psutil: Any) -> tuple[type[BaseException], ...]:
