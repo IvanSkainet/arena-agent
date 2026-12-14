@@ -400,6 +400,16 @@
    "tool": "mutmut 2.5.1",
    "total": 272
   },
+  "arena/mcp_client/orphans.py": {
+   "fingerprint": "9c83e434a74de95230224c26bebf9449b6f7c6eaaa148f2d5a2b073412c9186f",
+   "reason": "fresh run",
+   "survived": 1,
+   "tests": [
+    "tests/test_mcp_orphans_786.py"
+   ],
+   "tool": "mutmut 2.5.1",
+   "total": 100
+  },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
    "reason": "sweep run 47181846707 on 11aa4224: 40 killed",
@@ -462,15 +472,16 @@
    "total": 95
   },
   "arena/process_identity.py": {
-   "fingerprint": "d38c7c441ba6cd43e8980147736aba5d1c21ddfb7e80165ad11679d75b1dd36e",
+   "fingerprint": "7691b7d34d781c7aab167f1b41f5a88ea5342d53d6e49be3efa17c0feb830519",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_process_identity_787.py",
-    "tests/test_process_start_order_787.py"
+    "tests/test_process_start_order_787.py",
+    "tests/test_process_start_seconds_787.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 117
+   "total": 124
   },
   "arena/resources/mission_identifier.py": {
    "fingerprint": "0480ab0580d3df0375378767ec898ac5310e678cd1eff78d98678a68d77ae603",
