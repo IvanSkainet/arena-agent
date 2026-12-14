@@ -437,8 +437,8 @@ class McpClientManager:
         # Only the records of the servers stopped here go. A record that the
         # reaper left, or that another bridge wrote, names a server that may
         # still run, and the next pass has to find it.
-        for name, c in clients.items():
-            c.stop()
+        for name, client in clients.items():
+            client.stop()
             self._clear_pidfile(name)
 
 
