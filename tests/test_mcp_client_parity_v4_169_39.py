@@ -17,7 +17,6 @@ import io
 import json
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -483,57 +482,6 @@ def test_manager_lifecycle(tmp_path, monkeypatch):
 
     # Stop all
     mgr.stop_all()
-
-
-def test_manager_reap_orphans(tmp_path, monkeypatch):
-    conf = tmp_path / "mcp.json"
-    conf.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
-
-    mgr = mcp_mod.McpClientManager(config_path=conf)
-    run_dir = mgr._run_dir()
-
-    # 1. Corrupt pidfile -> unlinked
-    (run_dir / "corrupt.json").write_text("bad json", encoding="utf-8")
-
-    # 2. Non-int child_pid -> unlinked
-    (run_dir / "bad_pid.json").write_text(json.dumps({"pid": "not_an_int"}), encoding="utf-8")
-
-    # 3. Dead bridge process orphan (bridge_pid=99999) -> reaped
-    pidfile = run_dir / "orphan_srv.json"
-    pidfile.write_text(json.dumps({
-        "name": "orphan_srv",
-        "pid": 88888,
-        "bridge_pid": 99999,
-        "started": 100.0,
-        "command": "python",
-    }), encoding="utf-8")
-
-    class _MockProcess:
-        def __init__(self, pid):
-            self.pid = pid
-            self.terminated = False
-
-        def create_time(self):
-            return 100.0
-
-        def terminate(self):
-            self.terminated = True
-
-        def wait(self, timeout=None):
-            return 0
-
-    mock_proc = _MockProcess(88888)
-    mock_psutil = MagicMock()
-    mock_psutil.Process.return_value = mock_proc
-    mock_psutil.pid_exists.side_effect = lambda pid: pid != 99999  # bridge_pid 99999 is dead
-
-    monkeypatch.setattr("psutil.Process", mock_psutil.Process)
-    monkeypatch.setattr("psutil.pid_exists", mock_psutil.pid_exists)
-
-    res = mgr.reap_orphans()
-    assert res == {"ok": True, "reaped": [88888], "skipped": []}
-    assert mock_proc.terminated is True
-    assert not pidfile.exists()
 
 
 def test_get_manager_singleton_and_atexit():

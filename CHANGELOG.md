@@ -49,6 +49,34 @@
     included. A tunnel that had ended by the time it was inspected is no
     longer reported as stopped.
 
+### MCP: the reaper stops a server only when its bridge is known to be gone (#786, #787)
+
+- The reaper of stdio MCP servers left by an earlier bridge asked psutil
+    whether the number of the bridge exists and when the server was created,
+    and went on to terminate the server when either question failed. A
+    bridge number that another process had taken counted as a live bridge,
+    and the orphan stayed. A refused start time skipped the check against a
+    reused server number, and Android refuses every start time. A pid file
+    now also holds the start marker of the server (`process_start`) and of
+    the bridge (`owner_start`), read by `arena/process_identity.py`. A
+    server is stopped when the bridge that wrote the record is gone by its
+    marker and the number still belongs to the recorded server by its own.
+- A record of 4.172.0 or earlier has no markers and is judged by what it
+    has. Its bridge counts as the owner only if the process under that
+    number started no later than the server. Its server is the recorded one
+    if it started within a day of the recorded seconds, as before;
+    `start_seconds` builds those seconds from the start tick and the boot
+    clock on Linux and Android, so the check is made on Android too. 4.172.0
+    reads the records this version writes: it does not look at the two new
+    fields.
+- A server is left running, reported as skipped, and its record kept
+    whenever one of these questions cannot be answered: a process that
+    cannot be inspected is not a process that is gone. A record whose server
+    could not be stopped is kept for the next pass (it was removed). A
+    record that names no bridge is removed and its server is not stopped (it
+    was stopped). The decisions moved from `arena/mcp_client/client.py` to
+    `arena/mcp_client/orphans.py`.
+
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
 - `auto_cert` made the bridge's self-signed certificate with a 2048-bit

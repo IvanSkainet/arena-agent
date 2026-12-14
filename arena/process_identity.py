@@ -7,6 +7,7 @@ import math
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -201,6 +202,29 @@ def start_order(pid: Any) -> float | NoMarker:
         return _created_time(pid)
     tick = _start_tick(pid)
     return float(tick) if isinstance(tick, str) else tick
+
+
+def _boot_seconds() -> float:
+    """The seconds of the epoch at which this boot began, as the wall clock has them now."""
+    return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def _ticks_per_second() -> float:
+    return float(os.sysconf("SC_CLK_TCK"))
+
+
+# For a record that holds seconds of the epoch and no marker (4.172.0 and earlier). On Linux and
+# Android the answer is built from the start tick and the wall clock, so a clock that was set moves
+# it: it serves a comparison with a margin of hours, and nothing narrower.
+def start_seconds(pid: Any) -> float | NoMarker:
+    """The seconds of the epoch at which the process started, for a wide comparison only."""
+    order = start_order(pid)
+    if isinstance(order, enum.Enum) or not _PROC_IS_PROCESS_TABLE:
+        return order
+    try:
+        return _boot_seconds() + order / _ticks_per_second()
+    except (OSError, ValueError, AttributeError, ZeroDivisionError):
+        return NoMarker.UNKNOWN
 
 
 def own_start_marker() -> str | None:

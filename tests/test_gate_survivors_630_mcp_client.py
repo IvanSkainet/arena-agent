@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import queue
-import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -363,6 +362,8 @@ def test_record_pidfile_guard_and_exact_schema(tmp_path, monkeypatch):
     assert not (tmp_path / "run" / "srv.json").exists()
 
     monkeypatch.setattr(mcp_mod, "_now", lambda: 1234.5)
+    monkeypatch.setattr(mcp_mod.orphans, "_start_marker", lambda pid: f"created:{pid}.5")
+    monkeypatch.setattr(mcp_mod.orphans, "_own_start_marker", lambda: "created:77.25")
     c_live = mcp_mod.McpStdioClient("python", [])
     c_live.proc = SimpleNamespace(pid=5555)  # type: ignore[assignment]
     mgr._record_pidfile("srv", c_live)
@@ -375,95 +376,22 @@ def test_record_pidfile_guard_and_exact_schema(tmp_path, monkeypatch):
         "bridge_pid": os.getpid(),
         "started": 1234.5,
         "command": "python",
+        "process_start": "created:5555.5",
+        "owner_start": "created:77.25",
     }
 
 
-class _FakeNoSuchProcess(Exception):
-    pass
-
-
-class _FakeReapProc:
-    def __init__(self, pid: int, create_t: float, recorders: tuple[list[int], list[tuple[int, float | None]]]):
-        self.pid = pid
-        self._create_t = create_t
-        self._terminated, self._wait_calls = recorders
-
-    def create_time(self) -> float:
-        return self._create_t
-
-    def terminate(self) -> None:
-        self._terminated.append(self.pid)
-
-    def wait(self, timeout=None) -> int:
-        self._wait_calls.append((self.pid, timeout))
-        return 0
-
-
-def _fake_psutil_for_reap():
-    wait_calls: list[tuple[int, float | None]] = []
-    terminated: list[int] = []
-    recorders = (terminated, wait_calls)
-    create_times = {
-        1006: 100_000,
-        1007: 100_000,
-        1008: 186_401,  # |186401 - 100000| = 86401 -> skip
-        1009: 86_401,   # |86401 - 0| = 86401 -> skip (started or 0, NOT or 1!)
-        1010: 186_400,  # |186400 - 100000| = 86400 -> exact boundary -> reap!
-        1011: 100_100,  # |100100 - 100000| = 100 -> reap!
-    }
-    proc_map = {pid: _FakeReapProc(pid, ts, recorders) for pid, ts in create_times.items()}
-
-    def fake_process(pid: int):
-        if pid in (1003, 1004):
-            raise _FakeNoSuchProcess(pid)
-        if pid == 1005:
-            raise RuntimeError("access denied")
-        return proc_map[pid]
-
-    fake_psutil = SimpleNamespace(
-        NoSuchProcess=_FakeNoSuchProcess,
-        Process=fake_process,
-        pid_exists=lambda pid: pid == 7777,
-    )
-    return fake_psutil, terminated, wait_calls
-
-
-def test_reap_orphans_continue_branches_pid_reuse_window_and_fallback_name(tmp_path, monkeypatch):
-    """Cover every continue branch, exact 86400 boundary, and name/started fallbacks in reap_orphans."""
+def test_reap_orphans_hands_the_pid_files_to_the_reaper_and_returns_its_answer(tmp_path, monkeypatch):
+    """The decisions are in arena/mcp_client/orphans.py and are tested in tests/test_mcp_orphans_786.py."""
     mgr = mcp_mod.McpClientManager(config_path=tmp_path / "mcp.json")
     run_dir = mgr._run_dir()
-
-    def write_pf(filename: str, payload: dict) -> Path:
-        pf = run_dir / filename
-        pf.write_text(json.dumps(payload), encoding="utf-8")
-        return pf
-
-    write_pf("01_bad_json.json", {})
-    (run_dir / "01_bad_json.json").write_text("{", encoding="utf-8")
-    write_pf("02_non_int.json", {"pid": "x"})
-    write_pf("03_gone.json", {"name": "gone_real", "pid": 1003, "bridge_pid": 9001, "started": 100})
-    write_pf("gone_real.json", {"pid": 1006, "bridge_pid": os.getpid(), "started": 100_000})
-    write_pf("04_stem_fallback.json", {"name": "", "pid": 1004, "bridge_pid": 9001, "started": 100})
-    write_pf("05_proc_err.json", {"pid": 1005, "bridge_pid": 9001, "started": 100})
-    write_pf("06_own_bridge.json", {"pid": 1006, "bridge_pid": os.getpid(), "started": 100_000})
-    write_pf("07_other_live.json", {"pid": 1007, "bridge_pid": 7777, "started": 100_000})
-    write_pf("08_reuse_over.json", {"pid": 1008, "bridge_pid": 9001, "started": 100_000})
-    write_pf("09_reuse_none_over.json", {"pid": 1009, "bridge_pid": 9001, "started": None})
-    write_pf("10_reuse_edge_ok.json", {"pid": 1010, "bridge_pid": 9001, "started": 100_000})
-    write_pf("11_reuse_close_ok.json", {"pid": 1011, "bridge_pid": 9001, "started": 100_000})
-
-    fake_psutil, terminated, wait_calls = _fake_psutil_for_reap()
-    monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
-
-    res = mgr.reap_orphans()
-    assert res == {"ok": True, "reaped": [1010, 1011], "skipped": [1005, 1008, 1009]}
-    assert terminated == [1010, 1011]
-    assert wait_calls == [(1010, 5), (1011, 5)]
-    assert (run_dir / "03_gone.json").exists()
-    assert not (run_dir / "gone_real.json").exists()
-    assert not (run_dir / "04_stem_fallback.json").exists()
-    assert (run_dir / "06_own_bridge.json").exists()
-    assert (run_dir / "07_other_live.json").exists()
+    for name in ("b.json", "a.json", "not a record.txt"):
+        (run_dir / name).write_text("{}", encoding="utf-8")
+    seen = []
+    answer = {"ok": True, "reaped": [1], "skipped": [2]}
+    monkeypatch.setattr(mcp_mod.orphans, "reap", lambda paths: seen.append(paths) or answer)
+    assert mgr.reap_orphans() is answer
+    assert seen == [[run_dir / "a.json", run_dir / "b.json"]]
 
 
 def test_get_client_forwarding_and_unregistered_message(tmp_path, monkeypatch):
