@@ -389,17 +389,16 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "9d88c140f5a872d76fdb970aa927f54335c7b3e1e2fa9a93892f3f5e64768a8d",
+   "fingerprint": "09e840ef12b232c357df4776449faacf3e5303043a35bb8627546a24f7bab807",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
     "tests/test_mcp_client_output_bounds.py",
-    "tests/test_mcp_client_parity_v4_169_39.py",
-    "tests/test_mcp_orphan_identity_denied.py"
+    "tests/test_mcp_client_parity_v4_169_39.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 325
+   "total": 272
   },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
