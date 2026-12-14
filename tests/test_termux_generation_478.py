@@ -47,15 +47,23 @@ def test_closure_ignores_dependencies_inactive_on_every_target() -> None:
 
 
 def _generation(monkeypatch, tmp_path):
-    main, optional = tmp_path / "main.txt", tmp_path / "optional.txt"
-    rows, extras = [("demo", "1.0", ["a" * 64])], [("extra", "1.0", ["b" * 64])]
+    main, optional, sdk = tmp_path / "main.txt", tmp_path / "optional.txt", tmp_path / "mcp.txt"
+    rows, extras, sdk_rows = [("demo", "1.0", ["a" * 64])], [("extra", "1.0", ["b" * 64])], [("sdk", "1.0", ["c" * 64])]
     monkeypatch.setattr(refresh, "TARGET", main)
     monkeypatch.setattr(refresh, "OPTIONAL_TARGET", optional)
-    monkeypatch.setattr(refresh, "_collect_rows", lambda packages, optional=False: extras if optional else rows)
+    monkeypatch.setattr(refresh, "MCP_TARGET", sdk)
+
+    def collect_rows(packages, optional=False, versions=None):
+        if optional:
+            return extras
+        return sdk_rows if versions else rows
+
+    monkeypatch.setattr(refresh, "_collect_rows", collect_rows)
     monkeypatch.setattr(refresh, "_fetch", lambda url: {"info": {"requires_dist": []}})
     monkeypatch.setattr(refresh.sys, "argv", ["refresh", "--check"])
     main.write_text(refresh.render(rows))
     optional.write_text(refresh.render(extras, header=refresh.OPTIONAL_HEADER))
+    sdk.write_text(refresh.render(sdk_rows, header=refresh.MCP_HEADER))
     return main, optional
 
 
@@ -83,6 +91,28 @@ def test_closure_failure_does_not_write_either_lock(monkeypatch, tmp_path) -> No
     monkeypatch.setattr(refresh, "_fetch", lambda url: {"info": {"requires_dist": ["missing>=1"]}})
     CHECK.assertEqual(refresh.main(), 2)
     CHECK.assertEqual((main.read_bytes(), optional.read_bytes()), before)
+
+
+@pytest.mark.parametrize("unresolved", ["main", "optional", "sdk"])
+def test_a_lock_that_cannot_be_resolved_stops_the_generation_before_anything_is_written(monkeypatch, tmp_path, unresolved) -> None:
+    """One package without an answer from PyPI, in any of the three locks: exit 2, and all three files stay as they were."""
+    main_lock, optional_lock = _generation(monkeypatch, tmp_path)
+    locks = (main_lock, optional_lock, tmp_path / "mcp.txt")
+    before = [lock.read_bytes() for lock in locks]
+    resolved = refresh._collect_rows
+
+    def collect_rows(packages, optional=False, versions=None):
+        asked = "main"
+        if optional:
+            asked = "optional"
+        elif versions:
+            asked = "sdk"
+        return None if asked == unresolved else resolved(packages, optional=optional, versions=versions)
+
+    monkeypatch.setattr(refresh, "_collect_rows", collect_rows)
+    monkeypatch.setattr(refresh.sys, "argv", ["refresh"])
+    CHECK.assertEqual(refresh.main(), 2)
+    CHECK.assertEqual([lock.read_bytes() for lock in locks], before)
 
 
 def test_malformed_json_follows_controlled_collect_failure(monkeypatch, capsys) -> None:
@@ -205,3 +235,95 @@ def test_extra_wheel_hash_still_requires_valid_metadata_platform_and_abi(change)
                       "bdist_wheel", ">=3.10", "b")
     wheel.update(change)
     CHECK.assertEqual(usable_hashes({"urls": [source, wheel]}, VERSIONS), ["a" * 64])
+
+
+def _extra_fetch(url):
+    if "/client/" in url:
+        return {"info": {"requires_dist": ["tool[crypto]>=1"]}}
+    if "/tool/" in url:
+        return {"info": {
+            "requires_dist": ['lib>=3; extra == "crypto"', 'other; extra == "dev"'],
+            "provides_extra": ["crypto", "dev"],
+        }}
+    raise AssertionError(url)
+
+
+def test_extra_dependencies_are_checked_against_the_selected_lock() -> None:
+    rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
+    validate_closure(rows, _extra_fetch, VERSIONS, installed=[("lib", "3.1", [])])
+
+
+def test_missing_dependency_of_a_requested_extra_fails_closed() -> None:
+    rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
+    with pytest.raises(RuntimeError, match="does not satisfy"):
+        validate_closure(rows, _extra_fetch, VERSIONS)
+
+
+def test_a_requested_extra_the_selected_release_does_not_provide_fails_closed() -> None:
+    def fetch(url):
+        if "/client/" in url:
+            return {"info": {"requires_dist": ["tool[crytpo]>=1"]}}
+        return _extra_fetch(url)
+
+    rows = [("client", "1.0", ["a" * 64]), ("tool", "1.0", ["a" * 64])]
+    with pytest.raises(RuntimeError, match="does not provide extra: crytpo"):
+        validate_closure(rows, fetch, VERSIONS, installed=[("lib", "3.1", [])])
+
+
+def test_pinned_package_resolves_to_the_pinned_release_only(monkeypatch) -> None:
+    requested = []
+
+    def fetch(url):
+        requested.append(url)
+        return {"urls": [_artifact("mcp-2.3.0.tar.gz", "sdist", ">=3.10", "c")]}
+
+    monkeypatch.setattr(refresh, "_fetch", fetch)
+    assert refresh.collect("mcp") == ("2.3.0", ["c" * 64])
+    assert requested == ["https://pypi.org/pypi/mcp/2.3.0/json"]
+
+
+def test_check_fails_when_the_sdk_lock_is_stale_and_writes_nothing(monkeypatch, tmp_path) -> None:
+    """The third lock is checked like the other two."""
+    _generation(monkeypatch, tmp_path)
+    sdk = tmp_path / "mcp.txt"
+    sdk.write_text(sdk.read_text() + "unverified\n")
+    before = sdk.read_bytes()
+    assert refresh.main() == 1
+    assert sdk.read_bytes() == before
+
+
+def test_a_run_without_check_writes_the_sdk_lock_with_its_own_header(monkeypatch, tmp_path) -> None:
+    """Regeneration produces all three files, and the SDK file says what it is."""
+    _generation(monkeypatch, tmp_path)
+    monkeypatch.setattr(refresh, "ROOT", tmp_path)
+    monkeypatch.setattr(refresh.sys, "argv", ["refresh"])
+    (tmp_path / "mcp.txt").unlink()
+    assert refresh.main() == 0
+    assert "sdk==1.0" in (tmp_path / "mcp.txt").read_text()
+    assert "The MCP SDK and what it needs" in (tmp_path / "mcp.txt").read_text()
+
+
+def test_the_sdk_lock_is_selected_for_python_311_and_newer(monkeypatch) -> None:
+    """#790 put the floor on the SDK matrix: both selectors take 3.11, each still names its own."""
+    release = {"urls": [_artifact("demo-2.0.tar.gz", "sdist", ">=3.11", "d")]}
+    project = {"releases": {"2.0": [{"yanked": False}]}}
+    monkeypatch.setattr(refresh, "_fetch", lambda url: release if url.endswith("/2.0/json") else project)
+    assert refresh.collect("demo", refresh.MCP_PYTHON_VERSIONS) == ("2.0", ["d" * 64])
+    assert refresh.collect("demo") == ("2.0", ["d" * 64])
+
+    too_new = {"urls": [_artifact("demo-3.0.tar.gz", "sdist", ">=3.12", "e")]}
+    only_new = {"releases": {"3.0": [{"yanked": False}]}}
+    monkeypatch.setattr(refresh, "_fetch", lambda url: too_new if url.endswith("/3.0/json") else only_new)
+    with pytest.raises(RuntimeError, match="3.11, 3.12"):
+        refresh.collect("demo", refresh.MCP_PYTHON_VERSIONS)
+    with pytest.raises(RuntimeError, match="3.11, 3.12"):
+        refresh.collect("demo")
+    # The two matrices are the same today, so only a matrix of the caller's shows that it is the one used.
+    assert refresh.collect("demo", ("3.12", "3.13")) == ("3.0", ["e" * 64])
+
+
+def test_the_sdk_packages_are_not_in_the_mandatory_lists() -> None:
+    """The main lock stays what every phone can install: nothing of the SDK, nothing listed twice."""
+    mandatory = {name.replace("_", "-") for name in (*refresh.DIRECT, *refresh.TRANSITIVE)}
+    assert not mandatory & set(refresh.MCP)
+    assert "3.10" not in refresh.MCP_PYTHON_VERSIONS

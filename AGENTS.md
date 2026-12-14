@@ -243,6 +243,18 @@ once; none is guesswork.
   The ratchet fails closed by design: it refuses to report success from a
   missing or broken pyrefly rather than passing silently. Treat that as
   "fix the install", not "this can only be checked in CI".
+- The Pyright ratchet (`python scripts/pyright_ratchet.py`) needs Pyright,
+  which comes from npm, not from pip: `npm ci --no-audit --no-fund
+  --ignore-scripts` in the repository root installs the pinned version into
+  `node_modules/.bin`. When that directory has no Pyright, one found on
+  `PATH` is used; it may be another version than the pinned one, and the
+  ratchet prints the version it measured with. Exit 2 means "not measured",
+  whatever the reason: no Pyright at all, a crash, a timeout, a report or
+  a baseline that cannot be read. Preflight is red then.
+  Until #409 it printed `SKIP` and exited 0, and CI never ran Pyright.
+  Pyright reads the packages of the interpreter that runs the script; the
+  baseline is written with the packages of `requirements-ci.txt`. With
+  fewer packages installed it reports unresolved imports that CI does not.
 - Never use `pytest.importorskip` for a dependency a gate relies on. If the
   package is absent the check silently vanishes, and CI reports success while
   verifying nothing. Pin the dependency in the right `requirements-*.in` and
@@ -402,6 +414,7 @@ ruff check .                            # must print "All checks passed!"
 python scripts/lint_ratchet.py --fail-on-any     # must print LINT DEBT ZERO
 python scripts/quality_ratchet.py --fail-on-any  # must print QUALITY DEBT ZERO
 python scripts/js_lint_ratchet.py       # only if you touched .js
+python scripts/pyright_ratchet.py       # after npm ci; exit 2: not measured
 ```
 
 Scope as of v4.157.0: **ruff covers the whole tree** (`TARGETS = (".",)`),
@@ -456,7 +469,7 @@ count at zero.
   header, then ALWAYS verify: `python scripts/check_ci_lock.py` (uv
   0.12.1 has dropped marker-guarded pins on cold caches) followed by a
   real `pip install --require-hashes -r requirements-ci.txt` in a
-  fresh venv on the OLDEST supported Python (3.10). No unpinned
+  fresh venv on the OLDEST supported Python (3.11). No unpinned
   `pip install` in workflows (Scorecard gate).
 - **No system-Python installs** on any machine that runs the bridge —
   isolated venvs only. Bridge connectivity: record ALL transports

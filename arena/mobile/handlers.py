@@ -34,6 +34,7 @@ from arena.mobile import (
     shell as _shell,
     ui as _ui,
 )
+from arena.mobile_shell_timeout import DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT, valid_shell_timeout
 
 # apk_install and wireless are used indirectly via handlers_devops.
 
@@ -100,6 +101,18 @@ class MobileHandlers:
     transport_status: Callable[..., Any]
     transport_tcp_enable: Callable[..., Any]
     transport_tcp_disable: Callable[..., Any]
+
+
+async def _handle_shell(request, ctx, run, read_json):
+    serial = request.match_info.get("serial", "")
+    body = await read_json(request)
+    cmd = body.get("command", "")
+    timeout = body.get("timeout", DEFAULT_SHELL_TIMEOUT)
+    if not valid_shell_timeout(timeout):
+        return err_json(ctx, f"timeout must be an integer from 1 to {MAX_SHELL_TIMEOUT} seconds", status=400)
+    res = await run(_shell.restricted_shell, serial, cmd, timeout=timeout)
+    ctx.audit({"type": "mobile.shell", "serial": serial, "cmd_head": cmd.split()[:1], "ok": res.get("ok")})
+    return ctx.cors_json_response(res)
 
 
 def make_mobile_handlers(ctx) -> MobileHandlers:
@@ -240,12 +253,7 @@ def make_mobile_handlers(ctx) -> MobileHandlers:
 
     @authed(ctx)
     async def handle_shell(request: web.Request) -> web.Response:
-        serial = request.match_info.get("serial", "")
-        body = await _read_json(request)
-        cmd = body.get("command", "")
-        res = await _run(_shell.restricted_shell, serial, cmd)
-        ctx.audit({"type": "mobile.shell", "serial": serial, "cmd_head": cmd.split()[:1], "ok": res.get("ok")})
-        return _cors(res)
+        return await _handle_shell(request, ctx, _run, _read_json)
 
     @authed(ctx)
     async def handle_ui_dump(request: web.Request) -> web.Response:

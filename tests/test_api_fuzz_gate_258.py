@@ -41,9 +41,9 @@ import yaml
 
 from tests._git_budget import git_timeout
 
-try:  # 3.11+ ships it; the 3.10 matrix cell installs tomli instead
+try:  # 3.11+ ships it; pre-3.11 interpreters install tomli instead
     import tomllib
-except ModuleNotFoundError:  # pragma: no cover - only on Python 3.10
+except ModuleNotFoundError:  # pragma: no cover - only before Python 3.11
     import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

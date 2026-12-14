@@ -78,19 +78,19 @@ def test_mutmut_is_still_on_2_x() -> None:
 
 
 def test_websockets_is_still_on_16_x() -> None:
-    """17.0 requires Python >= 3.11; the package promises 3.10."""
+    """17.0 requires Python >= 3.11; the bump stays its own change."""
     text = (REPO_ROOT / "requirements-ci.in").read_text(encoding="utf-8")
     match = re.search(r"^websockets==(?P<v>[^\s;#]+)", text, re.M)
     assert match
     assert int(match.group("v").split(".")[0]) < 17
 
 
-def test_package_still_promises_python_310() -> None:
-    """If this floor ever rises, the websockets hold can be reconsidered."""
+def test_package_promises_python_311() -> None:
+    """The floor #790 raised from 3.10; keep this tripwire in step with it."""
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'requires-python = ">=3.10"' in pyproject, (
-        "requires-python changed — revisit the websockets hold in "
-        "scripts/held_back_deps_ratchet.py rather than leaving it stale"
+    assert 'requires-python = ">=3.11"' in pyproject, (
+        "requires-python changed — update this tripwire and the websockets "
+        "hold rationale in scripts/held_back_deps_ratchet.py together"
     )
 
 

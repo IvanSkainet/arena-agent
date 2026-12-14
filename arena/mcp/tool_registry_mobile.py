@@ -18,6 +18,8 @@ Risk-tiering rationale for policy.py:
 """
 from __future__ import annotations
 
+from arena.mobile_shell_timeout import DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT
+
 
 def _serial_prop() -> dict:
     return {"type": "string", "description": "ADB serial (e.g. '2200ad3b' or '192.168.1.10:5555')"}
@@ -119,7 +121,8 @@ MOBILE_MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "serial": _serial_prop(),
          "cmd": {"type": "string"},
-         "timeout": {"type": "integer", "default": 30}},
+         "timeout": {"type": "integer", "minimum": 1, "maximum": MAX_SHELL_TIMEOUT, "default": DEFAULT_SHELL_TIMEOUT,
+                     "description": "ADB command timeout in seconds."}},
          "required": ["serial", "cmd"], "additionalProperties": False}},
     # IME
     {"name": "mobile.ime_status",

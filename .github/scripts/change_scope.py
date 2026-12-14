@@ -60,13 +60,13 @@ def changed_paths(base: str, head: str, *, repo: Path) -> list[str]:
     return [_normalize(line) for line in result.stdout.splitlines() if _normalize(line)]
 
 
-# The plan allows five macOS jobs at a time for the whole account, and the
-# full matrix is five macOS jobs. Two runs at once already queue, and GitHub
+# The plan allows five macOS jobs at a time for the whole account; the
+# full matrix is now four macOS jobs. Two runs at once already queue, and GitHub
 # cancels the jobs at the back of the queue ("not acquired", #565). A pull
 # request therefore runs the oldest and the newest Python on macOS; master
-# runs all five, so a failure on a version in between is found on the merge
+# runs all four, so a failure on a version in between is found on the merge
 # commit, not never.
-MACOS_ALL = ("3.10", "3.11", "3.12", "3.13", "3.14")
+MACOS_ALL = ("3.11", "3.12", "3.13", "3.14")
 MACOS_PULL_REQUEST = (MACOS_ALL[0], MACOS_ALL[-1])
 
 

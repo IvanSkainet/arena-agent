@@ -352,12 +352,12 @@ def test_tar_member_cap_fires_before_exhausting_the_archive(tmp_path):
 
 def test_tar_resolve_check_is_load_bearing_on_the_supported_floor(
         tmp_path, monkeypatch):
-    """resolve() is the only guard on 3.10/3.11, so test it there.
+    """resolve() is the only guard on 3.11, so test it there.
 
     Sabotage kept passing with the check disabled, and the honest reason
     is that on 3.12+ ``filter="data"`` catches this case first. That
     makes resolve() redundant on a modern interpreter -- but not on the
-    floor this project declares (``requires-python = ">=3.10"``), where
+    floor this project declares (``requires-python = ">=3.11"``), where
     the filter argument does not exist.
 
     So the coverage has to name the condition. Emulating the floor by
@@ -368,9 +368,9 @@ def test_tar_resolve_check_is_load_bearing_on_the_supported_floor(
 
     Without this, the check has no test that fails when it is deleted,
     and the next person to tidy it up would be removing the only
-    protection four of the five supported interpreters have.
+    protection the supported pre-3.12 interpreters have.
     """
-    # Emulate the 3.10/3.11 floor: extract without PEP 706 filtering, so
+    # Emulate the pre-3.12 floor: extract without PEP 706 filtering, so
     # resolve() is the only guard left standing.
     def _unfiltered(tf, member, dest):
         tf.extract(member, dest)
@@ -409,7 +409,7 @@ def test_pep706_filter_is_requested_where_available():
         "PEP 706 filtering is no longer requested"
     )
     assert "sys.version_info >= (3, 12)" in source, (
-        "the version guard is gone; filter= does not exist on the 3.10 floor"
+        "the version guard is gone; filter= does not exist on the 3.11 floor"
     )
     if _sys.version_info >= (3, 12):
         assert "extract(member, dest, filter=" in source

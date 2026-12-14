@@ -88,7 +88,7 @@ class GatewayHandlerContext:
     record_request: Callable[..., None]
     cors_json_response: Callable[..., web.Response]
     executor: Executor
-    handle_rpc: Callable[[dict[str, Any]], dict[str, Any] | None]
+    handle_rpc: Callable[..., dict[str, Any] | None]
     subprocess_kwargs: Callable[[], dict[str, Any]]
 
 

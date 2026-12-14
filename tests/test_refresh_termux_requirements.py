@@ -1,4 +1,4 @@
-"""The generated Termux lock must remain installable at Python 3.10+."""
+"""The generated Termux lock must remain installable at Python 3.11+."""
 from __future__ import annotations
 
 from typing import Any
@@ -34,7 +34,7 @@ def test_candidate_order_excludes_prereleases() -> None:
 
 
 @pytest.mark.parametrize("case", [
-    ("7.2.1", ">=3.11", "a", False),
+    ("7.2.1", ">=3.12", "a", False),
     ("7.3.0", ">=3.10,<3.14", "d", False),
     ("7.3.1", ">=>3.10", "b", False),
     ("7.3.2", ">=3.10", "e", True),
@@ -125,7 +125,7 @@ def test_yanked_artifacts_are_never_included_in_hashes(monkeypatch) -> None:
     assert refresh.collect("multidict") == ("7.2.1", ["f" * 64])  # nosec B101 -- pytest assertion
 
 
-@pytest.mark.parametrize("artifact_python", [">=3.11", ">=3.10,<3.14", ">=>3.10"])
+@pytest.mark.parametrize("artifact_python", [">=3.12", ">=3.10,<3.14", ">=>3.10"])
 def test_rejects_incompatible_artifact_even_when_release_metadata_allows_it(
     monkeypatch, artifact_python: str,
 ) -> None:
@@ -141,7 +141,7 @@ def test_rejects_incompatible_artifact_even_when_release_metadata_allows_it(
 
 def test_hashes_retain_artifacts_compatible_with_part_of_the_matrix() -> None:
     detail = _detail("7.2.0", ">=3.10", "a" * 64)
-    incompatible = dict(detail["urls"][0], requires_python=">=3.11",
+    incompatible = dict(detail["urls"][0], requires_python=">=3.12",
                         digests={"sha256": "b" * 64})
     detail["urls"].append(incompatible)
     _CHECK.assertEqual(refresh._usable_hashes(detail), ["a" * 64, "b" * 64])
