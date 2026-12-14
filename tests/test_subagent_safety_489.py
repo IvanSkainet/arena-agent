@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests._process_marks import sleeping_pair_source, still_the_marked_process
+
 
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
@@ -52,11 +54,7 @@ def test_subagent_timeout_finishes_metadata_and_reaps_command_tree(cli, tmp_path
     monkeypatch.setattr(cli, "ROOT", tmp_path)
     marker = tmp_path / "pids.json"
     script = tmp_path / "child.py"
-    script.write_text(
-        "import subprocess,sys,os,json,time,psutil\nfrom pathlib import Path\n"
-        "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\n"
-        f"Path({str(marker)!r}).write_text(json.dumps([[pid,psutil.Process(pid).create_time()] for pid in [os.getpid(),child.pid]]))\n"
-        "time.sleep(60)\n")
+    script.write_text(sleeping_pair_source(marker))
     argv = [sys.executable, str(script)]
     command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
     try:
@@ -150,16 +148,26 @@ def _owned_processes(pids):
     import psutil
 
     processes = []
-    for pid, created in pids:
+    for pid, mark in pids:
+        if not still_the_marked_process(pid, mark):
+            continue
         try:
             process = psutil.Process(pid)
-            if process.create_time() != created:
-                continue
-            processes.extend(process.children(recursive=True))
+            processes.extend(_descendants(process))
             processes.append(process)
         except psutil.NoSuchProcess:
             continue
     return processes
+
+
+def _descendants(process):
+    import psutil
+
+    try:
+        return process.children(recursive=True)
+    except psutil.AccessDenied:
+        # Android: children() compares start times and may not read the boot time. The marker file names the child.
+        return []
 
 
 def _kill_and_wait(processes):
@@ -239,17 +247,22 @@ def test_normal_command_exit_124_is_failure_not_timeout(cli, tmp_path, monkeypat
 
 
 def test_cleanup_does_not_adopt_a_recycled_pid(monkeypatch):
+    import os
+
     import psutil
 
-    class ReusedProcess:
-        def create_time(self):
-            return 222.0
+    from arena.process_identity import start_marker
 
-        def children(self, recursive):
-            raise AssertionError("must not adopt children of an unrelated process")
+    def adopt(_pid):
+        raise AssertionError("must not adopt an unrelated process or its children")
 
-    monkeypatch.setattr(psutil, "Process", lambda _pid: ReusedProcess())
-    assert _owned_processes([(12345, 111.0)]) == []
+    monkeypatch.setattr(psutil, "Process", adopt)
+    mine = start_marker(os.getpid())
+    assert isinstance(mine, str)
+    kind, _, value = mine.rpartition(":")
+    another = f"{kind}:{float(value) + 1000}" if kind == "created" else f"{kind}:{int(value) + 1000}"
+    assert _owned_processes([(os.getpid(), another)]) == []
+    assert _owned_processes([(os.getpid(), None)]) == []
 
 
 @pytest.mark.parametrize("transient", [PermissionError, FileNotFoundError])
