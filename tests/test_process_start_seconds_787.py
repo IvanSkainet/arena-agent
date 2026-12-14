@@ -110,8 +110,8 @@ def test_without_a_process_table_the_seconds_are_the_start_time_psutil_gives(psu
 def test_a_child_started_now_has_start_seconds_near_now():
     before = time.time()
     argv = [sys.executable, "-c", "import sys; sys.stdin.read()"]
-    # nosemgrep: dangerous-subprocess-use-audit
-    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603
+    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
+    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603 -- argv is built in this test
         started = start_seconds(child.pid)
         child.stdin.close()
     assert isinstance(started, float), started

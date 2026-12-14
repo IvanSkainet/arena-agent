@@ -74,8 +74,10 @@
     cannot be inspected is not a process that is gone. A record whose server
     could not be stopped is kept for the next pass (it was removed). A
     record that names no bridge is removed and its server is not stopped (it
-    was stopped). The decisions moved from `arena/mcp_client/client.py` to
-    `arena/mcp_client/orphans.py`.
+    was stopped). Stopping a server needs psutil: where it is not installed
+    an orphan is reported as skipped and its record is kept (the pass used
+    to fail on the import). The decisions moved from
+    `arena/mcp_client/client.py` to `arena/mcp_client/orphans.py`.
 
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 

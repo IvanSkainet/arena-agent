@@ -584,8 +584,8 @@ class _Client:
 @pytest.fixture(name="server")
 def _server():
     argv = [sys.executable, "-c", "import sys; sys.stdin.read()"]
-    # nosemgrep: dangerous-subprocess-use-audit
-    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603
+    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
+    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603 -- argv is built in this test
         yield child
         if child.poll() is None:
             child.kill()
@@ -664,7 +664,7 @@ def test_a_real_unmarked_server_recorded_a_week_ago_is_left(tmp_path, server):
 
 def _ended_process_number():
     argv = [sys.executable, "-c", "pass"]
-    # nosemgrep: dangerous-subprocess-use-audit
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as child:  # nosec B603
+    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as child:  # nosec B603 -- argv is built in this test
         child.wait(timeout=30)
     return child.pid
