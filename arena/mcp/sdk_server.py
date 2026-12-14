@@ -107,19 +107,24 @@ def _is_selection_refusal(body: bytes) -> bool:
     return str(error.get("message", "")).startswith(catalogue.PARAM + ":")
 
 
+def _is_json_start(message: dict) -> bool:
+    ctype = next((v for k, v in message.get("headers", []) if k.lower() == b"content-type"), b"")
+    return b"application/json" in ctype
+
+
 def _selection_refusal_as_400(app: Any) -> Any:
     # The SDK answers a refused selection with 400 on its versioned branch but with 200 on its legacy JSON branch.
-    # Only a JSON answer is buffered, so a streamed answer keeps streaming.
+    # A JSON answer is held until its body is complete and then sent with the status it earns; a streamed answer
+    # is passed through as it comes.
     async def wrapped(scope: dict, receive: Any, send: Any) -> None:
         held: dict[str, Any] = {"start": None, "body": bytearray()}
 
         async def intercept(message: dict) -> None:
             if message["type"] == "http.response.start":
-                ctype = next((v for k, v in message.get("headers", []) if k.lower() == b"content-type"), b"")
-                if message["status"] == 200 and b"application/json" in ctype:
+                if _is_json_start(message):
                     held["start"] = message
-                    return
-                await send(message)
+                else:
+                    await send(message)
                 return
             if held["start"] is None:
                 await send(message)
@@ -129,8 +134,7 @@ def _selection_refusal_as_400(app: Any) -> Any:
                 return
             body = bytes(held["body"])
             start = held["start"]
-            held["start"] = None
-            await send({**start, "status": 400 if _is_selection_refusal(body) else 200})
+            await send({**start, "status": 400 if _is_selection_refusal(body) else start["status"]})
             await send({"type": "http.response.body", "body": body, "more_body": False})
 
         await app(scope, receive, intercept)

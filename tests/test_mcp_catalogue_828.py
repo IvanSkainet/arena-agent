@@ -164,3 +164,117 @@ def test_legacy_client_with_core_still_gets_its_tools_with_200() -> None:
     status, answer = asyncio.run(go())
     assert status == 200
     assert _names(answer) == ["exec.exec", "fs.read", "desktop.screenshot", "browser.search"]
+
+
+# ---- the selection refusal on the SDK's legacy branch (sdk_server) -------------------------------------------
+
+def _refusal(message: str = "tools: no such set, group or tool: nope.x") -> bytes:
+    return json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": message}}).encode()
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (_refusal(), True),
+        (_refusal("tools: empty selection"), True),
+        (_refusal("other: no such set"), False),
+        (json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": -32601, "message": "tools: x"}}).encode(), False),
+        (json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}).encode(), False),
+        (json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602}}).encode(), False),
+        (json.dumps(["not", "an", "object"]).encode(), False),
+        (b"not json at all", False),
+    ],
+)
+def test_only_a_selection_refusal_is_recognised(body: bytes, expected: bool) -> None:
+    from arena.mcp import sdk_server
+
+    assert sdk_server._is_selection_refusal(body) is expected
+
+
+class _Sent:
+    """Records what the wrapped app sends, and feeds the wrapper messages as an SDK would."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+
+    async def __call__(self, message: dict) -> None:
+        self.messages.append(message)
+
+
+def _run_wrapped(chunks: list[dict]) -> list[dict]:
+    from arena.mcp import sdk_server
+
+    async def fake_app(scope: dict, receive: Any, send: Any) -> None:
+        for chunk in chunks:
+            await send(chunk)
+
+    sent = _Sent()
+    asyncio.run(sdk_server._selection_refusal_as_400(fake_app)({}, None, sent))
+    return sent.messages
+
+
+JSON_HEADERS = [(b"content-type", b"application/json")]
+
+
+def test_a_legacy_refusal_is_sent_as_400_with_its_body_intact() -> None:
+    body = _refusal()
+    out = _run_wrapped([
+        {"type": "http.response.start", "status": 200, "headers": JSON_HEADERS},
+        {"type": "http.response.body", "body": body, "more_body": False},
+    ])
+    assert out == [
+        {"type": "http.response.start", "status": 400, "headers": JSON_HEADERS},
+        {"type": "http.response.body", "body": body, "more_body": False},
+    ]
+
+
+def test_a_refusal_split_over_several_chunks_is_still_one_400() -> None:
+    body = _refusal()
+    out = _run_wrapped([
+        {"type": "http.response.start", "status": 200, "headers": JSON_HEADERS},
+        {"type": "http.response.body", "body": body[:10], "more_body": True},
+        {"type": "http.response.body", "body": body[10:], "more_body": False},
+    ])
+    assert out[0] == {"type": "http.response.start", "status": 400, "headers": JSON_HEADERS}
+    assert out[1] == {"type": "http.response.body", "body": body, "more_body": False}
+    assert len(out) == 2
+
+
+def test_an_ordinary_json_answer_keeps_its_status_and_body() -> None:
+    body = b'{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}'
+    out = _run_wrapped([
+        {"type": "http.response.start", "status": 202, "headers": JSON_HEADERS},
+        {"type": "http.response.body", "body": body[:5], "more_body": True},
+        {"type": "http.response.body", "body": body[5:], "more_body": False},
+    ])
+    assert out[0]["status"] == 202
+    assert b"".join(m["body"] for m in out[1:]) == body
+
+
+def test_a_stream_is_forwarded_chunk_by_chunk_and_not_held() -> None:
+    sse_headers = [(b"content-type", b"text/event-stream")]
+    from arena.mcp import sdk_server
+
+    seen_before_second_chunk: list[str] = []
+    sent = _Sent()
+
+    async def fake_app(scope: dict, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": sse_headers})
+        await send({"type": "http.response.body", "body": b"data: one\n\n", "more_body": True})
+        seen_before_second_chunk.extend(m["type"] for m in sent.messages)
+        await send({"type": "http.response.body", "body": b"data: two\n\n", "more_body": False})
+
+    asyncio.run(sdk_server._selection_refusal_as_400(fake_app)({}, None, sent))
+    assert seen_before_second_chunk == ["http.response.start", "http.response.body"]
+    assert [m.get("status") for m in sent.messages if "status" in m] == [200]
+
+
+def test_an_empty_closing_body_message_without_a_body_key_changes_nothing() -> None:
+    body = _refusal()
+    out = _run_wrapped([
+        {"type": "http.response.start", "status": 200, "headers": JSON_HEADERS},
+        {"type": "http.response.body", "body": body, "more_body": True},
+        {"type": "http.response.body", "more_body": False},
+    ])
+    assert out[0]["status"] == 400
+    assert out[1]["body"] == body
