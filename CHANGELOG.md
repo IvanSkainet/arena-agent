@@ -51,6 +51,19 @@
     through psutil: where it is not installed nothing is swept, as before,
     and nothing is logged about it.
 
+### Android: three tests of process cleanup run where psutil may not tell a start time (#771)
+
+- With psutil present on Android (Termux ships it as `python-psutil`), three
+    tests failed before they tested anything: the script each of them starts
+    wrote down `psutil.Process(pid).create_time()`, which Android refuses.
+    They mark their processes through `arena/process_identity.py` now, and on
+    a phone (Android 17) they pass: a subagent that times out has its command
+    tree removed, with and without `--wait`, and a desktop command that times
+    out is removed with its descendant. No code of the bridge changes.
+- The header of `scripts/requirements-termux-optional.txt` said that psutil
+    cannot exist on Android. That is true of pip; the header says so, and
+    names the Termux package.
+
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
 - `auto_cert` made the bridge's self-signed certificate with a 2048-bit
