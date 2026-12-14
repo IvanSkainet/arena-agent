@@ -181,23 +181,24 @@ def _report(pid: int, verdict: _Verdict) -> None:
     if (pid, verdict) in _reported:
         return
     _reported.add((pid, verdict))
-    # The number comes from a file anyone who can write the run directory may have written. It was checked to be
-    # an int when the record was read; int() here says so where the line is written, and the reason is one of ours.
-    _log.info("MCP server pid %d is left alone: %s", int(pid), _LEFT_RUNNING[verdict])
+    _log.info("MCP server pid %d is left alone: %s", pid, _LEFT_RUNNING[verdict])
 
 
 def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:
     record = _read(path)
     if record is None:
         return None
+    # The record is a file that anyone who can write the run directory may have written. _read kept it only
+    # because both numbers are ints; int() says so here, before the number reaches a signal or a line of the log.
+    pid = int(record["pid"])
     verdict = _verdict(record)
     if verdict is _Verdict.ORPHAN:
-        verdict = _stop(record["pid"], psutil)
+        verdict = _stop(pid, psutil)
     if verdict in _RECORD_IS_SPENT:
         _remove(path)
     if verdict in _LEFT_RUNNING:
-        _report(record["pid"], verdict)
-    return record["pid"], verdict
+        _report(pid, verdict)
+    return pid, verdict
 
 
 def reap(paths: list[Path]) -> dict[str, Any]:
