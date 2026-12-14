@@ -242,11 +242,18 @@ TARGETS: dict[str, tuple[str, ...]] = {
         "tests/test_mcp_client_output_bounds.py",
         "tests/test_mcp_client_parity_v4_169_39.py",
         "tests/test_gate_survivors_630_mcp_client.py",
+        "tests/test_mcp_orphans_records_786.py",
     ),
     # #787: whether a process number still belongs to the process that was recorded.
     "arena/process_identity.py": (
         "tests/test_process_identity_787.py",
         "tests/test_process_start_order_787.py",
+        "tests/test_process_start_seconds_787.py",
+    ),
+    # #786: which recorded MCP servers were left by a bridge that is gone.
+    "arena/mcp_client/orphans.py": (
+        "tests/test_mcp_orphans_786.py",
+        "tests/test_mcp_orphans_records_786.py",
     ),
     "arena/memory/recall_relevance.py": (
         "tests/test_memory_recall_relevance.py",

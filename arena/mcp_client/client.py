@@ -36,6 +36,7 @@ from typing import Any
 
 from arena.home import agent_home
 from arena.jsonshape import loads_object
+from arena.mcp_client import orphans
 
 # Commands the client is allowed to spawn. Mirrors the marketplace `test`
 # allowlist so a tampered mcp.json cannot run an arbitrary binary. Full paths
@@ -353,7 +354,10 @@ class McpClientManager:
                 "started": _now(),
                 "command": client.command,
             }
-            self._pidfile(name).write_text(json.dumps(rec), encoding="utf-8")
+            rec.update(orphans.identity_fields(pid))
+            path = self._pidfile(name)
+            orphans.keep_earlier_record(path)
+            path.write_text(json.dumps(rec), encoding="utf-8")
         except Exception:
             pass  # tracking is best-effort; never block a tool call
 
@@ -364,74 +368,11 @@ class McpClientManager:
             pass
 
     def reap_orphans(self) -> dict[str, Any]:
-        """Terminate stdio MCP servers spawned by a now-dead bridge.
-
-        Safe to call at startup and before spawning. For each pidfile we only
-        act when the recorded ``bridge_pid`` is no longer alive (the owner is
-        gone) and the child's creation time is consistent with the recorded
-        spawn (guards against PID reuse). Servers owned by another live bridge
-        instance, or by this process, are left untouched.
-        """
-        import psutil  # type: ignore
-
-        reaped: list[int] = []
-        skipped: list[int] = []
-        me = os.getpid()
-        for pf in self._pid_files():
-            try:
-                rec = json.loads(pf.read_text(encoding="utf-8"))
-            except Exception:
-                try:
-                    pf.unlink()
-                except Exception:
-                    pass
-                continue
-            child_pid = rec.get("pid")
-            bridge_pid = rec.get("bridge_pid")
-            started = rec.get("started") or 0
-            name = rec.get("name") or pf.stem
-            if not isinstance(child_pid, int):
-                try:
-                    pf.unlink()
-                except Exception:
-                    pass
-                continue
-            try:
-                proc = psutil.Process(child_pid)
-            except psutil.NoSuchProcess:
-                self._clear_pidfile(name)  # child already gone -> stale marker
-                continue
-            except Exception:
-                skipped.append(child_pid)
-                continue
-            # Leave servers owned by a still-running bridge (ours or another).
-            if bridge_pid == me:
-                continue
-            try:
-                if psutil.pid_exists(int(bridge_pid)):
-                    continue  # another live bridge owns this server
-            except Exception:
-                pass
-            # PID-reuse guard: only reap if the live proc was created around
-            # the recorded spawn time (within a generous window).
-            try:
-                if abs(proc.create_time() - float(started)) > 86400:
-                    skipped.append(child_pid)
-                    self._clear_pidfile(name)
-                    continue
-            except Exception:
-                pass
-            try:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except Exception:
-                    proc.kill()
-                reaped.append(child_pid)
-            except Exception:
-                skipped.append(child_pid)
-            self._clear_pidfile(name)
-        return {"ok": True, "reaped": reaped, "skipped": skipped}
+        """Stop the stdio MCP servers that a bridge which is gone left behind."""
+        # Called at startup and before a server is started. A server whose bridge
+        # runs, here or in another instance, is left; so is one whose record
+        # cannot be matched with a process (see arena/mcp_client/orphans.py).
+        return orphans.reap(self._pid_files())
 
     def _load_config(self) -> dict[str, Any]:
         if self.config_path.exists():
@@ -491,17 +432,14 @@ class McpClientManager:
 
     def stop_all(self) -> None:
         with self._lock:
-            clients = list(self._clients.values())
+            clients = dict(self._clients)
             self._clients.clear()
-        for c in clients:
-            c.stop()
-        # v4.148.0: clear our own pidfiles on a clean shutdown so the next
-        # bridge start does not mistake freshly-reaped servers for orphans.
-        for pf in self._pid_files():
-            try:
-                pf.unlink()
-            except Exception:
-                pass
+        # Only the records of the servers stopped here go. A record that the
+        # reaper left, or that another bridge wrote, names a server that may
+        # still run, and the next pass has to find it.
+        for name, client in clients.items():
+            client.stop()
+            self._clear_pidfile(name)
 
 
 # Process-wide manager (the bridge is a single long-running process).

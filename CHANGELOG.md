@@ -51,6 +51,53 @@
     through psutil: where it is not installed nothing is swept, as before,
     and nothing is logged about it.
 
+### MCP: the reaper stops a server only when its bridge is known to be gone (#786, #787)
+
+- The reaper of stdio MCP servers left by an earlier bridge asked psutil
+    whether the number of the bridge exists and when the server was created,
+    and went on to terminate the server when either question failed. A
+    bridge number that another process had taken counted as a live bridge,
+    and the orphan stayed. A refused start time skipped the check against a
+    reused server number, and Android refuses every start time. A pid file
+    now also holds the start marker of the server (`process_start`) and of
+    the bridge (`owner_start`), read by `arena/process_identity.py`. A
+    server is stopped when the bridge that wrote the record is gone by its
+    marker and the number still belongs to the recorded server by its own.
+- A record of 4.172.0 or earlier has no markers and is judged by what it
+    has. Its bridge counts as the owner only if the process under that
+    number started no later than the server. Its server is the recorded one
+    if it started within a day of the recorded seconds, as before;
+    `start_seconds` builds those seconds from the start tick and the boot
+    clock on Linux and Android, so the check is made on Android too. 4.172.0
+    reads the records this version writes: it does not look at the two new
+    fields.
+- A server is left running, reported as skipped, and its record kept
+    whenever one of these questions cannot be answered: a process that
+    cannot be inspected is not a process that is gone. A record whose server
+    could not be stopped is kept for the next pass (it was removed). A
+    record that names no bridge is removed and its server is not stopped (it
+    was stopped). Stopping a server needs psutil: where it is not installed
+    an orphan is reported as skipped and its record is kept (the pass used
+    to fail on the import). The decisions moved from
+    `arena/mcp_client/client.py` to `arena/mcp_client/orphans.py`.
+- A record that the reaper kept is not lost afterwards. Starting a server
+    under a name that still has a record overwrote that record; the earlier
+    one now moves to `<name>.left-<pid>.json`, where the next pass finds it.
+    A clean shutdown removed every pid file of the run directory; it removes
+    the file under the name of each server it stopped and no other. Two
+    bridges that share a home and start a server under one name are not
+    told apart there yet (#831). A pid file that is there and cannot be
+    read was removed; it is kept and named in the answer under the new key
+    `unread`.
+- The server is signalled through a psutil handle taken before the record is
+    judged for the last time, so a number that went to another process in
+    between is not signalled; psutil holds the start time of the handle,
+    which Android does not let it read, and there the moment between the
+    last check and the signal stays uncovered. A server that had to be
+    killed is waited for, and its record is kept when its end was not seen.
+    A process number above 32 bits is not a process number, and recorded
+    seconds too large for a float are not a time.
+
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 
 - `auto_cert` made the bridge's self-signed certificate with a 2048-bit

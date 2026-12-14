@@ -18,6 +18,9 @@ class _Client:
     proc = _Process()
     command = ["server"]
 
+    def stop(self):
+        """Nothing runs behind this stand-in."""
+
 
 @pytest.fixture(name="manager")
 def _manager(tmp_path):
@@ -62,8 +65,9 @@ def test_recording_a_server_still_creates_the_directory(manager):
 
 
 def test_stopping_everything_still_clears_the_records(manager):
-    """The clean-up the directory listing is there for."""
-    manager._record_pidfile("files", _Client())
-    manager._record_pidfile("search", _Client())
+    """The records of the servers this manager holds go with them (#786: and no other record)."""
+    for name in ("files", "search"):
+        manager._clients[name] = _Client()
+        manager._record_pidfile(name, manager._clients[name])
     manager.stop_all()
     assert list((manager.config_path.parent / "run").iterdir()) == []

@@ -389,16 +389,28 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "497db1a1428439083a8fd7084d7fcadc22e562f11535a9adf3883f11d9a61942",
-   "reason": "sweep run 47181846707 on 11aa4224: 295 killed, 11 counted as neither (mutmut: suspicious or timeout)",
+   "fingerprint": "edaff3ac8d0f84dadb976896462ec23ed1a45a43cec180446587aafbb5915592",
+   "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_gate_survivors_630_mcp_client.py",
     "tests/test_mcp_client_output_bounds.py",
-    "tests/test_mcp_client_parity_v4_169_39.py"
+    "tests/test_mcp_client_parity_v4_169_39.py",
+    "tests/test_mcp_orphans_records_786.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 306
+   "total": 273
+  },
+  "arena/mcp_client/orphans.py": {
+   "fingerprint": "4f6364f13e1818d2f08ed903b5ca96f4a44c37aec30567698642856df40bbd21",
+   "reason": "fresh run",
+   "survived": 0,
+   "tests": [
+    "tests/test_mcp_orphans_786.py",
+    "tests/test_mcp_orphans_records_786.py"
+   ],
+   "tool": "mutmut 2.5.1",
+   "total": 115
   },
   "arena/memory/recall_relevance.py": {
    "fingerprint": "54191496236a72b81ca028a4fc1d2f5b7ee56140db78ad1dd31c9a60da29d88b",
@@ -462,15 +474,16 @@
    "total": 95
   },
   "arena/process_identity.py": {
-   "fingerprint": "d38c7c441ba6cd43e8980147736aba5d1c21ddfb7e80165ad11679d75b1dd36e",
+   "fingerprint": "7691b7d34d781c7aab167f1b41f5a88ea5342d53d6e49be3efa17c0feb830519",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
     "tests/test_process_identity_787.py",
-    "tests/test_process_start_order_787.py"
+    "tests/test_process_start_order_787.py",
+    "tests/test_process_start_seconds_787.py"
    ],
    "tool": "mutmut 2.5.1",
-   "total": 117
+   "total": 124
   },
   "arena/resources/mission_identifier.py": {
    "fingerprint": "0480ab0580d3df0375378767ec898ac5310e678cd1eff78d98678a68d77ae603",
