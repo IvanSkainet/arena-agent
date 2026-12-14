@@ -355,7 +355,9 @@ class McpClientManager:
                 "command": client.command,
             }
             rec.update(orphans.identity_fields(pid))
-            self._pidfile(name).write_text(json.dumps(rec), encoding="utf-8")
+            path = self._pidfile(name)
+            orphans.keep_earlier_record(path)
+            path.write_text(json.dumps(rec), encoding="utf-8")
         except Exception:
             pass  # tracking is best-effort; never block a tool call
 
@@ -430,17 +432,14 @@ class McpClientManager:
 
     def stop_all(self) -> None:
         with self._lock:
-            clients = list(self._clients.values())
+            clients = dict(self._clients)
             self._clients.clear()
-        for c in clients:
+        # Only the records of the servers stopped here go. A record that the
+        # reaper left, or that another bridge wrote, names a server that may
+        # still run, and the next pass has to find it.
+        for name, c in clients.items():
             c.stop()
-        # v4.148.0: clear our own pidfiles on a clean shutdown so the next
-        # bridge start does not mistake freshly-reaped servers for orphans.
-        for pf in self._pid_files():
-            try:
-                pf.unlink()
-            except Exception:
-                pass
+            self._clear_pidfile(name)
 
 
 # Process-wide manager (the bridge is a single long-running process).

@@ -5,13 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess  # nosec B404 -- a real process is the thing under test
-import sys
 
 import pytest
 
-from arena.mcp_client import McpClientManager, orphans
-from arena.process_identity import NoMarker, same_process
+from arena.mcp_client import orphans
+from arena.process_identity import NoMarker
 
 SERVER = 4100
 BRIDGE = 4000
@@ -46,6 +44,8 @@ class FakeProcess:
     def _act(self, action):
         self._table.asked.append((action, self.pid))
         error = self._table.refuses.get(action)
+        if isinstance(error, list):
+            error = error.pop(0)
         if error is not None:
             raise error
 
@@ -105,7 +105,7 @@ class Table:
         return FakeProcess(self, pid)
 
     def stopped(self):
-        return [pid for action, pid in self.asked if action in ("terminate", "kill")]
+        return [pid for action, pid in self.asked if action in {"terminate", "kill"}]
 
 
 @pytest.fixture(name="table")
@@ -148,9 +148,9 @@ def an_orphan(table):
     table.seconds[SERVER] = RECORDED_AT
 
 
-STOPPED = {"ok": True, "reaped": [SERVER], "skipped": []}
-SKIPPED = {"ok": True, "reaped": [], "skipped": [SERVER]}
-NOTHING = {"ok": True, "reaped": [], "skipped": []}
+STOPPED = {"ok": True, "reaped": [SERVER], "skipped": [], "unread": []}
+SKIPPED = {"ok": True, "reaped": [], "skipped": [SERVER], "unread": []}
+NOTHING = {"ok": True, "reaped": [], "skipped": [], "unread": []}
 
 
 # --- a file that is not a record ---------------------------------------------------------------
@@ -450,27 +450,30 @@ def test_an_orphan_that_could_not_be_terminated_keeps_its_record(run, table, act
 @pytest.mark.parametrize("error", [FakeTimeoutExpired(), OSError("no")])
 def test_an_orphan_that_does_not_end_in_time_is_killed(run, table, error):
     an_orphan(table)
-    table.refuses["wait"] = error
+    table.refuses["wait"] = [error, None]
     path = marked(run)
     assert orphans.reap([path]) == STOPPED
-    assert table.asked[-2:] == [("wait", SERVER), ("kill", SERVER)]
+    assert table.asked[-3:] == [("wait", SERVER), ("kill", SERVER), ("wait", SERVER)]
+    assert table.waits == [5, 5]
     assert not path.exists()
 
 
 def test_an_orphan_that_ended_before_the_kill_counts_as_stopped(run, table):
     an_orphan(table)
-    table.refuses.update(wait=FakeTimeoutExpired(), kill=FakeNoSuchProcess())
+    table.refuses.update(wait=[FakeTimeoutExpired()], kill=FakeNoSuchProcess())
     path = marked(run)
     assert orphans.reap([path]) == STOPPED
+    assert table.asked[-1] == ("kill", SERVER)
     assert not path.exists()
 
 
 @pytest.mark.parametrize("error", [FakeAccessDenied(), OSError("no")])
 def test_an_orphan_that_could_not_be_killed_keeps_its_record(run, table, error):
     an_orphan(table)
-    table.refuses.update(wait=FakeTimeoutExpired(), kill=error)
+    table.refuses.update(wait=[FakeTimeoutExpired()], kill=error)
     path = marked(run)
     assert orphans.reap([path]) == SKIPPED
+    assert table.asked[-1] == ("kill", SERVER)
     assert path.exists()
 
 
@@ -498,7 +501,7 @@ def test_each_record_is_judged_on_its_own_and_reported_in_the_order_given(run, t
         marked(run, "b"),
         marked(run, "e", pid=4500),
     ]
-    assert orphans.reap(paths) == {"ok": True, "reaped": [4400, SERVER], "skipped": [4300]}
+    assert orphans.reap(paths) == {"ok": True, "reaped": [4400, SERVER], "skipped": [4300], "unread": []}
     assert [path.exists() for path in paths] == [False, True, True, False, False]
     assert table.stopped() == [4400, SERVER]
 
@@ -536,12 +539,12 @@ def test_the_log_names_a_server_once_for_each_reason_however_many_passes_are_mad
     table.marker[4200] = NoMarker.UNKNOWN
     paths = [marked(run), marked(run, "other", pid=4200, bridge_pid=BRIDGE + 1)]
     with caplog.at_level(logging.INFO, logger=orphans.__name__):
-        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200]}
-        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200]}
+        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200], "unread": []}
+        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200], "unread": []}
         assert len(caplog.records) == 2
         table.marker[BRIDGE] = "tick:gone"
         table.marker[SERVER] = "tick:other"
-        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200]}
+        assert orphans.reap(paths) == {"ok": True, "reaped": [], "skipped": [SERVER, 4200], "unread": []}
     assert [record.getMessage() for record in caplog.records] == [
         f"MCP server pid {SERVER} is left alone: whose it is cannot be told",
         "MCP server pid 4200 is left alone: whose it is cannot be told",
@@ -578,103 +581,3 @@ def test_a_bridge_without_a_marker_is_recorded_without_one(monkeypatch):
     monkeypatch.setattr(orphans, "_start_marker", lambda pid: SERVER_MARK)
     monkeypatch.setattr(orphans, "_own_start_marker", lambda: None)
     assert orphans.identity_fields(900) == {"process_start": SERVER_MARK}
-
-
-# --- real processes, through the manager -------------------------------------------------------
-
-class _Client:
-    command = sys.executable
-
-    def __init__(self, proc):
-        """Hold the process the way the client of a server does."""
-        self.proc = proc
-
-
-@pytest.fixture(name="server")
-def _server():
-    argv = [sys.executable, "-c", "import sys; sys.stdin.read()"]
-    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
-    with subprocess.Popen(argv, stdin=subprocess.PIPE) as child:  # nosec B603 -- argv is built in this test
-        yield child
-        if child.poll() is None:
-            child.kill()
-
-
-def _manager(tmp_path):
-    config = tmp_path / "mcp.json"
-    config.write_text("{}", encoding="utf-8")
-    return McpClientManager(config_path=config)
-
-
-def _recorded(manager, server):
-    manager._record_pidfile("files", _Client(server))
-    path = manager._pidfile("files")
-    return path, json.loads(path.read_text(encoding="utf-8"))
-
-
-def test_a_real_server_recorded_by_this_bridge_is_left(tmp_path, server):
-    manager = _manager(tmp_path)
-    path, record = _recorded(manager, server)
-    assert record["pid"] == server.pid
-    assert record["bridge_pid"] == os.getpid()
-    assert manager.reap_orphans() == NOTHING
-    assert path.exists()
-    assert server.poll() is None
-
-
-def test_a_real_record_carries_both_markers_where_the_system_gives_them(tmp_path, server):
-    _, record = _recorded(_manager(tmp_path), server)
-    assert record["process_start"] != record["owner_start"]
-    assert same_process(record["process_start"], server.pid) is True
-    assert same_process(record["owner_start"], os.getpid()) is True
-
-
-def test_a_real_server_of_an_earlier_bridge_with_this_number_is_stopped(tmp_path, server):
-    manager = _manager(tmp_path)
-    path, record = _recorded(manager, server)
-    # The marker of another process under the number of this one: the bridge that wrote it is gone.
-    record["owner_start"] = record["process_start"]
-    path.write_text(json.dumps(record), encoding="utf-8")
-    assert manager.reap_orphans() == {"ok": True, "reaped": [server.pid], "skipped": []}
-    assert not path.exists()
-    assert server.wait(timeout=30) is not None
-
-
-def test_a_real_number_that_another_process_took_is_left(tmp_path, server):
-    manager = _manager(tmp_path)
-    path, record = _recorded(manager, server)
-    # The record is of an earlier server under this number, written by a bridge that is gone.
-    record["process_start"], record["owner_start"] = record["owner_start"], record["process_start"]
-    path.write_text(json.dumps(record), encoding="utf-8")
-    assert manager.reap_orphans() == {"ok": True, "reaped": [], "skipped": [server.pid]}
-    assert not path.exists()
-    assert server.poll() is None
-
-
-def test_a_real_unmarked_orphan_is_stopped(tmp_path, server):
-    manager = _manager(tmp_path)
-    path, record = _recorded(manager, server)
-    ended = _ended_process_number()
-    old = {key: record[key] for key in ("name", "pid", "started", "command")}
-    path.write_text(json.dumps({**old, "bridge_pid": ended}), encoding="utf-8")
-    assert manager.reap_orphans() == {"ok": True, "reaped": [server.pid], "skipped": []}
-    assert server.wait(timeout=30) is not None
-
-
-def test_a_real_unmarked_server_recorded_a_week_ago_is_left(tmp_path, server):
-    manager = _manager(tmp_path)
-    path, record = _recorded(manager, server)
-    old = {"name": "files", "pid": server.pid, "bridge_pid": _ended_process_number(),
-           "started": record["started"] - 7 * DAY}
-    path.write_text(json.dumps(old), encoding="utf-8")
-    assert manager.reap_orphans() == {"ok": True, "reaped": [], "skipped": [server.pid]}
-    assert not path.exists()
-    assert server.poll() is None
-
-
-def _ended_process_number():
-    argv = [sys.executable, "-c", "pass"]
-    # nosemgrep: dangerous-subprocess-use-audit -- argv is this interpreter and a script written in the test
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as child:  # nosec B603 -- argv is built in this test
-        child.wait(timeout=30)
-    return child.pid

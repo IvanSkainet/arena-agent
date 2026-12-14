@@ -80,6 +80,21 @@
     an orphan is reported as skipped and its record is kept (the pass used
     to fail on the import). The decisions moved from
     `arena/mcp_client/client.py` to `arena/mcp_client/orphans.py`.
+- A record that the reaper kept is not lost afterwards. Starting a server
+    under a name that still has a record overwrote that record; the earlier
+    one now moves to `<name>.left-<pid>.json`, where the next pass finds it.
+    A clean shutdown removed every pid file of the run directory; it removes
+    the records of the servers it stopped and no other. A pid file that is
+    there and cannot be read was removed; it is kept and named in the answer
+    under the new key `unread`.
+- The server is signalled through a psutil handle taken before the record is
+    judged for the last time, so a number that went to another process in
+    between is not signalled; psutil holds the start time of the handle,
+    which Android does not let it read, and there the moment between the
+    last check and the signal stays uncovered. A server that had to be
+    killed is waited for, and its record is kept when its end was not seen.
+    A process number above 32 bits is not a process number, and recorded
+    seconds too large for a float are not a time.
 
 ### TLS: the self-signed certificate has a 3072-bit key (#811)
 

@@ -16,6 +16,8 @@ from arena.process_identity import NoMarker
 _log = logging.getLogger(__name__)
 _SPAWN_WINDOW_SECONDS = 86400
 _STOP_WAIT_SECONDS = 5
+# No system gives a process a number above 32 bits; a larger one in a record is not a process number.
+_MAX_PID = 0xFFFFFFFF
 
 # What process_identity answers, named here so that a test can put a table in its place.
 _start_order = process_identity.start_order
@@ -45,7 +47,7 @@ _LEFT_RUNNING = {
 }
 # What the log has been told already. The pass runs every time a server is asked for, and a record
 # that cannot be judged stays, so without this the same line would be written on every call.
-_reported: set[tuple[int, _Verdict]] = set()
+_reported: set[tuple[object, object]] = set()
 
 
 def identity_fields(pid: int) -> dict[str, str]:
@@ -63,7 +65,7 @@ def identity_fields(pid: int) -> dict[str, str]:
 def _is_pid(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, int):
         return False
-    return value > 0
+    return 0 < value <= _MAX_PID
 
 
 def _names_both(record: Any) -> bool:
@@ -80,9 +82,10 @@ def _remove(path: Path) -> None:
 
 
 def _load(path: Path) -> Any:
+    """What the file holds; None when it is gone or is not JSON. A file that cannot be read raises OSError."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return None
 
 
@@ -95,10 +98,43 @@ def _read(path: Path) -> dict[str, Any] | None:
     return None
 
 
+def _records(paths: list[Path]) -> tuple[list[tuple[Path, dict[str, Any]]], list[str]]:
+    """The records to judge, and the names of the files that are there and could not be read."""
+    records: list[tuple[Path, dict[str, Any]]] = []
+    unread: list[str] = []
+    for path in paths:
+        try:
+            record = _read(path)
+        except OSError as error:
+            # The file may name a server that runs. It stays, for a pass that can read it.
+            _report_unread(path.name, error)
+            unread.append(path.name)
+            continue
+        if record is not None:
+            records.append((path, record))
+    return records, unread
+
+
+def keep_earlier_record(path: Path) -> None:
+    """Before a new record takes this name: a record that the reaper left moves to a file of its own."""
+    # The pass that ran before the server was started removed every record that was spent. One that is
+    # still here names a server that may run, and a later pass has to find it.
+    try:
+        record = _load(path)
+    except OSError:
+        return
+    if not _names_both(record):
+        return
+    try:
+        path.replace(path.with_name(f"{path.stem}.left-{int(record['pid'])}.json"))
+    except OSError:
+        pass
+
+
 def _seconds(value: Any) -> float | None:
     try:
         seconds = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return seconds if math.isfinite(seconds) and seconds > 0 else None
 
@@ -150,8 +186,10 @@ def _verdict(record: dict[str, Any]) -> _Verdict:
 
 
 def _kill(proc: Any, psutil: Any) -> _Verdict:
+    """Kill the server and wait for its end; UNTOLD, and the record stays, when the end was not seen."""
     try:
         proc.kill()
+        proc.wait(timeout=_STOP_WAIT_SECONDS)
     except psutil.NoSuchProcess:
         return _Verdict.STOPPED
     except (psutil.Error, OSError):
@@ -159,12 +197,9 @@ def _kill(proc: Any, psutil: Any) -> _Verdict:
     return _Verdict.STOPPED
 
 
-def _stop(pid: int, psutil: Any) -> _Verdict:
+def _end(proc: Any, psutil: Any) -> _Verdict:
     """Terminate the server, kill it when it does not end in time; UNTOLD when it could not be stopped."""
-    if psutil is None:
-        return _Verdict.UNTOLD
     try:
-        proc = psutil.Process(pid)
         proc.terminate()
     except psutil.NoSuchProcess:
         return _Verdict.ENDED
@@ -177,6 +212,26 @@ def _stop(pid: int, psutil: Any) -> _Verdict:
     return _Verdict.STOPPED
 
 
+def _stop(pid: int, record: dict[str, Any], psutil: Any) -> _Verdict:
+    """Stop the orphan through a handle that was taken before the record was judged for the last time."""
+    if psutil is None:
+        return _Verdict.UNTOLD
+    try:
+        proc = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return _Verdict.ENDED
+    except (psutil.Error, OSError):
+        return _Verdict.UNTOLD
+    # psutil remembers when the process of a handle started and refuses to signal through the handle
+    # once the number has gone to another process. The record is judged again now that the handle is
+    # held, so what is signalled is what was judged. Where psutil cannot read the start time (Android)
+    # the handle is only the number, and the time between this verdict and the signal is not covered.
+    verdict = _verdict(record)
+    if verdict is not _Verdict.ORPHAN:
+        return verdict
+    return _end(proc, psutil)
+
+
 def _report(pid: int, verdict: _Verdict) -> None:
     if (pid, verdict) in _reported:
         return
@@ -184,16 +239,20 @@ def _report(pid: int, verdict: _Verdict) -> None:
     _log.info("MCP server pid %d is left alone: %s", pid, _LEFT_RUNNING[verdict])
 
 
-def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:
-    record = _read(path)
-    if record is None:
-        return None
+def _report_unread(name: str, error: OSError) -> None:
+    if (name, None) in _reported:
+        return
+    _reported.add((name, None))
+    _log.info("MCP pid file %s is kept: it could not be read (%s)", name, type(error).__name__)
+
+
+def _judge(path: Path, record: dict[str, Any], psutil: Any) -> tuple[int, _Verdict]:
     # The record is a file that anyone who can write the run directory may have written. _read kept it only
     # because both numbers are ints; int() says so here, before the number reaches a signal or a line of the log.
     pid = int(record["pid"])
     verdict = _verdict(record)
     if verdict is _Verdict.ORPHAN:
-        verdict = _stop(pid, psutil)
+        verdict = _stop(pid, record, psutil)
     if verdict in _RECORD_IS_SPENT:
         _remove(path)
     if verdict in _LEFT_RUNNING:
@@ -202,11 +261,13 @@ def _judge(path: Path, psutil: Any) -> tuple[int, _Verdict] | None:
 
 
 def reap(paths: list[Path]) -> dict[str, Any]:
-    """Stop every recorded server whose bridge is gone; name the stopped ones and the ones left unjudged."""
+    """Stop every recorded server whose bridge is gone; name the stopped ones and what was left unjudged."""
     psutil = _psutil_or_none()
-    judged = [found for found in (_judge(path, psutil) for path in paths) if found is not None]
+    records, unread = _records(paths)
+    judged = [_judge(path, record, psutil) for path, record in records]
     return {
         "ok": True,
         "reaped": [pid for pid, verdict in judged if verdict is _Verdict.STOPPED],
         "skipped": [pid for pid, verdict in judged if verdict in _LEFT_RUNNING],
+        "unread": unread,
     }
