@@ -389,7 +389,7 @@
    "total": 23
   },
   "arena/mcp_client/client.py": {
-   "fingerprint": "09e840ef12b232c357df4776449faacf3e5303043a35bb8627546a24f7bab807",
+   "fingerprint": "b17ecc5cb0cc7a1e1a21972bc1e5ccb059e45703dcc0344b2f0d1a7700f43e86",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
@@ -401,7 +401,7 @@
    "total": 272
   },
   "arena/mcp_client/orphans.py": {
-   "fingerprint": "fad7141760a0e3cf1b31e8e6f2e3ed1e38529837fe644746fec5aca4895b15f2",
+   "fingerprint": "30d99a0fd51f1e88ed5023cd22f997224701d5c17fa5d6f46fcf8cada17a5540",
    "reason": "fresh run",
    "survived": 0,
    "tests": [
