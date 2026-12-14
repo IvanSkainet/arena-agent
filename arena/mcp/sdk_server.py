@@ -96,6 +96,46 @@ async def _send_json(send: Any, status: int, payload: dict[str, Any]) -> None:
     await send({"type": "http.response.body", "body": data})
 
 
+def _is_selection_refusal(body: bytes) -> bool:
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return False
+    error = message.get("error") if isinstance(message, dict) else None
+    return isinstance(error, dict) and error.get("code") == -32602 and str(error.get("message", "")).startswith(catalogue.PARAM + ":")
+
+
+def _selection_refusal_as_400(app: Any) -> Any:
+    # The SDK answers a refused selection with 400 on its versioned branch but with 200 on its legacy JSON branch.
+    # Only a JSON answer is buffered, so a streamed answer keeps streaming.
+    async def wrapped(scope: dict, receive: Any, send: Any) -> None:
+        held: dict[str, Any] = {"start": None, "body": bytearray()}
+
+        async def intercept(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                ctype = next((v for k, v in message.get("headers", []) if k.lower() == b"content-type"), b"")
+                if message["status"] == 200 and b"application/json" in ctype:
+                    held["start"] = message
+                    return
+                await send(message)
+                return
+            if held["start"] is None:
+                await send(message)
+                return
+            held["body"] += message.get("body", b"")
+            if message.get("more_body", False):
+                return
+            body = bytes(held["body"])
+            start = held["start"]
+            held["start"] = None
+            await send({**start, "status": 400 if _is_selection_refusal(body) else 200})
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+
+        await app(scope, receive, intercept)
+
+    return wrapped
+
+
 def _refusing_invalid(app: Any, *, require_method: bool = False) -> Any:
     # The SDK drops a request whose id it cannot parse as a notification and answers 202, so the refusal has to come first.
     async def wrapped(scope: dict, receive: Any, send: Any) -> None:
@@ -209,8 +249,10 @@ class SdkMcp:
         token = _SELECTION.set(wanted)
         try:
             await self._ensure_running()
-            return await serve_asgi(
-                request, _accepting_both(_refusing_invalid(self._manager.handle_request)), headers=CORS_HEADERS)
+            app = _accepting_both(_refusing_invalid(self._manager.handle_request))
+            if wanted is not None:
+                app = _selection_refusal_as_400(app)
+            return await serve_asgi(request, app, headers=CORS_HEADERS)
         finally:
             _SELECTION.reset(token)
 

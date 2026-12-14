@@ -136,3 +136,31 @@ def test_an_empty_selection_is_refused_with_400() -> None:
     status, answer = _list("/mcp?tools=")
     assert status == 400
     assert answer["error"]["code"] == -32602
+
+
+def test_legacy_client_without_version_header_also_gets_400_for_unknown_name() -> None:
+    """A client that sends no MCP-Protocol-Version takes the SDK's legacy branch; it must refuse the same way."""
+    legacy = {k: v for k, v in HEADERS.items() if k not in ("MCP-Protocol-Version", "Mcp-Method")}
+
+    async def go() -> tuple[int, dict[str, Any]]:
+        async with TestClient(_server()) as client:
+            async with client.post("/mcp?tools=fs,nope.x", json=LIST_BODY, headers=legacy) as r:
+                return r.status, json.loads(await r.text())
+
+    status, answer = asyncio.run(go())
+    assert status == 400
+    assert answer["error"]["code"] == -32602
+    assert answer["id"] == LIST_BODY["id"]
+
+
+def test_legacy_client_with_core_still_gets_its_tools_with_200() -> None:
+    legacy = {k: v for k, v in HEADERS.items() if k not in ("MCP-Protocol-Version", "Mcp-Method")}
+
+    async def go() -> tuple[int, dict[str, Any]]:
+        async with TestClient(_server()) as client:
+            async with client.post("/mcp?tools=core", json=LIST_BODY, headers=legacy) as r:
+                return r.status, json.loads(await r.text())
+
+    status, answer = asyncio.run(go())
+    assert status == 200
+    assert _names(answer) == ["exec.exec", "fs.read", "desktop.screenshot", "browser.search"]
