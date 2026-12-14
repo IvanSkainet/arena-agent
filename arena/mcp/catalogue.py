@@ -1,10 +1,7 @@
-"""
-Which part of the bridge's tool catalogue a `/mcp` client is given (#828).
-
-A client that is not this project's own agent lets its user set a URL and headers, and the model behind it
-takes about 14 000 characters of tool text (or at most 128 functions). `/mcp?tools=core` answers with a
-catalogue that fits; `/mcp` without the parameter answers with the full catalogue, as it always has.
-"""
+"""Which part of the bridge's tool catalogue a `/mcp` client is given (#828)."""
+# A client that is not this project's own agent lets its user set a URL and headers, and the model behind it
+# takes about 14 000 characters of tool text (or at most 128 functions). `/mcp?tools=core` answers with a
+# catalogue that fits; `/mcp` without the parameter answers with the full catalogue, as it always has.
 from __future__ import annotations
 
 from collections.abc import Iterable
