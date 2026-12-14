@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from arena import process_identity
 from arena.process_identity import NoMarker
 
 OWNER_ENV = "ARENA_BRIDGE_TUNNEL_OWNER"
@@ -43,12 +44,17 @@ def _marked_owner(proc: Any, port: int) -> int | None:
 
 
 def _start_time(proc_or_pid: Any, psutil: Any) -> float | NoMarker:
-    """When the process behind ``proc_or_pid`` started, by psutil's clock; GONE or UNKNOWN when it cannot be told."""
+    """When the process behind ``proc_or_pid`` started by psutil's clock; GONE or UNKNOWN when it cannot be told.
+
+    psutil says "no such process" for a process this app may not see (Android shows a process of another
+    app as absent), so the number itself is asked: only a number nobody holds is GONE (#787, #784).
+    """
     try:
         handle = proc_or_pid if hasattr(proc_or_pid, "create_time") else psutil.Process(proc_or_pid)
         return handle.create_time()
     except psutil.NoSuchProcess:
-        return NoMarker.GONE
+        pid = getattr(proc_or_pid, "pid", proc_or_pid)
+        return NoMarker.GONE if process_identity._number_is_free(pid) else NoMarker.UNKNOWN
     except psutil.Error:
         log.warning("Skipping tunnel pid %s: its start time is unavailable", getattr(proc_or_pid, "pid", proc_or_pid))
         return NoMarker.UNKNOWN
@@ -78,7 +84,8 @@ def _is_orphan(proc: Any, port: int, psutil: Any, parent_pid_survives: bool) -> 
         owner = _marked_owner(proc, port)
         if owner == os.getpid():
             # Same PID, earlier program image: the bridge restarted itself with execv.
-            return isinstance(_start_time(proc, psutil), float)
+            # The mark is proof that this number started the tunnel; only a vanished tunnel is let be.
+            return _start_time(proc, psutil) is not NoMarker.GONE
         if owner is None and parent_pid_survives:
             # A tunnel from a bridge older than the mark. Windows keeps the PID of a dead parent;
             # elsewhere the orphan is re-parented and its starter cannot be told.

@@ -15,8 +15,8 @@
     running task look abandoned: the start time psutil gives there is
     computed from the boot time, which follows the clock. `owner_created_at`
     is still written, so a bridge of 4.172.0 on the same home reads the
-    record as before. The MCP orphan reaper does not use the marker yet
-    (#787).
+    record as before. The tunnel sweep and the MCP orphan reaper do not use
+    the marker yet (#787).
 
 - A marker is read only from a system whose `/proc` is the kernel's process
     table (Linux, Android); on Windows `Path("/proc")` is a plain directory

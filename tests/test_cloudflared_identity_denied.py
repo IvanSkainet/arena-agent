@@ -6,6 +6,7 @@ import os
 import psutil
 import pytest
 
+from arena.admin import cloudflared_orphans as orphans
 from tests.test_cloudflared_orphans_540 import FakeProc, Table, marked
 
 
@@ -62,7 +63,9 @@ def test_missing_owner_does_not_override_denied_tunnel_identity():
     assert tunnel.signals == []
 
 
-def test_same_pid_exec_path_does_not_signal_without_tunnel_identity():
+def test_same_pid_exec_path_signals_while_the_tunnel_is_there():
+    # This number started the tunnel: the mark itself says so, and a start time we cannot read changes
+    # nothing about the decision (#784, cubic).
     table = Table()
     tunnel = FakeProc(900, env=marked(owner=os.getpid()))
     table.procs.append(tunnel)
@@ -72,8 +75,55 @@ def test_same_pid_exec_path_does_not_signal_without_tunnel_identity():
 
     tunnel.create_time = denied
 
+    assert table.sweep() == [900]
+    assert tunnel.signals == ["terminate"]
+
+
+def test_same_pid_exec_path_leaves_a_vanished_tunnel_alone():
+    table = Table()
+    tunnel = FakeProc(900, env=marked(owner=os.getpid()), vanished=True)
+    table.procs.append(tunnel)
+
     assert table.sweep() == []
     assert tunnel.signals == []
+
+def test_a_number_hidden_from_this_app_is_not_a_free_number(monkeypatch):
+    # Android shows a live process of another app as absent; only a free number may be called GONE.
+    monkeypatch.setattr(orphans.process_identity, "_number_is_free", lambda pid: False)
+    table = Table()
+    tunnel = FakeProc(900, env=marked(owner=4242), created=100.0)
+    table.procs.append(tunnel)
+
+    def hidden():
+        raise psutil.NoSuchProcess(4242)
+
+    class Gone:
+        create_time = staticmethod(hidden)
+
+    table.Process = lambda pid: Gone()
+
+    assert table.sweep() == []
+    assert tunnel.signals == []
+
+
+@pytest.mark.parametrize("free", [True, False])
+def test_only_a_number_nobody_holds_is_a_gone_owner(monkeypatch, free):
+    monkeypatch.setattr(orphans.process_identity, "_number_is_free", lambda pid: free)
+    table = Table()
+    tunnel = FakeProc(900, env=marked(owner=4242), created=100.0)
+    table.procs.append(tunnel)
+
+    def absent():
+        raise psutil.NoSuchProcess(4242)
+
+    class Gone:
+        create_time = staticmethod(absent)
+
+    table.Process = lambda pid: Gone()
+
+    assert table.sweep() == ([900] if free else [])
+    assert tunnel.signals == (["terminate"] if free else [])
+
 
 def test_a_denied_owner_is_not_a_missing_owner():
     # #784: an owner that cannot be inspected is not an owner that is gone, and the tunnel stays.
