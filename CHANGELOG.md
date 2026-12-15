@@ -5,13 +5,17 @@
 - `/mcp` still answers with the full catalogue when no parameter is given,
     so an existing client sees the same tools as before. A client that
     asks for `/mcp?tools=core` gets 16 tools for files, a command, the
-    desktop and the web (`exec.exec`, `fs.*`, `desktop.*`, `browser.search`,
-    `browser.read`), about 10 500 characters of JSON on the 4.172.0 catalogue,
+    desktop and the web (`exec.exec`, `fs.list`, `fs.read`, `fs.write`,
+    `fs.edit`, `fs.grep`, `fs.tree`, `desktop.screenshot`, `desktop.windows`,
+    `desktop.focus`, `desktop.click`, `desktop.type`, `desktop.key`,
+    `desktop.wait`, `browser.search`, `browser.read`), about 10 500 characters
+    of JSON on the 4.172.0 catalogue,
     under the 14 000 characters and the 128 functions that some clients allow.
 - `?tools=` also takes group names (`fs`, `desktop`, `browser`, ...) and tool
-    names, comma-separated. A name that matches nothing, or an empty part, is
-    refused with HTTP 400 and the JSON-RPC error `-32602`, on the versioned
-    branch and on the legacy branch of the SDK. Unknown query keys are still
+    names, comma-separated. On `tools/list`, a name that matches nothing, or an
+    empty part, is refused with HTTP 400 and the JSON-RPC error `-32602`, on
+    the versioned branch and on the legacy branch of the SDK. A `tools/call`
+    does not check the name. Unknown query keys are still
     ignored.
 - Not yet: a tool that lists the groups, and a tool that describes or calls a
     tool outside the selection, are tracked in #834. A call to a tool outside
