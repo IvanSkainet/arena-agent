@@ -1,0 +1,217 @@
+"""Waiting for the agent's answer without lying about who is there (#730)."""
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+
+import pytest
+
+from arena.relay import exchange, store
+
+
+class _Clock:
+    """Deterministic time: every sleep advances it, nothing really waits."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.on_sleep = []
+
+    def clock(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        self.now += seconds
+        for hook in list(self.on_sleep):
+            hook(self.now)
+
+
+async def _run(func):
+    return func()
+
+
+def _hooks(clk, **extra):
+    return exchange.Hooks(run=_run, clock=clk.clock, sleep=clk.sleep, **extra)
+
+
+def _wait(root, message_id, clk, policy=None, **extra):
+    policy = policy or exchange.WaitPolicy(timeout_s=10.0, absent_grace_s=2.0, interval_s=0.5)
+    return asyncio.run(exchange.await_reply(root, message_id, policy, _hooks(clk, **extra)))
+
+
+def test_reply_already_there_is_returned_at_once(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.claim_next(tmp_path)
+    store.post_reply(tmp_path, msg.id, "a")
+    clk = _Clock()
+    out = _wait(tmp_path, msg.id, clk)
+    assert out.status == exchange.REPLIED
+    assert out.reply.body == "a"
+    assert out.waited_s == 0.0
+    assert clk.now == 0.0
+
+
+def test_reply_arriving_later_is_picked_up(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.record_agent_poll(tmp_path)
+    clk = _Clock()
+
+    def answer(now):
+        if now == 1.5:
+            store.claim_next(tmp_path)
+            store.post_reply(tmp_path, msg.id, "late")
+
+    clk.on_sleep.append(answer)
+    out = _wait(tmp_path, msg.id, clk)
+    assert out.status == exchange.REPLIED
+    assert out.reply.body == "late"
+    assert out.waited_s == 1.5
+
+
+def test_nobody_polling_is_reported_after_the_grace_and_message_withdrawn(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    clk = _Clock()
+    out = _wait(tmp_path, msg.id, clk)
+    assert out.status == exchange.NO_AGENT
+    assert out.reply is None
+    assert out.waited_s == 2.0
+    assert store.inbox_depth(tmp_path) == 0, "an unanswerable message must not wait for a later agent"
+
+
+def test_grace_is_not_cut_short(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    clk = _Clock()
+    seen = []
+    clk.on_sleep.append(lambda now: seen.append((now, store.inbox_depth(tmp_path))))
+    _wait(tmp_path, msg.id, clk)
+    assert seen == [(0.5, 1), (1.0, 1), (1.5, 1), (2.0, 1)]
+
+
+def test_a_fresh_poll_means_someone_is_there_so_wait_for_the_timeout(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    clk = _Clock()
+    clk.on_sleep.append(lambda now: store.record_agent_poll(tmp_path))
+    out = _wait(tmp_path, msg.id, clk)
+    assert out.status == exchange.TIMEOUT
+    assert out.waited_s == 10.0
+    assert store.inbox_depth(tmp_path) == 0
+
+
+def test_a_claimed_message_is_never_no_agent(tmp_path):
+    """Claimed means somebody is working; a stale heartbeat does not change that."""
+    msg = store.send_message(tmp_path, "q")
+    store.claim_next(tmp_path)
+    assert store.agent_poll_age(tmp_path) is None
+    clk = _Clock()
+    out = _wait(tmp_path, msg.id, clk)
+    assert out.status == exchange.TIMEOUT
+
+
+def test_stale_heartbeat_counts_as_absent(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.record_agent_poll(tmp_path, now=lambda: time.time() - store.POLL_FRESH_S - 1)
+    assert exchange.agent_present(tmp_path, msg.id) is False
+    store.record_agent_poll(tmp_path, now=lambda: time.time() - store.POLL_FRESH_S + 5)
+    assert exchange.agent_present(tmp_path, msg.id) is True
+
+
+def test_reply_wins_over_a_deadline_in_the_same_turn(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.claim_next(tmp_path)
+    clk = _Clock()
+
+    def answer(now):
+        if now == 10.0:
+            store.post_reply(tmp_path, msg.id, "just in time")
+
+    clk.on_sleep.append(answer)
+    out = _wait(tmp_path, msg.id, clk)
+    assert out.status == exchange.REPLIED
+    assert out.waited_s == 10.0
+
+
+def test_caller_hanging_up_stops_the_wait_and_withdraws(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.record_agent_poll(tmp_path)
+    clk = _Clock()
+
+    async def gone():
+        return clk.now >= 1.0
+
+    out = _wait(tmp_path, msg.id, clk, is_gone=gone)
+    assert out.status == exchange.DISCONNECTED
+    assert out.waited_s == 1.0
+    assert store.inbox_depth(tmp_path) == 0
+
+
+def test_tick_runs_every_turn(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.claim_next(tmp_path)
+    clk = _Clock()
+    ticks = []
+
+    async def tick():
+        ticks.append(clk.now)
+
+    policy = exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=5.0, interval_s=0.5)
+    _wait(tmp_path, msg.id, clk, policy=policy, tick=tick)
+    assert ticks == [0.0, 0.5]
+
+
+def test_withdraw_only_takes_unclaimed_messages(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    assert exchange.is_queued(tmp_path, msg.id) is True
+    assert exchange.withdraw(tmp_path, msg.id) is True
+    assert exchange.is_queued(tmp_path, msg.id) is False
+    assert exchange.withdraw(tmp_path, msg.id) is False
+    other = store.send_message(tmp_path, "q2")
+    store.claim_next(tmp_path)
+    assert exchange.withdraw(tmp_path, other.id) is False
+
+
+def test_withdraw_leaves_other_messages_alone(tmp_path):
+    keep = store.send_message(tmp_path, "keep")
+    drop = store.send_message(tmp_path, "drop")
+    assert exchange.withdraw(tmp_path, drop.id) is True
+    assert store.claim_next(tmp_path).id == keep.id
+
+
+def test_withdraw_rejects_a_malformed_id(tmp_path):
+    with pytest.raises(ValueError, match="12 lowercase hexadecimal"):
+        exchange.withdraw(tmp_path, "../../etc")
+
+
+def test_default_policy_and_statuses():
+    policy = exchange.WaitPolicy()
+    assert (policy.timeout_s, policy.absent_grace_s, policy.interval_s) == (300.0, 20.0, 0.25)
+    assert {exchange.REPLIED, exchange.NO_AGENT, exchange.TIMEOUT, exchange.DISCONNECTED} == {
+        "replied", "no_agent", "timeout", "disconnected"}
+
+
+def test_attachment_dir_and_prune(tmp_path):
+    old = exchange.new_attachment_dir(tmp_path, "a" * 12)
+    new = exchange.new_attachment_dir(tmp_path, "b" * 12)
+    assert old == tmp_path / "requests" / ("a" * 12)
+    (old / "request.json").write_text("{}", encoding="utf-8")
+    stray = tmp_path / "requests" / "stray.txt"
+    stray.write_text("x", encoding="utf-8")
+    now = time.time()
+    os.utime(old, (now - 90_000, now - 90_000))
+    os.utime(stray, (now - 90_000, now - 90_000))
+    assert exchange.prune_attachments(tmp_path, now=lambda: now) == 1
+    assert not old.exists()
+    assert new.exists()
+    assert stray.exists(), "only request folders are pruned"
+
+
+def test_prune_boundary_and_missing_dir(tmp_path):
+    assert exchange.prune_attachments(tmp_path) == 0
+    folder = exchange.new_attachment_dir(tmp_path, "c" * 12)
+    stamp = folder.stat().st_mtime
+    assert exchange.prune_attachments(tmp_path, older_than_seconds=100, now=lambda: stamp + 100) == 0
+    assert exchange.prune_attachments(tmp_path, older_than_seconds=100, now=lambda: stamp + 100.5) == 1
+
+
+def test_attachment_dir_rejects_a_traversal_token(tmp_path):
+    with pytest.raises(ValueError, match="12 lowercase hexadecimal"):
+        exchange.new_attachment_dir(tmp_path, "../escape")

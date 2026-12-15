@@ -63,8 +63,12 @@ class Rendered:
 
 def error_payload(message: str, *, kind: str = "invalid_request_error",
                   code: str | None = None, param: str | None = None) -> dict[str, Any]:
-    """The error envelope every OpenAI SDK knows how to read."""
-    return {"error": {"message": message, "type": kind, "param": param, "code": code}}
+    """The error envelope every OpenAI SDK knows how to read.
+
+    ``ok: false`` rides along for the bridge's own clients, which test that
+    field on every response; OpenAI SDKs ignore keys they do not know.
+    """
+    return {"ok": False, "error": {"message": message, "type": kind, "param": param, "code": code}}
 
 
 # --------------------------------------------------------------------- input
@@ -189,7 +193,7 @@ def render_responses(data: Any, save_image: SaveImage) -> Rendered:
     body = _require_object(data)
     raw_input = body.get("input")
     if isinstance(raw_input, str):
-        raw_input = [raw_input]
+        raw_input = [raw_input] if raw_input.strip() else []
     if not isinstance(raw_input, list) or not raw_input:
         raise RequestError("'input' must be a non-empty string or list", param="input")
     images: list[str] = []

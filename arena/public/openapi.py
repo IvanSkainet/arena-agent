@@ -10,6 +10,7 @@ from arena.public.error_envelopes import (
     _QUERY_PARAM_ERROR_ENVELOPE,
     _UNAVAILABLE_ENVELOPE,
 )
+from arena.public.openapi_gateway import gateway_path_items
 from arena.public.openapi_sequence import sequence_path_item
 from arena.public.openapi_wait import wait_path_item
 
@@ -466,6 +467,12 @@ def _with_desktop_wait(spec: dict) -> dict:
     return spec
 
 
+def _with_openai_gateway(spec: dict) -> dict:
+    """Add the OpenAI-compatible relay gateway (#730); entries live in `openapi_gateway.py`."""
+    spec["paths"].update(gateway_path_items())
+    return spec
+
+
 def build_openapi_spec(ctx) -> dict:
     plan_schema, react_schema, reflect_schema = _cognitive_request_schemas()
     spec: dict = {
@@ -563,4 +570,4 @@ def build_openapi_spec(ctx) -> dict:
             {"name": "Events", "description": "Real-time WebSocket event stream"},
         ],
     }
-    return _apply_success_schemas(_apply_universal_responses(_with_desktop_wait(_with_input_sequence(spec))))
+    return _apply_success_schemas(_apply_universal_responses(_with_openai_gateway(_with_desktop_wait(_with_input_sequence(spec)))))

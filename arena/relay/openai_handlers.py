@@ -231,6 +231,10 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
         if not refused:
             ctx.record_request()
             return None
+        if refused.status == 429:
+            retry = refused.headers.get("Retry-After", str(RETRY_AFTER_S))
+            return _error(_Failure(429, "too many failed authentication attempts, try again later",
+                                   "rate_limit_error", "rate_limit_exceeded", {"Retry-After": retry}))
         return _error(_Failure(refused.status, "missing or invalid bridge token",
                                "authentication_error", "invalid_api_key", {}))
 
