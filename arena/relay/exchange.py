@@ -169,6 +169,13 @@ async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Ho
         if await hooks.is_gone():
             return await _give_up(root, message_id, hooks, DISCONNECTED, waited)
         if waited >= policy.timeout_s:
+            # Read the mailbox once more before deciding. A reply that landed
+            # after the take at the top of the loop is an answer the agent
+            # already paid for, and the docstring promises it is delivered in
+            # the same turn (#856, cubic P3).
+            late = await hooks.run(lambda: _take_reply(root, message_id))
+            if late is not None:
+                return Outcome(status=REPLIED, reply=late, waited_s=waited)
             # Asked before the deadline is reported, because the two stories
             # are different and the caller acts on them differently: "your
             # agent did not answer in time" blames a session that never
@@ -185,9 +192,19 @@ async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Ho
 
 
 def new_attachment_dir(root: Path, token: str) -> Path:
-    """Create a directory for files that travel with one request."""
+    """Create a directory for files that travel with one request.
+
+    Owner-only: what lands here is the prompt text and the decoded images of
+    one conversation, the same kind of material the relay keeps private
+    elsewhere (`agentctl_extras.maintenance` enforces 0700 on relay
+    directories) (#856, cubic P2). The mode is set after creation because
+    ``mkdir`` applies the process umask to new parents and to a directory
+    that already existed.
+    """
     folder = root / ATTACHMENTS_DIR / store.validate_message_id(token)
     folder.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):  # a filesystem that has no mode to give
+        folder.chmod(0o700)
     return folder
 
 

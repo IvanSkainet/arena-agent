@@ -107,6 +107,41 @@ def test_a_deadline_on_a_listening_channel_is_still_a_timeout(tmp_path):
     assert store.inbox_depth(tmp_path) == 0
 
 
+def test_a_reply_that_lands_while_the_deadline_is_read_is_still_delivered(tmp_path):
+    """The mailbox is read once more before a timeout is declared.
+
+    The first read and the deadline decision are two moments, and the agent can
+    answer between them; a client that holds an answer in its hand must not be
+    told the request failed (#856, cubic P3).
+    """
+    msg = store.send_message(tmp_path, "q")
+    store.record_agent_poll(tmp_path)
+    clk = _Clock()
+    original = clk.clock
+    landed: list[float] = []
+
+    def clock():
+        value = original()
+        if value >= 1.0 and not landed:
+            landed.append(value)
+            store.claim_next(tmp_path)
+            store.post_reply(tmp_path, msg.id, "at the bell")
+        return value
+
+    clk.clock = clock
+    out = _wait(tmp_path, msg.id, clk, exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    assert landed == [1.0]
+    assert out.status == exchange.REPLIED
+    assert out.reply.body == "at the bell"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a Windows directory has no mode to assert")
+def test_attachments_are_not_readable_by_the_rest_of_the_machine(tmp_path):
+    folder = exchange.new_attachment_dir(tmp_path, "d" * 12)
+    mode = folder.stat().st_mode & 0o777
+    assert mode == 0o700, oct(mode)
+
+
 def test_grace_is_not_cut_short(tmp_path):
     msg = store.send_message(tmp_path, "q")
     clk = _Clock()

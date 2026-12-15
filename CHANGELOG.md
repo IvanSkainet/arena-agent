@@ -12,10 +12,13 @@
     Pointing an SDK at `base_url="http://127.0.0.1:8765/openai/v1"` with the
     bridge token as the API key is the whole setup. The bridge generates no
     text, knows no model names and starts no session.
-- The `model` field is a mailbox, not a model: `gateway/Andy.v2` becomes the
-    channel `andy-v2`, an unusable label becomes `agent`. Several programs --
-    a game bot, a build watcher, the operator -- get answers from one bridge
-    without reading each other's prompts. A channel is a directory under the
+- The `model` field is a mailbox, not a model: a label that already is a
+    channel name keeps it (`gpt-4o`), a label that has to be folded gets a
+    suffix so that two different ids cannot land in one mailbox
+    (`gateway/Andy.v2` becomes `andy-v2-4c1a2b7d`, not `andy-v2`, which
+    `tool/Andy.v2` used to share it with), and an unusable label becomes
+    `agent`. Several programs -- a game bot, a build watcher, the operator --
+    get answers from one bridge without reading each other's prompts. A channel is a directory under the
     relay root with the layout the root mailbox already had, so there is
     nothing to register; the empty name is still the original mailbox and
     every existing caller works without passing anything.

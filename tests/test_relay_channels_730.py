@@ -50,23 +50,82 @@ def test_list_channels_is_sorted_and_ignores_strays(tmp_path):
     ("label", "expected"),
     [
         ("andy", "andy"),
+        ("gpt-4o", "gpt-4o"),
+        ("andy-v2", "andy-v2"),
+        ("0day", "0day"),
+        ("x" * 32, "x" * 32),
+    ],
+)
+def test_a_label_that_is_already_a_channel_keeps_its_name(label, expected):
+    assert channels.slug_channel(label) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "prefix"),
+    [
         ("gateway/Andy.v2", "andy-v2"),
         ("openai/gpt-5.4-mini", "gpt-5-4-mini"),
         ("  Mixed Case  ", "mixed-case"),
-        ("a" * 40, "a" * 32),
+        ("a" * 40, "a" * 23),
+        ("x" * 31 + "-y", "x" * 23),
+    ],
+)
+def test_a_folded_label_becomes_a_valid_channel_with_that_prefix(label, prefix):
+    slug = channels.slug_channel(label)
+    assert slug.startswith(f"{prefix}-")
+    assert channels.normalize_channel(slug) == slug
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
         ("", "agent"),
         (None, "agent"),
         ("///", "agent"),
         ("--", "agent"),
         ("ж", "agent"),
-        ("x" * 31 + "-y", "x" * 31),
     ],
 )
-def test_any_model_label_becomes_a_valid_channel(label, expected):
-    slug = channels.slug_channel(label)
-    assert slug == expected
-    assert channels.normalize_channel(slug) == slug
+def test_a_label_with_nothing_usable_in_it_falls_back(label, expected):
+    assert channels.slug_channel(label) == expected
+
+
+def test_labels_that_fold_to_the_same_words_get_different_channels():
+    """A shared mailbox is the cross-talk channels exist to prevent."""
+    pairs = (
+        ("foo.bar", "foo-bar"),  # both fold to "foo-bar"
+        ("gateway/Andy.v2", "tool/Andy.v2"),  # the path segment used to be dropped
+        ("a" * 40, "a" * 39 + "b"),  # both cut at 32 characters
+        ("Andy.", "andy"),  # both fold to "andy"
+        ("  Mixed Case  ", "mixed-case"),  # the padded one used to equal the clean one
+    )
+    for left, right in pairs:
+        first, second = channels.slug_channel(left), channels.slug_channel(right)
+        assert first != second, (left, right, first)
+        assert len(first) <= channels.MAX_CHANNEL_LEN
+        assert channels.normalize_channel(first) == first
+        assert channels.normalize_channel(second) == second
+
+
+def test_the_same_label_always_gets_the_same_channel():
+    assert channels.slug_channel("gateway/Andy.v2") == channels.slug_channel("gateway/Andy.v2")
+    assert channels.slug_channel("  Mixed Case  ") == channels.slug_channel("mixed case")
 
 
 def test_slug_fallback_is_configurable():
     assert channels.slug_channel("", fallback="other") == "other"
+
+
+@pytest.mark.parametrize("blank", [" ", "   ", "\t", "\n"])
+def test_a_blank_channel_does_not_reach_the_operators_own_queue(blank, tmp_path):
+    """`""` is the root mailbox; whitespace-only text is a client mistake."""
+    with pytest.raises(ValueError, match="blank"):
+        channels.normalize_channel(blank)
+    with pytest.raises(ValueError, match="blank"):
+        channels.channel_root(tmp_path, blank)
+
+
+def test_nothing_still_reaches_the_root_by_accident(tmp_path):
+    assert channels.channel_root(tmp_path, "") == tmp_path
+    assert channels.channel_root(tmp_path, None) == tmp_path
+    assert channels.channel_root(tmp_path, "probe") == tmp_path / "channels" / "probe"

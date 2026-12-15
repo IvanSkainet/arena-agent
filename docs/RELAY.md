@@ -76,7 +76,11 @@ original mailbox, so every caller that says nothing about channels is
 unaffected.
 
 Names are 1–32 characters of `a-z`, `0-9`, `_` or `-`, starting with a letter or
-digit; anything else is a 400 rather than a directory name. Every endpoint
+digit; anything else is a 400 rather than a directory name. Surrounding
+whitespace and capital letters are normalized away first (`"  Andy "` is
+`andy`), because the intent of a name is case-free; text that is *only*
+whitespace is a 400 rather than the root mailbox, so a client that loses its
+channel name cannot land in the operator's queue. Every endpoint
 above takes `channel` — in the body for `send` and `reply`, in the query for
 `poll`, `replies` and `status`.
 
@@ -105,10 +109,14 @@ print(answer.choices[0].message.content)
 | `POST /openai/v1/responses` | the same exchange in the Responses API shapes |
 | `POST /openai/v1/embeddings` | always `501 embeddings_unsupported`: a session is not a vector model |
 
-`model` is not validated against a list: it is slugged into a channel name
-(`gateway/Andy.v2` → `andy-v2`, an unusable label → `agent`), which is how one
-bridge serves several programs at once. `GET /openai/v1/models` is the way to
-see what is there before inventing a name.
+`model` is not validated against a list: it is slugged into a channel name,
+which is how one bridge serves several programs at once. A label that already
+is a channel name is used as it stands (`gpt-4o` → `gpt-4o`); a label that has
+to be folded gets a suffix of eight hex digits of the whole label
+(`gateway/Andy.v2` → `andy-v2-4c1a2b7d`), so that `foo.bar` and `foo-bar`, or
+`gateway/h` and `tool/h`, do not end up sharing one mailbox. An unusable
+label → `agent`. `GET /openai/v1/models` is the way to see what is there
+before inventing a name.
 
 What the agent receives is a transcript, not a JSON blob: each message becomes
 a `## <role>` section, images arrive as files under
@@ -123,10 +131,12 @@ Timing and errors, which is where an SDK needs the truth:
 * `X-Relay-Timeout` sets how long the bridge waits for the answer: 1–900
   seconds, default 300.
 * Nobody is polling that channel: `503 agent_unavailable` with
-  `Retry-After: 15`. An agent that has polled the channel recently is given
-  20 seconds to claim the message; a channel nothing has ever polled is
-  refused after 2, because holding the connection buys nothing there and most
-  clients give up on their read timeout before the 503 would arrive.
+  `Retry-After: 15`. "Nobody" is the same measurement `send` reports as
+  `agent_polling`: no poll of that channel in the last 60 seconds
+  (`store.POLL_FRESH_S`). An agent that has polled recently is given 20
+  seconds to claim the message; a channel with no recent poll is refused
+  after 2, because holding the connection buys nothing there and most clients
+  give up on their read timeout before the 503 would arrive.
 * An agent claimed it and did not answer in time: `504 agent_timeout` with
   `x-should-retry: false` — resending the same prompt to the same busy
   session only queues a duplicate.

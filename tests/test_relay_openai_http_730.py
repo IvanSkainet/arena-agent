@@ -14,7 +14,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from arena.relay import exchange, handlers as relay_handlers, openai_handlers as gateway, store
+from arena.relay import channels, exchange, handlers as relay_handlers, openai_handlers as gateway, store
 
 PIXEL = "/9j/4AAQ"
 
@@ -204,7 +204,9 @@ STRUCTURED = json.dumps({"content": "иду", "tool_calls": [{"name": "go_to", "
 def test_responses_stream_with_tool_call(tmp_path):
     async def scenario(client, ctx):
         seen = []
-        agent = asyncio.create_task(_agent(client, "h", STRUCTURED, "json", seen=seen))
+        lane = channels.slug_channel(RESPONSES["model"])
+        assert lane != "h", "a qualified model id must not share a mailbox with the bare leaf"
+        agent = asyncio.create_task(_agent(client, lane, STRUCTURED, "json", seen=seen))
         resp = await client.post("/openai/v1/responses", json=RESPONSES)
         text = await resp.text()
         await agent
@@ -570,7 +572,9 @@ def test_auth_lockout_keeps_its_status_and_retry_after(tmp_path):
 
 def test_model_label_picks_the_channel_and_missing_model_uses_agent(tmp_path):
     async def scenario(client, ctx):
-        first = asyncio.create_task(_agent(client, "gpt-5-4-mini", "one"))
+        lane = channels.slug_channel("openai/GPT-5.4-mini")
+        assert lane.startswith("gpt-5-4-mini-"), lane
+        first = asyncio.create_task(_agent(client, lane, "one"))
         resp_one = await client.post(
             "/openai/v1/chat/completions",
             json={"model": "openai/GPT-5.4-mini", "messages": [{"role": "user", "content": "x"}]},
