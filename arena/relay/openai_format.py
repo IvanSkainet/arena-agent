@@ -1,0 +1,417 @@
+"""OpenAI wire formats for the relay gateway (#730). Pure functions only.
+
+Two directions:
+
+* a Chat Completions or Responses request becomes a transcript an agent
+  can read in one look, with images written out as files;
+* an ``Answer`` becomes the JSON or the stream events each API promises.
+
+Kept free of I/O (image bytes go through a callback) so every branch is
+testable without a server, and free of any client's quirks: this follows
+the published API shapes, not what one program happens to send.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from arena.relay.answers import Answer, ToolCall
+
+KIND_CHAT = "openai.chat"
+KIND_RESPONSES = "openai.responses"
+OWNED_BY = "arena-relay"
+ZERO_USAGE_CHAT = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+ZERO_USAGE_RESPONSES = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+
+_DATA_URL_RE = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.IGNORECASE | re.DOTALL)
+_IMAGE_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png",
+              "image/webp": "webp", "image/gif": "gif"}
+_TEXT_PART_TYPES = ("text", "input_text", "output_text")
+_IMAGE_PART_TYPES = ("image_url", "input_image")
+
+SaveImage = Callable[[bytes, str], str]
+
+
+class RequestError(ValueError):
+    """A request the gateway refuses, with the HTTP status to refuse it with."""
+
+    def __init__(self, message: str, *, status: int = 400,
+                 code: str = "invalid_request_error", param: str | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.param = param
+
+
+@dataclass(frozen=True)
+class Rendered:
+    """A request as the agent will see it."""
+
+    kind: str
+    model: str
+    stream: bool
+    sections: tuple[str, ...]
+    tools: tuple[str, ...] = field(default_factory=tuple)
+    images: tuple[str, ...] = field(default_factory=tuple)
+    include_usage: bool = False
+
+
+def error_payload(message: str, *, kind: str = "invalid_request_error",
+                  code: str | None = None, param: str | None = None) -> dict[str, Any]:
+    """The error envelope every OpenAI SDK knows how to read."""
+    return {"error": {"message": message, "type": kind, "param": param, "code": code}}
+
+
+# --------------------------------------------------------------------- input
+
+
+def _image_ref(url: Any, save_image: SaveImage, images: list[str]) -> str:
+    text = str(url or "")
+    match = _DATA_URL_RE.match(text)
+    if match is None:
+        return f"[image url: {text[:500]}]"
+    mime = match.group(1).lower()
+    try:
+        raw = base64.b64decode(match.group(2), validate=False)
+    except (binascii.Error, ValueError) as exc:
+        raise RequestError(f"image data is not valid base64: {exc}", param="messages") from exc
+    path = save_image(raw, _IMAGE_EXT.get(mime, "bin"))
+    images.append(path)
+    return f"[image: {path}]"
+
+
+def _part_text(part: Any, save_image: SaveImage, images: list[str]) -> str:
+    if isinstance(part, str):
+        return part
+    if not isinstance(part, dict):
+        return ""
+    kind = str(part.get("type") or "")
+    if kind in _TEXT_PART_TYPES:
+        return str(part.get("text") or "")
+    if kind in _IMAGE_PART_TYPES:
+        ref = part.get("image_url")
+        url = ref.get("url") if isinstance(ref, dict) else ref
+        return _image_ref(url, save_image, images)
+    return f"[{kind or 'unknown'} part omitted]"
+
+
+def _content_text(content: Any, save_image: SaveImage, images: list[str]) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        return "\n".join(_part_text(part, save_image, images) for part in content)
+    return _part_text(content, save_image, images) if isinstance(content, dict) else str(content)
+
+
+def _call_line(call_id: Any, name: Any, arguments: Any) -> str:
+    args = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False)
+    return f"[tool_call {call_id or '?'}] {name or '?'} {args or '{}'}"
+
+
+def _chat_section(msg: Any, save_image: SaveImage, images: list[str]) -> str:
+    if not isinstance(msg, dict):
+        raise RequestError("each message must be an object", param="messages")
+    role = str(msg.get("role") or "user")
+    head = f"## {role}"
+    if msg.get("tool_call_id"):
+        head += f" {msg['tool_call_id']}"
+    lines = [head]
+    text = _content_text(msg.get("content"), save_image, images)
+    if text:
+        lines.append(text)
+    for call in msg.get("tool_calls") or []:
+        func = call.get("function") or {} if isinstance(call, dict) else {}
+        lines.append(_call_line(call.get("id") if isinstance(call, dict) else "",
+                                func.get("name"), func.get("arguments")))
+    return "\n".join(lines)
+
+
+def _tool_names(tools: Any) -> tuple[str, ...]:
+    names = []
+    for tool in tools if isinstance(tools, list) else []:
+        if not isinstance(tool, dict):
+            continue
+        func = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        names.append(str(func.get("name") or tool.get("type") or "?"))
+    return tuple(names)
+
+
+def _require_object(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise RequestError("request body must be a JSON object")
+    return data
+
+
+def render_chat(data: Any, save_image: SaveImage) -> Rendered:
+    """Chat Completions request -> transcript sections."""
+    body = _require_object(data)
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise RequestError("'messages' must be a non-empty list", param="messages")
+    images: list[str] = []
+    sections = tuple(_chat_section(msg, save_image, images) for msg in messages)
+    options = body.get("stream_options")
+    return Rendered(
+        kind=KIND_CHAT,
+        model=str(body.get("model") or ""),
+        stream=body.get("stream") is True,
+        sections=sections,
+        tools=_tool_names(body.get("tools")),
+        images=tuple(images),
+        include_usage=isinstance(options, dict) and options.get("include_usage") is True,
+    )
+
+
+def _item_section(item: Any, save_image: SaveImage, images: list[str]) -> str:
+    if isinstance(item, str):
+        return f"## user\n{item}"
+    if not isinstance(item, dict):
+        raise RequestError("each input item must be an object or a string", param="input")
+    kind = str(item.get("type") or "message")
+    if kind == "function_call":
+        return "## assistant\n" + _call_line(item.get("call_id"), item.get("name"), item.get("arguments"))
+    if kind == "function_call_output":
+        return f"## tool {item.get('call_id') or '?'}\n" + _content_text(item.get("output"), save_image, images)
+    if kind == "message":
+        return f"## {item.get('role') or 'user'}\n" + _content_text(item.get("content"), save_image, images)
+    if kind == "reasoning":
+        return ""
+    return f"## item\n[{kind} item omitted]"
+
+
+def render_responses(data: Any, save_image: SaveImage) -> Rendered:
+    """Responses API request -> transcript sections."""
+    body = _require_object(data)
+    raw_input = body.get("input")
+    if isinstance(raw_input, str):
+        raw_input = [raw_input]
+    if not isinstance(raw_input, list) or not raw_input:
+        raise RequestError("'input' must be a non-empty string or list", param="input")
+    images: list[str] = []
+    sections = []
+    if body.get("instructions"):
+        sections.append(f"## system\n{body['instructions']}")
+    sections.extend(_item_section(item, save_image, images) for item in raw_input)
+    return Rendered(
+        kind=KIND_RESPONSES,
+        model=str(body.get("model") or ""),
+        stream=body.get("stream") is True,
+        sections=tuple(section for section in sections if section),
+        tools=_tool_names(body.get("tools")),
+        images=tuple(images),
+    )
+
+
+def transcript(rendered: Rendered, *, request_path: str = "") -> str:
+    """The message body an agent reads. Header lines start with ``#``."""
+    head = [f"# {rendered.kind} model={rendered.model or '-'} stream={str(rendered.stream).lower()}"]
+    if request_path:
+        head.append(f"# full request (tool schemas, parameters): {request_path}")
+    if rendered.tools:
+        head.append("# tools: " + ", ".join(rendered.tools))
+        head.append('# to call tools reply with format=json: {"content": "", '
+                    '"tool_calls": [{"name": "...", "arguments": {}}]}')
+    head.append("# a plain reply becomes the assistant message")
+    return "\n".join(head) + "\n\n" + "\n\n".join(rendered.sections) + "\n"
+
+
+def strip_image_data(value: Any) -> Any:
+    """Copy of a request with inline image bytes replaced by a marker.
+
+    The saved request is for reading tool schemas and parameters; the
+    decoded images already sit next to it as files.
+    """
+    if isinstance(value, dict):
+        return {key: strip_image_data(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [strip_image_data(item) for item in value]
+    if isinstance(value, str) and _DATA_URL_RE.match(value):
+        return f"[inline image, {len(value)} characters, saved as a file]"
+    return value
+
+
+# -------------------------------------------------------------------- output
+
+
+def _chat_calls(calls: tuple[ToolCall, ...], *, indexed: bool) -> list[dict[str, Any]]:
+    out = []
+    for index, call in enumerate(calls):
+        entry: dict[str, Any] = {"id": call.call_id, "type": "function",
+                                 "function": {"name": call.name, "arguments": call.arguments}}
+        if indexed:
+            entry = {"index": index, **entry}
+        out.append(entry)
+    return out
+
+
+def _finish_reason(answer: Answer) -> str:
+    return "tool_calls" if answer.tool_calls else "stop"
+
+
+def chat_completion(answer: Answer, *, model: str, request_id: str, created: int) -> dict[str, Any]:
+    """Non-streaming Chat Completions body."""
+    message: dict[str, Any] = {"role": "assistant", "content": answer.content or None}
+    if answer.tool_calls:
+        message["tool_calls"] = _chat_calls(answer.tool_calls, indexed=False)
+    return {
+        "id": f"chatcmpl-{request_id}",
+        "object": "chat.completion",
+        "created": created,
+        "model": model,
+        "choices": [{"index": 0, "message": message, "finish_reason": _finish_reason(answer)}],
+        "usage": dict(ZERO_USAGE_CHAT),
+    }
+
+
+def _chunk(request_id: str, created: int, model: str, delta: dict[str, Any],
+           finish: str | None) -> dict[str, Any]:
+    return {
+        "id": f"chatcmpl-{request_id}",
+        "object": "chat.completion.chunk",
+        "created": created,
+        "model": model,
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+    }
+
+
+def chat_first_chunk(*, model: str, request_id: str, created: int) -> dict[str, Any]:
+    """The role chunk; safe to send before the agent has answered."""
+    return _chunk(request_id, created, model, {"role": "assistant", "content": ""}, None)
+
+
+def chat_chunks(answer: Answer, *, model: str, request_id: str, created: int,
+                include_usage: bool = False) -> list[dict[str, Any]]:
+    """Chunks that follow the role chunk in a streamed Chat Completion."""
+    chunks = []
+    if answer.content:
+        chunks.append(_chunk(request_id, created, model, {"content": answer.content}, None))
+    if answer.tool_calls:
+        chunks.append(_chunk(request_id, created, model,
+                             {"tool_calls": _chat_calls(answer.tool_calls, indexed=True)}, None))
+    chunks.append(_chunk(request_id, created, model, {}, _finish_reason(answer)))
+    if include_usage:
+        usage_chunk = _chunk(request_id, created, model, {}, None)
+        usage_chunk["choices"] = []
+        usage_chunk["usage"] = dict(ZERO_USAGE_CHAT)
+        chunks.append(usage_chunk)
+    return chunks
+
+
+def _message_item(answer: Answer, request_id: str, *, done: bool) -> dict[str, Any]:
+    content = [{"type": "output_text", "text": answer.content, "annotations": []}] if done else []
+    return {"id": f"msg_{request_id}", "type": "message", "role": "assistant",
+            "status": "completed" if done else "in_progress", "content": content}
+
+
+def _call_item(call: ToolCall, index: int, request_id: str, *, done: bool) -> dict[str, Any]:
+    return {"id": f"fc_{request_id}_{index}", "type": "function_call",
+            "status": "completed" if done else "in_progress",
+            "call_id": call.call_id, "name": call.name,
+            "arguments": call.arguments if done else ""}
+
+
+def response_items(answer: Answer, request_id: str) -> list[dict[str, Any]]:
+    """Finished output items of a Responses API result."""
+    items = []
+    if answer.content:
+        items.append(_message_item(answer, request_id, done=True))
+    items.extend(_call_item(call, index, request_id, done=True)
+                 for index, call in enumerate(answer.tool_calls))
+    return items
+
+
+def response_object(*, model: str, request_id: str, created: int, status: str,
+                    output: list[dict[str, Any]] | None = None,
+                    error: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A Responses API ``response`` object in the given state."""
+    body: dict[str, Any] = {
+        "id": f"resp_{request_id}",
+        "object": "response",
+        "created_at": created,
+        "status": status,
+        "model": model,
+        "output": output or [],
+        "error": error,
+    }
+    if status == "completed":
+        body["usage"] = dict(ZERO_USAGE_RESPONSES)
+    return body
+
+
+def _message_events(answer: Answer, request_id: str, index: int) -> list[dict[str, Any]]:
+    item_id = f"msg_{request_id}"
+    part = {"type": "output_text", "text": "", "annotations": []}
+    done_part = {**part, "text": answer.content}
+    where = {"item_id": item_id, "output_index": index, "content_index": 0}
+    return [
+        {"type": "response.output_item.added", "output_index": index,
+         "item": _message_item(answer, request_id, done=False)},
+        {"type": "response.content_part.added", **where, "part": part},
+        {"type": "response.output_text.delta", **where, "delta": answer.content},
+        {"type": "response.output_text.done", **where, "text": answer.content},
+        {"type": "response.content_part.done", **where, "part": done_part},
+        {"type": "response.output_item.done", "output_index": index,
+         "item": _message_item(answer, request_id, done=True)},
+    ]
+
+
+def _call_events(call: ToolCall, call_index: int, request_id: str, index: int) -> list[dict[str, Any]]:
+    item_id = f"fc_{request_id}_{call_index}"
+    where = {"item_id": item_id, "output_index": index}
+    return [
+        {"type": "response.output_item.added", "output_index": index,
+         "item": _call_item(call, call_index, request_id, done=False)},
+        {"type": "response.function_call_arguments.delta", **where, "delta": call.arguments},
+        {"type": "response.function_call_arguments.done", **where, "arguments": call.arguments},
+        {"type": "response.output_item.done", "output_index": index,
+         "item": _call_item(call, call_index, request_id, done=True)},
+    ]
+
+
+def response_start_events(*, model: str, request_id: str, created: int) -> list[dict[str, Any]]:
+    """Events that open a streamed response; sent before the agent answers."""
+    opening = response_object(model=model, request_id=request_id, created=created, status="in_progress")
+    return [{"type": "response.created", "response": opening},
+            {"type": "response.in_progress", "response": opening}]
+
+
+def response_finish_events(answer: Answer, *, model: str, request_id: str,
+                           created: int) -> list[dict[str, Any]]:
+    """Events that deliver the agent's answer and close the response."""
+    events: list[dict[str, Any]] = []
+    index = 0
+    if answer.content:
+        events.extend(_message_events(answer, request_id, index))
+        index += 1
+    for call_index, call in enumerate(answer.tool_calls):
+        events.extend(_call_events(call, call_index, request_id, index))
+        index += 1
+    final = response_object(model=model, request_id=request_id, created=created,
+                            status="completed", output=response_items(answer, request_id))
+    events.append({"type": "response.completed", "response": final})
+    return events
+
+
+def response_failed_event(message: str, code: str, *, model: str, request_id: str,
+                          created: int) -> dict[str, Any]:
+    """The terminal event of a streamed response that could not be answered."""
+    failed = response_object(model=model, request_id=request_id, created=created,
+                             status="failed", error={"code": code, "message": message})
+    return {"type": "response.failed", "response": failed}
+
+
+def number_events(events: list[dict[str, Any]], start: int = 0) -> list[dict[str, Any]]:
+    """Attach the ``sequence_number`` the Responses stream carries."""
+    return [{**event, "sequence_number": start + offset} for offset, event in enumerate(events)]
+
+
+def models_list(names: list[str]) -> dict[str, Any]:
+    """Body of ``GET /models``."""
+    return {"object": "list",
+            "data": [{"id": name, "object": "model", "created": 0, "owned_by": OWNED_BY}
+                     for name in names]}

@@ -1,0 +1,358 @@
+"""OpenAI-compatible endpoints answered by a live agent session (#730).
+
+    GET  /openai/v1/models
+    POST /openai/v1/chat/completions
+    POST /openai/v1/responses
+    POST /openai/v1/embeddings      (always an honest refusal)
+
+Any program that can talk to an OpenAI-style endpoint can be pointed at
+``http://<bridge>/openai/v1`` with the bridge token as its API key. The
+request is queued on a relay channel named after ``model``; an agent takes
+it with ``/v1/relay/poll?channel=<name>`` (or the ``relay.check`` tool) and
+answers with ``/v1/relay/reply``. The HTTP connection stays open meanwhile.
+
+There is no model behind this, so the failure modes are stated rather
+than hidden:
+
+* **503 ``agent_unavailable``** -- nobody is polling the channel. The
+  bridge cannot wake a session that is not running.
+* **504 ``agent_timeout``** -- an agent is there but did not answer in
+  time. Marked ``x-should-retry: false``: resending the same prompt to the
+  same busy agent only queues a duplicate.
+
+The routes sit outside ``/v1/*`` on purpose: they follow someone else's
+contract and must not be mistaken for the bridge's own API.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+
+from arena.relay import answers, channels, exchange, openai_format as fmt, store
+
+MAX_PROMPT_BYTES = 1024 * 1024
+DEFAULT_TIMEOUT_S = 300.0
+MIN_TIMEOUT_S = 1.0
+MAX_TIMEOUT_S = 900.0
+ABSENT_GRACE_S = 20.0
+KEEPALIVE_S = 10.0
+RETRY_AFTER_S = 15
+PRUNE_EVERY_S = 3600.0
+TIMEOUT_HEADER = "X-Relay-Timeout"
+NO_RETRY = {"x-should-retry": "false"}
+SSE_HEADERS = {"Content-Type": "text/event-stream; charset=utf-8",
+               "Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+@dataclass(frozen=True)
+class OpenAIHandlers:
+    models: Callable[..., Any]
+    chat_completions: Callable[..., Any]
+    responses: Callable[..., Any]
+    embeddings: Callable[..., Any]
+
+
+@dataclass(frozen=True)
+class _Failure:
+    status: int
+    message: str
+    kind: str
+    code: str
+    headers: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _Job:
+    """One accepted request, queued and waiting for its answer."""
+
+    root: Path
+    channel: str
+    message_id: str
+    request_id: str
+    created: int
+    rendered: fmt.Rendered
+
+
+def clamp_timeout(raw: Any) -> float:
+    """Caller-requested patience, kept inside a survivable range."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT_S
+    if value != value:  # NaN
+        return DEFAULT_TIMEOUT_S
+    return max(MIN_TIMEOUT_S, min(value, MAX_TIMEOUT_S))
+
+
+def _sse_data(payload: Any) -> bytes:
+    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    return f"data: {text}\n\n".encode()
+
+
+def _sse_event(event: dict[str, Any]) -> bytes:
+    return f"event: {event['type']}\n".encode() + _sse_data(event)
+
+
+class _ChatWire:
+    """Chat Completions: how to speak it once an answer exists."""
+
+    render = staticmethod(fmt.render_chat)
+
+    @staticmethod
+    def body(job: _Job, answer: answers.Answer) -> dict[str, Any]:
+        return fmt.chat_completion(answer, model=job.rendered.model,
+                                   request_id=job.request_id, created=job.created)
+
+    @staticmethod
+    def opening(job: _Job) -> list[bytes]:
+        return [_sse_data(fmt.chat_first_chunk(model=job.rendered.model, request_id=job.request_id,
+                                               created=job.created))]
+
+    @staticmethod
+    def closing(job: _Job, answer: answers.Answer) -> list[bytes]:
+        chunks = fmt.chat_chunks(answer, model=job.rendered.model, request_id=job.request_id,
+                                 created=job.created, include_usage=job.rendered.include_usage)
+        return [_sse_data(chunk) for chunk in chunks] + [_sse_data("[DONE]")]
+
+    @staticmethod
+    def failing(job: _Job, failure: _Failure) -> list[bytes]:
+        del job
+        return [_sse_data(fmt.error_payload(failure.message, kind=failure.kind, code=failure.code))]
+
+
+class _ResponsesWire:
+    """Responses API: the same three moments, different events."""
+
+    render = staticmethod(fmt.render_responses)
+
+    @staticmethod
+    def body(job: _Job, answer: answers.Answer) -> dict[str, Any]:
+        return fmt.response_object(model=job.rendered.model, request_id=job.request_id,
+                                   created=job.created, status="completed",
+                                   output=fmt.response_items(answer, job.request_id))
+
+    @staticmethod
+    def opening(job: _Job) -> list[bytes]:
+        events = fmt.response_start_events(model=job.rendered.model, request_id=job.request_id,
+                                           created=job.created)
+        return [_sse_event(event) for event in fmt.number_events(events)]
+
+    @staticmethod
+    def closing(job: _Job, answer: answers.Answer) -> list[bytes]:
+        events = fmt.response_finish_events(answer, model=job.rendered.model,
+                                            request_id=job.request_id, created=job.created)
+        return [_sse_event(event) for event in fmt.number_events(events, start=2)]
+
+    @staticmethod
+    def failing(job: _Job, failure: _Failure) -> list[bytes]:
+        event = fmt.response_failed_event(failure.message, failure.code, model=job.rendered.model,
+                                          request_id=job.request_id, created=job.created)
+        return [_sse_event(fmt.number_events([event], start=2)[0])]
+
+
+def _failure_for(outcome: exchange.Outcome, channel: str, timeout: float) -> _Failure | None:
+    """Translate how the exchange ended into what the caller is told."""
+    if outcome.status == exchange.NO_AGENT:
+        return _Failure(503, f"no agent session is polling relay channel '{channel}'; "
+                             "the bridge cannot wake one, start it and retry",
+                        "server_error", "agent_unavailable", {"Retry-After": str(RETRY_AFTER_S)})
+    if outcome.status == exchange.TIMEOUT:
+        return _Failure(504, f"the agent on relay channel '{channel}' did not answer "
+                             f"within {timeout:g} s", "server_error", "agent_timeout", dict(NO_RETRY))
+    if outcome.status == exchange.DISCONNECTED:
+        return _Failure(499, "client closed the connection", "server_error", "client_closed", {})
+    return None
+
+
+def _answer_of(outcome: exchange.Outcome) -> answers.Answer:
+    reply = outcome.reply
+    if reply is None:
+        return answers.Answer()
+    return answers.parse_reply(reply.body, reply.meta.get("format"))
+
+
+def _declined(answer: answers.Answer) -> _Failure | None:
+    if not answer.error_message:
+        return None
+    return _Failure(answer.error_status, answer.error_message, "server_error", "agent_declined",
+                    dict(NO_RETRY))
+
+
+def _queue(root: Path, channel: str, data: Any, wire: Any) -> _Job:
+    """Blocking part of accepting a request: files, then the mailbox."""
+    token = uuid.uuid4().hex[:12]
+    folder = exchange.new_attachment_dir(root, token)
+    counter = iter(range(1, 10_000))
+
+    def save_image(raw: bytes, ext: str) -> str:
+        path = folder / f"image-{next(counter)}.{ext}"
+        path.write_bytes(raw)
+        return str(path)
+
+    rendered = wire.render(data, save_image)
+    request_path = folder / "request.json"
+    request_path.write_text(json.dumps(fmt.strip_image_data(data), ensure_ascii=False, indent=1),
+                            encoding="utf-8")
+    body = fmt.transcript(rendered, request_path=str(request_path))
+    if len(body.encode("utf-8")) > MAX_PROMPT_BYTES:
+        raise fmt.RequestError(f"prompt is larger than {MAX_PROMPT_BYTES} bytes of text",
+                               status=413, code="context_length_exceeded")
+    meta = {"kind": rendered.kind, "model": rendered.model, "channel": channel,
+            "stream": rendered.stream, "tools": list(rendered.tools),
+            "images": list(rendered.images), "request_path": str(request_path)}
+    msg = store.send_message(root, body, sender=f"openai:{channel}", meta=meta,
+                             max_bytes=MAX_PROMPT_BYTES)
+    return _Job(root=root, channel=channel, message_id=msg.id, request_id=token,
+                created=int(time.time()), rendered=rendered)
+
+
+def make_openai_handlers(ctx) -> OpenAIHandlers:
+    """Build the gateway endpoints on the relay's handler context."""
+    last_prune = {"at": 0.0}
+
+    def _error(failure: _Failure) -> web.Response:
+        resp = ctx.cors_json_response(
+            fmt.error_payload(failure.message, kind=failure.kind, code=failure.code),
+            status=failure.status)
+        resp.headers.update(failure.headers)
+        return resp
+
+    def _denied(request: web.Request) -> web.Response | None:
+        refused = ctx.require_auth(request)
+        if not refused:
+            ctx.record_request()
+            return None
+        return _error(_Failure(refused.status, "missing or invalid bridge token",
+                               "authentication_error", "invalid_api_key", {}))
+
+    async def _run(func: Callable[[], Any]) -> Any:
+        return await asyncio.get_running_loop().run_in_executor(ctx.executor, func)
+
+    async def _maybe_prune(root: Path) -> None:
+        now = time.monotonic()
+        if last_prune["at"] and now - last_prune["at"] < PRUNE_EVERY_S:
+            return
+        last_prune["at"] = now
+        with contextlib.suppress(Exception):  # housekeeping must never fail a request
+            await _run(lambda: exchange.prune_attachments(root))
+
+    def _hooks(request: web.Request, tick: Callable[[], Any] | None = None) -> exchange.Hooks:
+        async def is_gone() -> bool:
+            transport = request.transport
+            return transport is None or transport.is_closing()
+
+        if tick is None:
+            return exchange.Hooks(run=_run, is_gone=is_gone)
+        return exchange.Hooks(run=_run, is_gone=is_gone, tick=tick)
+
+    def _audit(job: _Job, status: str, waited: float) -> None:
+        ctx.audit({"type": "relay.openai", "kind": job.rendered.kind, "channel": job.channel,
+                   "id": job.message_id, "status": status, "waited_s": round(waited, 3)})
+
+    async def _plain(request: web.Request, job: _Job, wire: Any, policy: exchange.WaitPolicy) -> web.Response:
+        outcome = await exchange.await_reply(job.root, job.message_id, policy, _hooks(request))
+        answer = _answer_of(outcome)
+        failure = _failure_for(outcome, job.channel, policy.timeout_s) or _declined(answer)
+        _audit(job, failure.code if failure else outcome.status, outcome.waited_s)
+        if failure:
+            return _error(failure)
+        return ctx.cors_json_response(wire.body(job, answer))
+
+    async def _streamed(request: web.Request, job: _Job, wire: Any,
+                        policy: exchange.WaitPolicy) -> web.StreamResponse:
+        resp = web.StreamResponse(status=200, headers=SSE_HEADERS)
+        await resp.prepare(request)
+        last_write = {"at": time.monotonic()}
+
+        async def write(frames: list[bytes]) -> None:
+            for frame in frames:
+                await resp.write(frame)
+            last_write["at"] = time.monotonic()
+
+        async def keepalive() -> None:
+            if time.monotonic() - last_write["at"] >= KEEPALIVE_S:
+                await write([b": keepalive\n\n"])
+
+        with contextlib.suppress(ConnectionError):
+            await write(wire.opening(job))
+            outcome = await exchange.await_reply(job.root, job.message_id, policy,
+                                                 _hooks(request, keepalive))
+            answer = _answer_of(outcome)
+            failure = _failure_for(outcome, job.channel, policy.timeout_s) or _declined(answer)
+            _audit(job, failure.code if failure else outcome.status, outcome.waited_s)
+            await write(wire.failing(job, failure) if failure else wire.closing(job, answer))
+            await resp.write_eof()
+        return resp
+
+    async def _serve(request: web.Request, wire: Any) -> web.StreamResponse:
+        try:
+            data = await request.json()
+        except Exception as exc:  # noqa: BLE001 -- any parse error is the caller's 400
+            return _error(_Failure(400, f"invalid json: {exc}", "invalid_request_error",
+                                   "invalid_json", {}))
+        model = data.get("model") if isinstance(data, dict) else ""
+        channel = channels.slug_channel(model)
+        root = channels.channel_root(ctx.relay_root(), channel)
+        try:
+            job = await _run(lambda: _queue(root, channel, data, wire))
+        except fmt.RequestError as exc:
+            return _error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}))
+        await _maybe_prune(root)
+        policy = exchange.WaitPolicy(timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)),
+                                     absent_grace_s=ABSENT_GRACE_S)
+        if job.rendered.stream:
+            return await _streamed(request, job, wire, policy)
+        return await _plain(request, job, wire, policy)
+
+    async def _guarded(request: web.Request, wire: Any) -> web.StreamResponse:
+        refused = _denied(request)
+        if refused is not None:
+            return refused
+        try:
+            return await _serve(request, wire)
+        except Exception as exc:  # noqa: BLE001 -- the caller must get an OpenAI-shaped 500
+            ctx.record_request(is_error=True, count_request=False)
+            return _error(_Failure(500, f"{type(exc).__name__}: {exc}", "server_error",
+                                   "bridge_error", {}))
+
+    async def handle_v1_openai_models(request: web.Request) -> web.Response:
+        """GET /openai/v1/models -- one entry per relay channel."""
+        refused = _denied(request)
+        if refused is not None:
+            return refused
+        names = await _run(lambda: channels.list_channels(ctx.relay_root()))
+        return ctx.cors_json_response(fmt.models_list(names or ["agent"]))
+
+    async def handle_v1_openai_chat_completions(request: web.Request) -> web.StreamResponse:
+        """POST /openai/v1/chat/completions -- answered by the live agent."""
+        return await _guarded(request, _ChatWire)
+
+    async def handle_v1_openai_responses(request: web.Request) -> web.StreamResponse:
+        """POST /openai/v1/responses -- answered by the live agent."""
+        return await _guarded(request, _ResponsesWire)
+
+    async def handle_v1_openai_embeddings(request: web.Request) -> web.Response:
+        """POST /openai/v1/embeddings -- refused: an agent is not a vector model."""
+        refused = _denied(request)
+        if refused is not None:
+            return refused
+        return _error(_Failure(
+            501, "embeddings are not available: this endpoint is answered by a live agent "
+                 "session, which cannot produce vectors", "invalid_request_error",
+            "embeddings_unsupported", dict(NO_RETRY)))
+
+    return OpenAIHandlers(
+        models=handle_v1_openai_models,
+        chat_completions=handle_v1_openai_chat_completions,
+        responses=handle_v1_openai_responses,
+        embeddings=handle_v1_openai_embeddings,
+    )

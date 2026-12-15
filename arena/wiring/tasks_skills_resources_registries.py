@@ -6,6 +6,7 @@ from typing import Any
 
 from arena import home as arena_home
 from arena.app_keys import APP_CFG
+from arena.relay.openai_handlers import make_openai_handlers
 from arena.wiring.env import RuntimeEnv
 from arena.wiring.extension_bridge_wiring import build_extension_bridge_registry
 from arena.wiring.mission_lifecycle_wiring import build_mission_lifecycle_registry
@@ -70,6 +71,15 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     })
     registry.update({"_relay_handler_ctx": relay_handler_ctx,
                      "_relay_handlers": relay_handlers})
+    # #730: OpenAI-compatible gateway; same mailbox, same context.
+    openai_handlers = make_openai_handlers(relay_handler_ctx)
+    env.export_handler_attrs(registry, openai_handlers, {
+        "handle_v1_openai_models": "models",
+        "handle_v1_openai_chat_completions": "chat_completions",
+        "handle_v1_openai_responses": "responses",
+        "handle_v1_openai_embeddings": "embeddings",
+    })
+    registry.update({"_openai_handlers": openai_handlers})
 
     from arena.game.boe_handlers import make_boe_handlers
 

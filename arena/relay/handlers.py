@@ -34,7 +34,7 @@ from typing import Any
 from aiohttp import web
 
 from arena.handler_helpers import authed
-from arena.relay import lifecycle, store
+from arena.relay import answers, channels, lifecycle, store
 
 # A long-poll longer than this risks being cut by a tunnel or proxy
 # mid-flight, which looks to the caller like a lost message.
@@ -69,6 +69,25 @@ def _clamp_wait(raw: Any, *, default: float = 0.0) -> float:
 # relay has no background loop of its own, and adding one for a directory
 # that grows by a few files a day would cost more than it saves.
 PRUNE_EVERY_S = 3600.0
+
+
+def _channel_root(ctx: Any, request: web.Request, data: Any = None):
+    """Mailbox directory for the channel named in the body or the query.
+
+    Raises ``ValueError`` for a malformed name; the empty name is the
+    original operator mailbox, so existing callers are unaffected.
+    """
+    named = data.get("channel") if isinstance(data, dict) else None
+    return channels.channel_root(ctx.relay_root(), named or request.query.get("channel", ""))
+
+
+def _checked_reply_meta(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate an optional reply ``format`` while the agent can still fix it."""
+    reply_format = answers.normalize_format(data.get("format"))
+    if reply_format == answers.FORMAT_JSON:
+        answers.parse_structured(str(data.get("body") or ""))
+        return {"format": reply_format}
+    return {}
 
 
 def make_relay_handlers(ctx) -> RelayHandlers:
@@ -112,8 +131,8 @@ def make_relay_handlers(ctx) -> RelayHandlers:
         body = data.get("body", "")
         sender = str(data.get("sender") or "operator")[:64]
         loop = asyncio.get_running_loop()
-        root = ctx.relay_root()
         try:
+            root = _channel_root(ctx, request, data)
             msg = await loop.run_in_executor(
                 ctx.executor, lambda: store.send_message(
                     root, body, sender=sender, meta=data.get("meta") or {}))
@@ -146,7 +165,10 @@ def make_relay_handlers(ctx) -> RelayHandlers:
         # know that before deciding whether to wait for a reply. The heartbeat
         # is file-backed so MCP Agent Mode polls and HTTP polls share it.
         wait = _clamp_wait(request.query.get("wait", "25"), default=25.0)
-        root = ctx.relay_root()
+        try:
+            root = _channel_root(ctx, request)
+        except ValueError as exc:
+            return ctx.cors_json_response({"ok": False, "error": str(exc)}, status=400)
         loop = asyncio.get_running_loop()
         # Heartbeat persistence is advisory. Keep its blocking disk I/O and
         # failures isolated from the durable message-claim path.
@@ -174,13 +196,14 @@ def make_relay_handlers(ctx) -> RelayHandlers:
             return ctx.cors_json_response(
                 {"ok": False, "error": f"invalid json: {exc}"}, status=400)
         loop = asyncio.get_running_loop()
-        root = ctx.relay_root()
         try:
+            root = _channel_root(ctx, request, data)
+            meta = _checked_reply_meta(data)
             msg = await loop.run_in_executor(
                 ctx.executor, lambda: store.post_reply(
                     root, str(data.get("in_reply_to") or ""),
                     data.get("body", ""),
-                    sender=str(data.get("sender") or "agent")[:64]))
+                    sender=str(data.get("sender") or "agent")[:64], meta=meta))
         except ValueError as exc:
             return ctx.cors_json_response(
                 {"ok": False, "error": str(exc)}, status=400)
@@ -193,7 +216,10 @@ def make_relay_handlers(ctx) -> RelayHandlers:
         """GET /v1/relay/replies?in_reply_to=&wait=0 — collect answers."""
         target = request.query.get("in_reply_to", "")
         wait = _clamp_wait(request.query.get("wait", "0"))
-        root = ctx.relay_root()
+        try:
+            root = _channel_root(ctx, request)
+        except ValueError as exc:
+            return ctx.cors_json_response({"ok": False, "error": str(exc)}, status=400)
         loop = asyncio.get_running_loop()
         if wait > 0 and target:
             msg = await loop.run_in_executor(
@@ -210,7 +236,10 @@ def make_relay_handlers(ctx) -> RelayHandlers:
     @authed(ctx)
     async def handle_v1_relay_status(request: web.Request) -> web.Response:
         """GET /v1/relay/status — depth, and whether an agent is polling."""
-        root = ctx.relay_root()
+        try:
+            root = _channel_root(ctx, request)
+        except ValueError as exc:
+            return ctx.cors_json_response({"ok": False, "error": str(exc)}, status=400)
         loop = asyncio.get_running_loop()
         depth = await loop.run_in_executor(
             ctx.executor, lambda: store.inbox_depth(root))
@@ -222,6 +251,8 @@ def make_relay_handlers(ctx) -> RelayHandlers:
             "inbox_depth": depth,
             **snapshot,
             "max_wait_s": MAX_WAIT_S,
+            "channels": await loop.run_in_executor(
+                ctx.executor, lambda: channels.list_channels(ctx.relay_root())),
         })
 
     return RelayHandlers(

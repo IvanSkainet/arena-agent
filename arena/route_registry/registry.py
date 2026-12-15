@@ -328,6 +328,12 @@ ROUTES: list[Route] = [
     ('POST'  , '/v1/relay/reply'                                 , 'handle_v1_relay_reply'                      , 'domain', None),
     ('GET'   , '/v1/relay/replies'                               , 'handle_v1_relay_replies'                    , 'domain', None),
     ('GET'   , '/v1/relay/status'                                , 'handle_v1_relay_status'                     , 'domain', None),
+    # #730: OpenAI-compatible gateway answered by a live agent session.
+    # Outside /v1/* on purpose -- these follow OpenAI's contract, not ours.
+    ('GET'   , '/openai/v1/models'                               , 'handle_v1_openai_models'                       , 'domain', None),
+    ('POST'  , '/openai/v1/chat/completions'                     , 'handle_v1_openai_chat_completions'             , 'domain', None),
+    ('POST'  , '/openai/v1/responses'                            , 'handle_v1_openai_responses'                    , 'domain', None),
+    ('POST'  , '/openai/v1/embeddings'                           , 'handle_v1_openai_embeddings'                   , 'domain', None),
     ('GET'   , '/v1/game/boe/status'                             , 'handle_v1_boe_status'                       , 'domain', None),
     ('POST'  , '/v1/game/boe/wait_inbox'                         , 'handle_v1_boe_wait_inbox'                   , 'domain', None),
     ('GET'   , '/v1/game/boe/read_turn'                          , 'handle_v1_boe_read_turn'                    , 'domain', None),

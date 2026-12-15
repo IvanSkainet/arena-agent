@@ -180,15 +180,21 @@ def agent_poll_age(root: Path, *, now: Any = time.time) -> float | None:
 
 
 def send_message(root: Path, body: str, *, sender: str = "operator",
-                 meta: dict[str, Any] | None = None) -> RelayMessage:
-    """Queue a message for the agent. Raises ValueError on bad input."""
+                 meta: dict[str, Any] | None = None,
+                 max_bytes: int = MAX_BODY_BYTES) -> RelayMessage:
+    """Queue a message for the agent. Raises ValueError on bad input.
+
+    ``max_bytes`` exists for callers that relay a whole prompt rather than
+    an operator's sentence (the OpenAI-compatible gateway, #730). The
+    default stays at ``MAX_BODY_BYTES`` so the operator surface is unchanged.
+    """
     if not isinstance(body, str) or not body.strip():
         raise ValueError("message body is required")
     encoded = body.encode("utf-8")
-    if len(encoded) > MAX_BODY_BYTES:
+    if len(encoded) > max_bytes:
         raise ValueError(
             f"message is {len(encoded)} bytes; the relay caps a single "
-            f"message at {MAX_BODY_BYTES} (use /v1/fs for files)"
+            f"message at {max_bytes} (use /v1/fs for files)"
         )
     inbox, _claimed, _replies = _dirs(root)
     # One clock reading for both the record and the filename, so the stored
@@ -329,8 +335,13 @@ def wait_for_message(root: Path, *, timeout: float = 25.0,
 
 
 def post_reply(root: Path, in_reply_to: str, body: str, *,
-               sender: str = "agent") -> RelayMessage:
-    """Answer a message. The operator picks this up with `read_replies`."""
+               sender: str = "agent",
+               meta: dict[str, Any] | None = None) -> RelayMessage:
+    """Answer a message. The operator picks this up with `read_replies`.
+
+    ``meta`` carries optional reply attributes (for example ``format``);
+    ``in_reply_to`` always wins over a caller-supplied key of that name.
+    """
     if not isinstance(in_reply_to, str) or not in_reply_to.strip():
         raise ValueError("in_reply_to is required")
     target_id = validate_message_id(in_reply_to)
@@ -349,7 +360,7 @@ def post_reply(root: Path, in_reply_to: str, body: str, *,
         body=body,
         sender=sender,
         created_at=replied_at,
-        meta={"in_reply_to": target_id},
+        meta={**(meta or {}), "in_reply_to": target_id},
         lifecycle="replied",
     )
     name = f"{_ordering_prefix(replied_ns)}-{msg.id}.json"
