@@ -8,6 +8,7 @@ authoritative contract is the OpenAI API reference.
 from __future__ import annotations
 
 _TAG = "OpenAI gateway"
+_UNAUTHORIZED_WHY = "Missing or invalid bridge token"
 _ERROR = {
     "type": "object",
     "properties": {
@@ -86,7 +87,7 @@ def _exchange_responses(success: str) -> dict:
     return {
         "200": {"description": success},
         "400": _body_error("Malformed request: the body is not a JSON object, and the answer names the type received"),
-        "401": _error("Missing or invalid bridge token"),
+        "401": _error(_UNAUTHORIZED_WHY),
         "413": _error("Prompt larger than the relay accepts (code context_length_exceeded)"),
         "503": _error("No agent session is polling the channel (code agent_unavailable)"),
         "504": _error("The agent did not answer in time (code agent_timeout)"),
@@ -112,7 +113,7 @@ def gateway_path_items() -> dict:
                 "tags": [_TAG],
                 "responses": {
                     "200": {"description": "OpenAI model list"},
-                    "401": _error("Missing or invalid bridge token"),
+                    "401": _error(_UNAUTHORIZED_WHY),
                 },
             }
         },
@@ -156,7 +157,7 @@ def gateway_path_items() -> dict:
                 "summary": "Always refused: an agent session cannot produce vectors",
                 "tags": [_TAG],
                 "responses": {
-                    "401": _error("Missing or invalid bridge token"),
+                    "401": _error(_UNAUTHORIZED_WHY),
                     "501": _error("Embeddings are not available (code embeddings_unsupported)"),
                 },
             }

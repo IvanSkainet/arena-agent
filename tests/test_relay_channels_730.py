@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from arena.relay import channels, store
@@ -108,8 +110,14 @@ def test_labels_that_fold_to_the_same_words_get_different_channels():
 
 
 def test_the_same_label_always_gets_the_same_channel():
-    assert channels.slug_channel("gateway/Andy.v2") == channels.slug_channel("gateway/Andy.v2")
-    assert channels.slug_channel("  Mixed Case  ") == channels.slug_channel("mixed case")
+    """The suffix is a function of the label, so an agent can poll a lane again."""
+    def expected(label: str) -> str:
+        folded = label.strip().lower()
+        digest = hashlib.blake2b(folded.encode("utf-8", "surrogatepass"), digest_size=4).hexdigest()
+        return f"andy-v2-{digest}"
+
+    assert channels.slug_channel("gateway/Andy.v2") == expected("gateway/andy.v2")
+    assert channels.slug_channel("gateway/Andy.v2") == channels.slug_channel(" gateway/ANDY.v2 ")
 
 
 def test_slug_fallback_is_configurable():
