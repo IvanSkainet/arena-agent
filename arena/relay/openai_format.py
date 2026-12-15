@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from arena.handler_errors import JsonBodyError
 from arena.relay.answers import Answer, ToolCall
 
 KIND_CHAT = "openai.chat"
@@ -38,15 +39,23 @@ SaveImage = Callable[[bytes, str], str]
 
 
 class RequestError(ValueError):
-    """A request the gateway refuses, with the HTTP status to refuse it with."""
+    """A request the gateway refuses, with the HTTP status to refuse it with.
+
+    `received` carries the JSON type the body had when the refusal is about
+    the body's shape (#259). It is a word out of the five the shared helper
+    knows, never the value: the value is caller-supplied text with no
+    business being reflected out of an error envelope.
+    """
 
     def __init__(
-        self, message: str, *, status: int = 400, code: str = "invalid_request_error", param: str | None = None
+        self, message: str, *, status: int = 400, code: str = "invalid_request_error", param: str | None = None,
+        received: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.param = param
+        self.received = received
 
 
 @dataclass(frozen=True)
@@ -63,14 +72,20 @@ class Rendered:
 
 
 def error_payload(
-    message: str, *, kind: str = "invalid_request_error", code: str | None = None, param: str | None = None
+    message: str, *, kind: str = "invalid_request_error", code: str | None = None, param: str | None = None,
+    received: str | None = None,
 ) -> dict[str, Any]:
     """The error envelope every OpenAI SDK knows how to read.
 
     ``ok: false`` rides along for the bridge's own clients, which test that
     field on every response; OpenAI SDKs ignore keys they do not know.
+    ``received`` joins the same way when the refusal is about the shape of
+    the body: it names one of five JSON types, so it is not caller text.
     """
-    return {"ok": False, "error": {"message": message, "type": kind, "param": param, "code": code}}
+    payload: dict[str, Any] = {"ok": False, "error": {"message": message, "type": kind, "param": param, "code": code}}
+    if received is not None:
+        payload["received"] = received
+    return payload
 
 
 # --------------------------------------------------------------------- input
@@ -148,14 +163,27 @@ def _tool_names(tools: Any) -> tuple[str, ...]:
     for tool in tools if isinstance(tools, list) else []:
         if not isinstance(tool, dict):
             continue
-        func = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        # An explicit local, then a guard: `tool.get("function")` is typed
+        # `Any | None`, so the ternary left Pyright unable to rule None out
+        # of `func.get` (reportOptionalMemberAccess in the #856 CI run).
+        func = tool.get("function")
+        if not isinstance(func, dict):
+            func = tool
         names.append(str(func.get("name") or tool.get("type") or "?"))
     return tuple(names)
 
 
 def _require_object(data: Any) -> dict[str, Any]:
+    """Refuse a body that is JSON but not an object, naming its type (#259).
+
+    The sentence and the type word come from ``JsonBodyError``, the helper
+    every other endpoint uses: a second hand-written message would be a
+    second fact, and the document's enum is compared against that helper's
+    table by tests/test_json_object_body_contract_259.py.
+    """
     if not isinstance(data, dict):
-        raise RequestError("request body must be a JSON object")
+        refusal = JsonBodyError(data)
+        raise RequestError(str(refusal), code="invalid_json", received=refusal.received)
     return data
 
 

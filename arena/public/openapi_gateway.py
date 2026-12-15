@@ -26,9 +26,43 @@ _ERROR = {
     "required": ["error"],
 }
 
+# A body of the wrong shape is the one refusal that also says what arrived.
+# The five words are `_JSON_TYPE_NAMES` in arena/handler_errors.py -- the
+# gateway refuses with `json_object_body`, so it can name exactly what that
+# helper can name. tests/test_json_object_body_contract_259.py compares the
+# two and fails on drift, the same way it does for the bridge's own 400s.
+#
+# Not required: the same 400 answers a body that is not JSON at all, and
+# there is no type to name in that case.
+_RECEIVED = {
+    "type": "string",
+    "enum": ["null", "boolean", "number", "string", "array"],
+    "description": (
+        "The JSON type of the body that arrived. Absent when the body did "
+        "not parse as JSON at all, since then there is no type to name."
+    ),
+}
+
+_BODY_ERROR = {
+    "type": "object",
+    "properties": {**_ERROR["properties"], "received": _RECEIVED},
+    "required": ["error"],
+}
+
 
 def _error(description: str) -> dict:
     return {"description": description, "content": {"application/json": {"schema": _ERROR}}}
+
+
+def _body_error(description: str) -> dict:
+    """The 400 of an operation that reads a JSON object body.
+
+    The gateway's envelope stays OpenAI's own -- an SDK reads
+    ``error.message`` and nothing else -- so this cannot reuse the bridge's
+    `_JSON_BODY_ERROR_ENVELOPE`, whose ``error`` is a string. The one fact it
+    shares with that envelope is the list of types a refusal can name.
+    """
+    return {"description": description, "content": {"application/json": {"schema": _BODY_ERROR}}}
 
 
 def _body(properties: dict, required: list[str]) -> dict:
@@ -36,10 +70,24 @@ def _body(properties: dict, required: list[str]) -> dict:
     return {"required": True, "content": {"application/json": {"schema": schema}}}
 
 
+# The gateway answers 503 for a reason #260 does not cover: nothing is
+# missing from the machine, installing anything fixes nothing, and the
+# bridge cannot wake a session -- there is simply no live agent polling the
+# channel. Two contract tests read this list instead of a copy of it: the
+# document/behaviour equality in tests/test_tool_unavailable_contract_260.py
+# and the per-operation 503 allow-list in tests/test_api_fuzz_gate_258.py.
+NO_SESSION_OPERATIONS: tuple[tuple[str, str], ...] = (
+    ("post", "/openai/v1/chat/completions"),
+    ("post", "/openai/v1/responses"),
+)
+
+
 def _exchange_responses(success: str) -> dict:
     return {
         "200": {"description": success},
-        "400": _error("Malformed request"),
+        "400": _body_error(
+            "Malformed request: the body is not a JSON object, and the answer names the type received"
+        ),
         "401": _error("Missing or invalid bridge token"),
         "413": _error("Prompt larger than the relay accepts (code context_length_exceeded)"),
         "503": _error("No agent session is polling the channel (code agent_unavailable)"),

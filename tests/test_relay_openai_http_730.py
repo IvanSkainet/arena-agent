@@ -243,6 +243,7 @@ def test_responses_without_stream_returns_the_object(tmp_path):
 
 def test_no_agent_is_503_with_retry_after_and_the_message_is_withdrawn(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway, "ABSENT_GRACE_S", 0.3)
+    monkeypatch.setattr(gateway, "NO_LISTENER_GRACE_S", 0.3)
 
     async def scenario(client, ctx):
         resp = await client.post("/openai/v1/chat/completions", json=CHAT)
@@ -257,6 +258,109 @@ def test_no_agent_is_503_with_retry_after_and_the_message_is_withdrawn(tmp_path,
     assert "relay channel 'andy'" in body["error"]["message"]
     assert store.inbox_depth(tmp_path / "channels" / "andy") == 0
     assert ctx.audits[-1]["status"] == "agent_unavailable"
+
+
+# A body that is valid JSON but not an object, and the five words that name
+# it. Same list as tests/test_json_object_body_contract_259.py: what is being
+# pinned here is that the gateway's OpenAI-shaped 400 carries the field, not
+# that the helper produces it.
+BAD_BODIES = (("false", "boolean"), ("[]", "array"), ('"x"', "string"), ("null", "null"), ("1", "number"))
+
+
+@pytest.mark.parametrize(("raw", "word"), BAD_BODIES)
+def test_a_body_of_the_wrong_shape_names_its_type_in_the_openai_envelope(tmp_path, raw, word):
+    """The rule is #259's, the envelope is #730's (#259 on this wire).
+
+    Before this, `POST /openai/v1/chat/completions -d false` answered
+    `400 invalid json: Expecting value: line 1 column 1 (char 0)` -- the
+    parser's own exception text reflected back, and no type named, while the
+    other twenty-odd documented endpoints said exactly what to fix.
+    """
+
+    async def scenario(client, ctx):
+        resp = await client.post(
+            "/openai/v1/chat/completions", data=raw, headers={"Content-Type": "application/json"}
+        )
+        return resp.status, await resp.json(), ctx
+
+    status, body, ctx = _run(tmp_path, scenario)
+    assert status == 400
+    assert body["ok"] is False
+    assert body["received"] == word
+    assert body["error"]["type"] == "invalid_request_error"
+    assert body["error"]["code"] == "invalid_json"
+    assert word in body["error"]["message"]
+    # Nothing reached the queue, so nothing was audited and no channel
+    # directory was made for a request that never existed.
+    assert ctx.audits == []
+    assert not (tmp_path / "channels").exists()
+
+
+def test_a_body_that_is_not_json_at_all_is_refused_without_inventing_a_type(tmp_path):
+    """No parse, no type to name: `received` is absent, not a guess at null.
+
+    The document says the same thing by leaving the field out of `required`,
+    which is the half of #259 that a client can act on.
+    """
+
+    async def scenario(client, ctx):
+        resp = await client.post(
+            "/openai/v1/responses", data="not json at all", headers={"Content-Type": "application/json"}
+        )
+        return resp.status, await resp.json()
+
+    status, body = _run(tmp_path, scenario)
+    assert status == 400
+    assert "received" not in body
+    assert body["error"]["message"] == "request body must be valid JSON"
+    assert body["error"]["code"] == "invalid_json"
+
+
+def test_a_channel_nobody_ever_polled_is_not_held_open_for_the_full_grace(tmp_path, monkeypatch):
+    """Patience is for a race, not for an empty room.
+
+    ABSENT_GRACE_S covers an agent that polls every few seconds and so claims
+    the message late. On a channel with no poll at all nothing is going to
+    claim it, and the wait is actively harmful: the plain wire cannot send a
+    byte before it knows the status, so a client whose read timeout is
+    shorter than the grace gets a socket error instead of the 503 that tells
+    it to start a session and come back.
+    """
+    monkeypatch.setattr(gateway, "ABSENT_GRACE_S", 30.0)
+    monkeypatch.setattr(gateway, "NO_LISTENER_GRACE_S", 0.2)
+
+    async def scenario(client, ctx):
+        resp = await client.post("/openai/v1/chat/completions", json=CHAT)
+        return resp.status, ctx.audits[-1]["waited_s"], store.inbox_depth(tmp_path / "channels" / "andy")
+
+    status, waited, depth = _run(tmp_path, scenario)
+    assert status == 503
+    assert waited < 1.0, f"held the connection {waited}s for a channel with no listener"
+    assert depth == 0, "the doomed message was left in the inbox"
+
+
+def test_a_channel_with_a_listener_still_waits_out_the_grace(tmp_path, monkeypatch):
+    """The other half: a fresh heartbeat buys the late claim its time."""
+    monkeypatch.setattr(gateway, "ABSENT_GRACE_S", 3.0)
+    monkeypatch.setattr(gateway, "NO_LISTENER_GRACE_S", 0.2)
+
+    async def scenario(client, ctx):
+        # One idle poll is all a listener is: it says an agent is out there,
+        # not that it has claimed anything yet.
+        await client.get("/v1/relay/poll", params={"channel": "andy", "wait": "0"})
+
+        async def late_agent():
+            await asyncio.sleep(0.6)  # past the short grace, well inside the real one
+            await _agent(client, "andy", "late but answered")
+
+        agent = asyncio.create_task(late_agent())
+        resp = await client.post("/openai/v1/chat/completions", json=CHAT)
+        await agent
+        return resp.status, await resp.json()
+
+    status, body = _run(tmp_path, scenario)
+    assert status == 200
+    assert body["choices"][0]["message"]["content"] == "late but answered"
 
 
 def test_slow_agent_is_504_and_tells_the_sdk_not_to_retry(tmp_path):
@@ -283,6 +387,7 @@ def test_slow_agent_is_504_and_tells_the_sdk_not_to_retry(tmp_path):
 
 def test_stream_failure_is_reported_inside_the_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway, "ABSENT_GRACE_S", 0.3)
+    monkeypatch.setattr(gateway, "NO_LISTENER_GRACE_S", 0.3)
 
     async def scenario(client, ctx):
         chat = await client.post("/openai/v1/chat/completions", json={**CHAT, "stream": True})
@@ -519,6 +624,10 @@ def test_constants_that_clients_depend_on():
     assert gateway.NO_RETRY == {"x-should-retry": "false"}
     assert gateway.MAX_PROMPT_BYTES == 1024 * 1024
     assert (gateway.DEFAULT_TIMEOUT_S, gateway.ABSENT_GRACE_S, gateway.KEEPALIVE_S) == (300.0, 20.0, 10.0)
+    # Shorter than the 10 s read timeout a plain client brings with
+    # it: the streamed wire can keep one alive with comments, the
+    # plain wire cannot, because its status is not known yet.
+    assert gateway.NO_LISTENER_GRACE_S < gateway.KEEPALIVE_S
     assert exchange.ATTACHMENTS_DIR == "requests"
 
 

@@ -1,3 +1,51 @@
+## v4.174.0 — unreleased
+
+### Relay: an OpenAI client can ask the live agent a question (#730, #856)
+
+- Four routes under `/openai/v1` speak OpenAI's wire, so any program written
+    for that API can reach the agent session that is already running on the
+    bridge. `GET /models` lists the relay channels; `POST /chat/completions`
+    and `POST /responses` queue the request, hold the HTTP connection open
+    while a session polls that channel, and answer with what it says;
+    `POST /embeddings` answers `501 embeddings_unsupported`, because a session
+    is not a vector model and nothing the caller changes will make it one.
+    Pointing an SDK at `base_url="http://127.0.0.1:8765/openai/v1"` with the
+    bridge token as the API key is the whole setup. The bridge generates no
+    text, knows no model names and starts no session.
+- The `model` field is a mailbox, not a model: `gateway/Andy.v2` becomes the
+    channel `andy-v2`, an unusable label becomes `agent`. Several programs --
+    a game bot, a build watcher, the operator -- get answers from one bridge
+    without reading each other's prompts. A channel is a directory under the
+    relay root with the layout the root mailbox already had, so there is
+    nothing to register; the empty name is still the original mailbox and
+    every existing caller works without passing anything.
+- What the agent sees is a transcript: each message becomes a `## <role>`
+    section, `data:` images are written to
+    `<relay>/channels/<name>/requests/<id>/` and named in the text, and the
+    body is kept beside them in `request.json` with the base64 stripped.
+    A reply sent back with `format=json` and `tool_calls` comes out as OpenAI
+    tool calls with `finish_reason: "tool_calls"`, so a client that offered
+    functions gets them in the shape it asked for.
+- The refusals are the useful ones. `X-Relay-Timeout` (1-900 s, default 300)
+    sets the patience; nobody polls the channel gives `503 agent_unavailable`
+    with `Retry-After: 15`; an agent that claimed the request and did not
+    answer gives `504 agent_timeout` with `x-should-retry: false`, because
+    resending a prompt to the same busy session only queues a duplicate; a
+    prompt over 1 MiB is refused with `413 context_length_exceeded` before
+    anything is written; a body that is valid JSON but not an object is a 400
+    naming the type it received. `stream: true` sends SSE with a `: keepalive`
+    comment every 10 s, and its failures arrive inside the stream.
+- An unpolled channel is refused after 2 s rather than after the 20 s given to
+    a listener: the plain wire cannot send a byte before it knows the status,
+    so a client with a shorter read timeout would see a socket error instead
+    of the 503 that tells it what to do.
+- `docs/RELAY.md` has the routes, the timing table and a worked example. The
+    gateway is documented in OpenAPI as its own tag, with the envelope it
+    actually returns rather than the bridge's `{"ok": false, "error": ...}`.
+- Not yet: `arena-relay` has no `--channel` flag, the channels cannot be
+    renamed or cleaned up by a command, and a caller cannot ask for an answer
+    in a format other than the two it is given. Tracked in #855.
+
 ## v4.173.0 — 2026-12-15
 
 ### MCP: `/mcp?tools=` gives a short catalogue for a model (#828, #832)

@@ -97,6 +97,17 @@ def withdraw(root: Path, message_id: str) -> bool:
     return True
 
 
+def has_listener(root: Path) -> bool:
+    """Has an agent polled this channel recently enough to be listening?
+
+    The same freshness rule `POST /v1/relay/send` reports as
+    ``agent_polling``, in one place so a caller that wants to know before it
+    queues anything asks the same question the queue would ask later.
+    """
+    age = store.agent_poll_age(root)
+    return age is not None and age < store.POLL_FRESH_S
+
+
 def agent_present(root: Path, message_id: str) -> bool:
     """Is anyone going to answer this message?
 
@@ -105,8 +116,7 @@ def agent_present(root: Path, message_id: str) -> bool:
     """
     if not is_queued(root, message_id):
         return True
-    age = store.agent_poll_age(root)
-    return age is not None and age < store.POLL_FRESH_S
+    return has_listener(root)
 
 
 def _take_reply(root: Path, message_id: str) -> store.RelayMessage | None:

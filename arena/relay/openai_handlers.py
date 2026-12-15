@@ -39,6 +39,8 @@ from typing import Any
 
 from aiohttp import web
 
+from arena.handler_errors import JsonBodyError
+from arena.handler_helpers import json_object_body
 from arena.relay import answers, channels, exchange, openai_format as fmt, store
 
 MAX_PROMPT_BYTES = 1024 * 1024
@@ -46,6 +48,14 @@ DEFAULT_TIMEOUT_S = 300.0
 MIN_TIMEOUT_S = 1.0
 MAX_TIMEOUT_S = 900.0
 ABSENT_GRACE_S = 20.0
+# Patience for a channel that no agent has polled recently. The grace above
+# is for a race -- a lightly-polled agent claims the message a few seconds
+# after it arrives -- and on a channel with no listener there is no race to
+# win, only a connection held open. 25s would be the honest number for a
+# 25-second poll loop, but it is longer than most clients' read timeout, so
+# what they would get is a socket error instead of the 503 that tells them
+# what to do; this is one poll round trip instead.
+NO_LISTENER_GRACE_S = 2.0
 KEEPALIVE_S = 10.0
 RETRY_AFTER_S = 15
 PRUNE_EVERY_S = 3600.0
@@ -73,6 +83,8 @@ class _Failure:
     kind: str
     code: str
     headers: dict[str, str]
+    # The JSON type of a body refused for its shape (#259), None otherwise.
+    received: str | None = None
 
 
 @dataclass(frozen=True)
@@ -250,7 +262,8 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
 
     def _error(failure: _Failure) -> web.Response:
         resp = ctx.cors_json_response(
-            fmt.error_payload(failure.message, kind=failure.kind, code=failure.code), status=failure.status
+            fmt.error_payload(failure.message, kind=failure.kind, code=failure.code, received=failure.received),
+            status=failure.status,
         )
         resp.headers.update(failure.headers)
         return resp
@@ -342,19 +355,36 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
 
     async def _serve(request: web.Request, wire: Any) -> web.StreamResponse:
         try:
-            data = await request.json()
-        except Exception as exc:  # noqa: BLE001 -- any parse error is the caller's 400
-            return _error(_Failure(400, f"invalid json: {exc}", "invalid_request_error", "invalid_json", {}))
-        model = data.get("model") if isinstance(data, dict) else ""
-        channel = channels.slug_channel(model)
+            # The read is the shared one, the envelope is not: `parse_json_body`
+            # would hand back the bridge's `{"ok": false, "error": "..."}`, and
+            # an OpenAI SDK reads `error.message`/`error.type` (#730). The
+            # refusal itself - the sentence, the type word, a 413 left alone -
+            # is `json_object_body`'s, so the gateway obeys the same rule as
+            # every other documented endpoint instead of dialecting (#259).
+            data = await json_object_body(request)
+        except JsonBodyError as exc:
+            # `received` arrives only when there is a JSON type to name: the
+            # helper leaves it None for a body that never parsed, and the
+            # document marks the field optional for exactly that reason.
+            return _error(_Failure(400, str(exc), "invalid_request_error", "invalid_json", {}, exc.received))
+        channel = channels.slug_channel(data.get("model"))
         root = channels.channel_root(ctx.relay_root(), channel)
         try:
             job = await _run(lambda: _queue(root, channel, data, wire))
         except fmt.RequestError as exc:
-            return _error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}))
+            return _error(
+                _Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received)
+            )
         await _maybe_prune(root)
+        # Asked after queueing and before waiting, because it decides how
+        # long this connection stays open. A channel nobody has polled is
+        # not a race worth 20 seconds of silence: the caller needs the 503
+        # with Retry-After, and any client with a shorter read timeout would
+        # otherwise see a socket error instead of an answer.
+        listening = await _run(lambda: exchange.has_listener(root))
         policy = exchange.WaitPolicy(
-            timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)), absent_grace_s=ABSENT_GRACE_S
+            timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)),
+            absent_grace_s=ABSENT_GRACE_S if listening else NO_LISTENER_GRACE_S,
         )
         if job.rendered.stream:
             return await _streamed(request, job, wire, policy)

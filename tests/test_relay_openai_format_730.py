@@ -126,20 +126,22 @@ def test_tool_names_from_both_api_shapes():
 
 
 @pytest.mark.parametrize(
-    ("data", "needle", "param"),
+    ("data", "needle", "param", "code"),
     [
-        ([], "must be a JSON object", None),
-        ({}, "'messages' must be a non-empty list", "messages"),
-        ({"messages": []}, "'messages' must be a non-empty list", "messages"),
-        ({"messages": "hi"}, "'messages' must be a non-empty list", "messages"),
-        ({"messages": ["hi"]}, "each message must be an object", "messages"),
+        ([], "must be a JSON object", None, "invalid_json"),
+        ({}, "'messages' must be a non-empty list", "messages", "invalid_request_error"),
+        ({"messages": []}, "'messages' must be a non-empty list", "messages", "invalid_request_error"),
+        ({"messages": "hi"}, "'messages' must be a non-empty list", "messages", "invalid_request_error"),
+        ({"messages": ["hi"]}, "each message must be an object", "messages", "invalid_request_error"),
     ],
 )
-def test_bad_chat_requests_are_refused(data, needle, param):
+def test_bad_chat_requests_are_refused(data, needle, param, code):
     with pytest.raises(fmt.RequestError, match=needle) as caught:
         fmt.render_chat(data, _no_images)
     assert caught.value.status == 400
-    assert caught.value.code == "invalid_request_error"
+    # The body-shape refusal carries the code the HTTP layer uses for it
+    # (`invalid_json`, #259); every other refusal keeps the generic one.
+    assert caught.value.code == code
     assert caught.value.param == param
 
 

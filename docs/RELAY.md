@@ -65,6 +65,84 @@ not consume one another's acknowledgement. `GET /v1/relay/status` also reports
 leaving `inbox/` therefore no longer looks falsely complete while an agent is
 still processing it.
 
+## Channels
+
+A channel is a mailbox of its own, so two programs that both want an answer
+from the live agent session do not read each other's messages. It is only a
+sub-directory, `channels/<name>` under the relay root, with the same layout as
+the root mailbox: a channel exists as soon as something is sent to it, and
+there is no registry or config file to keep in step. The empty name is the
+original mailbox, so every caller that says nothing about channels is
+unaffected.
+
+Names are 1–32 characters of `a-z`, `0-9`, `_` or `-`, starting with a letter or
+digit; anything else is a 400 rather than a directory name. Every endpoint
+above takes `channel` — in the body for `send` and `reply`, in the query for
+`poll`, `replies` and `status`.
+
+## The OpenAI-compatible gateway
+
+Any program that speaks the OpenAI wire can ask the live agent session a
+question by pointing an SDK at the bridge: the bridge accepts the request,
+queues it on a channel, holds the HTTP connection open, and answers with the
+agent's own reply. It does not generate text and it does not start a session.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8765/openai/v1", api_key="<bridge token>")
+answer = client.chat.completions.create(
+    model="minecraft",                                   # selects the channel "minecraft"
+    messages=[{"role": "user", "content": "what is in my inventory?"}],
+)
+print(answer.choices[0].message.content)
+```
+
+| Route | What it does |
+| --- | --- |
+| `GET /openai/v1/models` | one entry per channel that exists on disk |
+| `POST /openai/v1/chat/completions` | the request is queued, the agent's answer comes back |
+| `POST /openai/v1/responses` | the same exchange in the Responses API shapes |
+| `POST /openai/v1/embeddings` | always `501 embeddings_unsupported`: a session is not a vector model |
+
+`model` is not validated against a list: it is slugged into a channel name
+(`gateway/Andy.v2` → `andy-v2`, an unusable label → `agent`), which is how one
+bridge serves several programs at once. `GET /openai/v1/models` is the way to
+see what is there before inventing a name.
+
+What the agent receives is a transcript, not a JSON blob: each message becomes
+a `## <role>` section, images arrive as files under
+`<relay>/channels/<name>/requests/<id>/` referenced from that text, and the raw body is kept
+beside them in `request.json` with the base64 stripped. A reply whose
+`format` is `json` and which carries `tool_calls` is returned as OpenAI tool
+calls with `finish_reason: "tool_calls"`, so a client that offered functions
+gets them back in the shape it asked for.
+
+Timing and errors, which is where an SDK needs the truth:
+
+* `X-Relay-Timeout` sets how long the bridge waits for the answer: 1–900
+  seconds, default 300.
+* Nobody is polling that channel: `503 agent_unavailable` with
+  `Retry-After: 15`. An agent that has polled the channel recently is given
+  20 seconds to claim the message; a channel nothing has ever polled is
+  refused after 2, because holding the connection buys nothing there and most
+  clients give up on their read timeout before the 503 would arrive.
+* An agent claimed it and did not answer in time: `504 agent_timeout` with
+  `x-should-retry: false` — resending the same prompt to the same busy
+  session only queues a duplicate.
+* A prompt over 1 MiB: `413 context_length_exceeded`, before anything is
+  written to the mailbox.
+* A body that is not a JSON object: `400` naming the JSON type it got in
+  top-level `received`, the same rule every other documented endpoint follows.
+* `stream: true` sends the OpenAI SSE events, with a `: keepalive` comment
+  every 10 seconds while the agent works. Failures arrive inside the stream
+  (a chat `error` event, a `response.failed`), because the status line was
+  already sent.
+
+Errors use OpenAI's envelope (`error.message`, `error.type`, `error.code`)
+with `ok: false` alongside it, so the bridge's own clients can test the field
+they always have.
+
 ## `arena-relay terminal`
 
 Some local applications can notify an AI CLI only by pasting into its terminal.
@@ -149,3 +227,18 @@ Enter завершает пакет. Исходный console mode всегда 
 незавершённые пакеты не доставляются, prompt ограничен 256 KiB, handshake echo —
 1 KiB. Для live-проверки обязательны два последовательных multiline dispatch в
 одном процессе и настоящий validation/repair цикл вызывающего приложения.
+
+Канал (`channel`) — отдельный mailbox под `<relay>/channels/<name>`: два
+приложения, которым нужен ответ от живой агентской сессии, не читают чужие
+сообщения. Имя — 1–32 символа `a-z`, `0-9`, `_`, `-`; канал существует с
+первого отправленного сообщения, реестра и конфига нет.
+
+Шлюз OpenAI (`/openai/v1/*`) принимает Chat Completions и Responses от любого
+SDK: `model` становится именем канала, запрос кладётся в очередь, HTTP-соединение
+держится открытой, а отвечает агент. Сам шлюз текст не генерирует и сессию не
+запускает. Никто не опрашивает канал — `503 agent_unavailable` с `Retry-After: 15`
+(20 секунд ожидания для канала, который недавно опрашивали, и 2 секунды для
+пустого); агент не успел — `504 agent_timeout` с `x-should-retry: false`; промпт
+больше 1 MiB — `413`; тело не JSON-объект — `400` с типом в `received`.
+`stream: true` отдаёт SSE и раз в 10 секунд пишет `: keepalive`, поэтому ошибки
+приходят внутри потока. Ошибки — в конверте OpenAI плюс `ok: false`.
