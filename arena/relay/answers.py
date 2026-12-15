@@ -13,6 +13,7 @@ The format is the relay's own and deliberately small. It is validated
 when the agent posts it, not when the waiting program reads it: the agent
 is the one who can fix a malformed answer, and it is still there.
 """
+
 from __future__ import annotations
 
 import json
@@ -86,23 +87,38 @@ def _error_fields(raw: Any) -> tuple[str, int]:
     return str(raw.get("message") or "the agent declined the request"), status
 
 
-def parse_structured(body: str) -> Answer:
-    """Parse a ``format=json`` reply. Raises ``ValueError`` when malformed."""
+def _reply_object(body: str) -> dict[str, Any]:
     try:
         raw = json.loads(body)
     except ValueError as exc:
         raise ValueError(f"a json reply must be valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError("a json reply must be a JSON object")
-    calls = raw.get("tool_calls") or []
-    if not isinstance(calls, list):
-        raise ValueError("'tool_calls' must be a list")
+    return raw
+
+
+def _content_field(raw: dict[str, Any]) -> str:
     content = raw.get("content")
     if content is not None and not isinstance(content, str):
         raise ValueError("'content' must be a string")
+    return content or ""
+
+
+def _calls_field(raw: dict[str, Any]) -> list[Any]:
+    calls = raw.get("tool_calls") or []
+    if not isinstance(calls, list):
+        raise ValueError("'tool_calls' must be a list")
+    return calls
+
+
+def parse_structured(body: str) -> Answer:
+    """Parse a ``format=json`` reply. Raises ``ValueError`` when malformed."""
+    raw = _reply_object(body)
+    calls = _calls_field(raw)
+    content = _content_field(raw)
     message, status = _error_fields(raw.get("error"))
     answer = Answer(
-        content=content or "",
+        content=content,
         tool_calls=tuple(_tool_call(item) for item in calls),
         error_message=message,
         error_status=status,

@@ -3,6 +3,7 @@
 A real aiohttp app with the real handlers and store; the "agent" is a
 coroutine that uses the relay endpoints the way a live session would.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -96,8 +97,7 @@ def _sse(text: str) -> list:
     return out
 
 
-CHAT = {"model": "Andy", "messages": [{"role": "system", "content": "be brief"},
-                                      {"role": "user", "content": "привет"}]}
+CHAT = {"model": "Andy", "messages": [{"role": "system", "content": "be brief"}, {"role": "user", "content": "привет"}]}
 
 
 def test_chat_round_trip(tmp_path):
@@ -124,8 +124,16 @@ def test_chat_round_trip(tmp_path):
     assert saved == CHAT
     assert Path(message["meta"]["request_path"]).parent.parent == tmp_path / "channels" / "andy" / "requests"
     audit = [a for a in ctx.audits if a["type"] == "relay.openai"]
-    assert audit == [{"type": "relay.openai", "kind": "openai.chat", "channel": "andy",
-                      "id": message["id"], "status": "replied", "waited_s": audit[0]["waited_s"]}]
+    assert audit == [
+        {
+            "type": "relay.openai",
+            "kind": "openai.chat",
+            "channel": "andy",
+            "id": message["id"],
+            "status": "replied",
+            "waited_s": audit[0]["waited_s"],
+        }
+    ]
     assert ctx.records[0] == {}
 
 
@@ -133,10 +141,21 @@ def test_image_is_written_next_to_the_request(tmp_path):
     async def scenario(client, ctx):
         seen = []
         agent = asyncio.create_task(_agent(client, "eye", "a tree", seen=seen))
-        resp = await client.post("/openai/v1/chat/completions", json={"model": "eye", "messages": [
-            {"role": "user", "content": [{"type": "text", "text": "look"},
-                                         {"type": "image_url",
-                                          "image_url": {"url": f"data:image/jpeg;base64,{PIXEL}"}}]}]})
+        resp = await client.post(
+            "/openai/v1/chat/completions",
+            json={
+                "model": "eye",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "look"},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{PIXEL}"}},
+                        ],
+                    }
+                ],
+            },
+        )
         await agent
         return resp.status, seen[0]
 
@@ -153,8 +172,9 @@ def test_image_is_written_next_to_the_request(tmp_path):
 def test_chat_stream(tmp_path):
     async def scenario(client, ctx):
         agent = asyncio.create_task(_agent(client, "andy", "по частям"))
-        resp = await client.post("/openai/v1/chat/completions",
-                                 json={**CHAT, "stream": True, "stream_options": {"include_usage": True}})
+        resp = await client.post(
+            "/openai/v1/chat/completions", json={**CHAT, "stream": True, "stream_options": {"include_usage": True}}
+        )
         text = await resp.text()
         await agent
         return resp.status, resp.headers["Content-Type"], text
@@ -171,9 +191,13 @@ def test_chat_stream(tmp_path):
     assert len(events) == 5
 
 
-RESPONSES = {"model": "gateway/h", "stream": True, "instructions": "sys",
-             "tools": [{"type": "function", "name": "go_to", "parameters": {}}],
-             "input": [{"role": "user", "content": [{"type": "input_text", "text": "obs"}]}]}
+RESPONSES = {
+    "model": "gateway/h",
+    "stream": True,
+    "instructions": "sys",
+    "tools": [{"type": "function", "name": "go_to", "parameters": {}}],
+    "input": [{"role": "user", "content": [{"type": "input_text", "text": "obs"}]}],
+}
 STRUCTURED = json.dumps({"content": "иду", "tool_calls": [{"name": "go_to", "arguments": {"x": 1}, "id": "c1"}]})
 
 
@@ -285,19 +309,23 @@ def test_agent_may_decline_with_its_own_status(tmp_path):
     status, headers, body = _run(tmp_path, scenario)
     assert status == 429
     assert headers["x-should-retry"] == "false"
-    assert body["error"] == {"message": "not now", "type": "server_error", "param": None,
-                             "code": "agent_declined"}
+    assert body["error"] == {"message": "not now", "type": "server_error", "param": None, "code": "agent_declined"}
 
 
 def test_malformed_structured_reply_is_refused_to_the_agent(tmp_path):
     async def scenario(client, ctx):
         msg = store.send_message(tmp_path / "channels" / "andy", "q")
-        bad = await client.post("/v1/relay/reply", json={
-            "channel": "andy", "in_reply_to": msg.id, "body": "{\"tool_calls\": [{}]}", "format": "json"})
-        unknown = await client.post("/v1/relay/reply", json={
-            "channel": "andy", "in_reply_to": msg.id, "body": "x", "format": "yaml"})
-        good = await client.post("/v1/relay/reply", json={
-            "channel": "andy", "in_reply_to": msg.id, "body": "{\"content\": \"ok\"}", "format": "json"})
+        bad = await client.post(
+            "/v1/relay/reply",
+            json={"channel": "andy", "in_reply_to": msg.id, "body": '{"tool_calls": [{}]}', "format": "json"},
+        )
+        unknown = await client.post(
+            "/v1/relay/reply", json={"channel": "andy", "in_reply_to": msg.id, "body": "x", "format": "yaml"}
+        )
+        good = await client.post(
+            "/v1/relay/reply",
+            json={"channel": "andy", "in_reply_to": msg.id, "body": '{"content": "ok"}', "format": "json"},
+        )
         replies = store.read_replies(tmp_path / "channels" / "andy", in_reply_to=msg.id)
         return bad.status, await bad.json(), unknown.status, good.status, replies
 
@@ -312,17 +340,20 @@ def test_malformed_structured_reply_is_refused_to_the_agent(tmp_path):
 def test_plain_reply_carries_no_format_marker(tmp_path):
     async def scenario(client, ctx):
         msg = store.send_message(tmp_path, "q")
-        await client.post("/v1/relay/reply", json={"in_reply_to": msg.id, "body": "{\"content\": \"x\"}"})
+        await client.post("/v1/relay/reply", json={"in_reply_to": msg.id, "body": '{"content": "x"}'})
         return store.read_replies(tmp_path, in_reply_to=msg.id)[0].meta, msg.id
 
     meta, message_id = _run(tmp_path, scenario)
     assert meta == {"in_reply_to": message_id}
 
 
-@pytest.mark.parametrize(("path", "payload", "code"), [
-    ("/openai/v1/chat/completions", {"model": "x"}, "invalid_request_error"),
-    ("/openai/v1/responses", {"model": "x"}, "invalid_request_error"),
-])
+@pytest.mark.parametrize(
+    ("path", "payload", "code"),
+    [
+        ("/openai/v1/chat/completions", {"model": "x"}, "invalid_request_error"),
+        ("/openai/v1/responses", {"model": "x"}, "invalid_request_error"),
+    ],
+)
 def test_bad_requests_get_openai_shaped_400(tmp_path, path, payload, code):
     async def scenario(client, ctx):
         resp = await client.post(path, json=payload)
@@ -340,8 +371,9 @@ def test_oversized_prompt_is_413_context_length(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway, "MAX_PROMPT_BYTES", 2000)
 
     async def scenario(client, ctx):
-        resp = await client.post("/openai/v1/chat/completions", json={
-            "model": "big", "messages": [{"role": "user", "content": "x" * 3000}]})
+        resp = await client.post(
+            "/openai/v1/chat/completions", json={"model": "big", "messages": [{"role": "user", "content": "x" * 3000}]}
+        )
         return resp.status, await resp.json()
 
     status, body = _run(tmp_path, scenario)
@@ -375,9 +407,15 @@ def test_models_lists_channels_or_a_default(tmp_path):
     assert [m["id"] for m in filled["data"]] == ["alpha", "zeta"]
 
 
-@pytest.mark.parametrize(("method", "path"), [
-    ("get", "/openai/v1/models"), ("post", "/openai/v1/chat/completions"),
-    ("post", "/openai/v1/responses"), ("post", "/openai/v1/embeddings")])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/openai/v1/models"),
+        ("post", "/openai/v1/chat/completions"),
+        ("post", "/openai/v1/responses"),
+        ("post", "/openai/v1/embeddings"),
+    ],
+)
 def test_every_endpoint_requires_the_token_and_answers_in_openai_shape(tmp_path, method, path):
     async def scenario(client, ctx):
         ctx.deny = web.json_response({"ok": False, "error": "unauthorized"}, status=401)
@@ -407,15 +445,19 @@ def test_auth_lockout_keeps_its_status_and_retry_after(tmp_path):
 def test_model_label_picks_the_channel_and_missing_model_uses_agent(tmp_path):
     async def scenario(client, ctx):
         first = asyncio.create_task(_agent(client, "gpt-5-4-mini", "one"))
-        resp_one = await client.post("/openai/v1/chat/completions", json={
-            "model": "openai/GPT-5.4-mini", "messages": [{"role": "user", "content": "x"}]})
+        resp_one = await client.post(
+            "/openai/v1/chat/completions",
+            json={"model": "openai/GPT-5.4-mini", "messages": [{"role": "user", "content": "x"}]},
+        )
         await first
         second = asyncio.create_task(_agent(client, "agent", "two"))
-        resp_two = await client.post("/openai/v1/chat/completions", json={
-            "messages": [{"role": "user", "content": "x"}]})
+        resp_two = await client.post(
+            "/openai/v1/chat/completions", json={"messages": [{"role": "user", "content": "x"}]}
+        )
         await second
-        return (await resp_one.json())["choices"][0]["message"]["content"], \
-            (await resp_two.json())["choices"][0]["message"]["content"]
+        return (await resp_one.json())["choices"][0]["message"]["content"], (await resp_two.json())["choices"][0][
+            "message"
+        ]["content"]
 
     assert _run(tmp_path, scenario) == ("one", "two")
 
@@ -428,14 +470,17 @@ def test_relay_channel_parameter_on_the_native_endpoints(tmp_path):
         side_poll = await (await client.get("/v1/relay/poll", params={"wait": "0", "channel": "side"})).json()
         await client.post("/v1/relay/reply", json={"channel": "side", "in_reply_to": sent_id, "body": "ack"})
         root_replies = await (await client.get("/v1/relay/replies", params={"in_reply_to": sent_id})).json()
-        side_replies = await (await client.get(
-            "/v1/relay/replies", params={"in_reply_to": sent_id, "channel": "side"})).json()
+        side_replies = await (
+            await client.get("/v1/relay/replies", params={"in_reply_to": sent_id, "channel": "side"})
+        ).json()
         status = await (await client.get("/v1/relay/status", params={"channel": "side"})).json()
-        bad = [await client.get("/v1/relay/poll", params={"channel": "../x", "wait": "0"}),
-               await client.get("/v1/relay/replies", params={"channel": "../x"}),
-               await client.get("/v1/relay/status", params={"channel": "a/b"}),
-               await client.post("/v1/relay/send", json={"channel": "..", "body": "x"}),
-               await client.post("/v1/relay/reply", json={"channel": "A B", "in_reply_to": sent_id, "body": "x"})]
+        bad = [
+            await client.get("/v1/relay/poll", params={"channel": "../x", "wait": "0"}),
+            await client.get("/v1/relay/replies", params={"channel": "../x"}),
+            await client.get("/v1/relay/status", params={"channel": "a/b"}),
+            await client.post("/v1/relay/send", json={"channel": "..", "body": "x"}),
+            await client.post("/v1/relay/reply", json={"channel": "A B", "in_reply_to": sent_id, "body": "x"}),
+        ]
         return root_poll, side_poll, root_replies, side_replies, status, [r.status for r in bad]
 
     root_poll, side_poll, root_replies, side_replies, status, bad = _run(tmp_path, scenario)
@@ -449,9 +494,22 @@ def test_relay_channel_parameter_on_the_native_endpoints(tmp_path):
     assert not (tmp_path.parent / "x").exists()
 
 
-@pytest.mark.parametrize(("raw", "expected"), [
-    (None, 300.0), ("", 300.0), ("abc", 300.0), ("nan", 300.0), ("0", 1.0), ("-5", 1.0),
-    ("1", 1.0), ("42.5", 42.5), ("900", 900.0), ("901", 900.0), ("1e9", 900.0)])
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, 300.0),
+        ("", 300.0),
+        ("abc", 300.0),
+        ("nan", 300.0),
+        ("0", 1.0),
+        ("-5", 1.0),
+        ("1", 1.0),
+        ("42.5", 42.5),
+        ("900", 900.0),
+        ("901", 900.0),
+        ("1e9", 900.0),
+    ],
+)
 def test_timeout_header_is_clamped(raw, expected):
     assert gateway.clamp_timeout(raw) == expected
 
@@ -467,6 +525,10 @@ def test_constants_that_clients_depend_on():
 def test_routes_are_registered_for_the_auth_audit():
     repo = Path(__file__).resolve().parents[1]
     registry = (repo / "arena" / "route_registry" / "registry.py").read_text(encoding="utf-8")
-    for name in ("handle_v1_openai_models", "handle_v1_openai_chat_completions",
-                 "handle_v1_openai_responses", "handle_v1_openai_embeddings"):
+    for name in (
+        "handle_v1_openai_models",
+        "handle_v1_openai_chat_completions",
+        "handle_v1_openai_responses",
+        "handle_v1_openai_embeddings",
+    ):
         assert name in registry, f"{name} missing from the auth-audited registry"

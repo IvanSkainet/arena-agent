@@ -1,4 +1,5 @@
 """Named relay channels (#730): a channel is a sub-mailbox, nothing more."""
+
 from __future__ import annotations
 
 import pytest
@@ -45,19 +46,22 @@ def test_list_channels_is_sorted_and_ignores_strays(tmp_path):
     assert channels.list_channels(tmp_path) == ["alpha", "zeta"]
 
 
-@pytest.mark.parametrize(("label", "expected"), [
-    ("andy", "andy"),
-    ("gateway/Andy.v2", "andy-v2"),
-    ("openai/gpt-5.4-mini", "gpt-5-4-mini"),
-    ("  Mixed Case  ", "mixed-case"),
-    ("a" * 40, "a" * 32),
-    ("", "agent"),
-    (None, "agent"),
-    ("///", "agent"),
-    ("--", "agent"),
-    ("ж", "agent"),
-    ("x" * 31 + "-y", "x" * 31),
-])
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("andy", "andy"),
+        ("gateway/Andy.v2", "andy-v2"),
+        ("openai/gpt-5.4-mini", "gpt-5-4-mini"),
+        ("  Mixed Case  ", "mixed-case"),
+        ("a" * 40, "a" * 32),
+        ("", "agent"),
+        (None, "agent"),
+        ("///", "agent"),
+        ("--", "agent"),
+        ("ж", "agent"),
+        ("x" * 31 + "-y", "x" * 31),
+    ],
+)
 def test_any_model_label_becomes_a_valid_channel(label, expected):
     slug = channels.slug_channel(label)
     assert slug == expected

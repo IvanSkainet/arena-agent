@@ -1,4 +1,5 @@
 """Waiting for the agent's answer without lying about who is there (#730)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -185,7 +186,11 @@ def test_default_policy_and_statuses():
     policy = exchange.WaitPolicy()
     assert (policy.timeout_s, policy.absent_grace_s, policy.interval_s) == (300.0, 20.0, 0.25)
     assert {exchange.REPLIED, exchange.NO_AGENT, exchange.TIMEOUT, exchange.DISCONNECTED} == {
-        "replied", "no_agent", "timeout", "disconnected"}
+        "replied",
+        "no_agent",
+        "timeout",
+        "disconnected",
+    }
 
 
 def test_attachment_dir_and_prune(tmp_path):

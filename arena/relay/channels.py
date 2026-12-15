@@ -14,6 +14,7 @@ config file: a channel exists once something was sent to it.
 The empty name is the original mailbox, so every existing caller keeps
 working without passing anything.
 """
+
 from __future__ import annotations
 
 import re
@@ -37,10 +38,7 @@ def normalize_channel(value: Any) -> str:
     if not name:
         return ""
     if not CHANNEL_RE.fullmatch(name):
-        raise ValueError(
-            "channel must be 1-32 characters of a-z, 0-9, '_' or '-', "
-            "starting with a letter or digit"
-        )
+        raise ValueError("channel must be 1-32 characters of a-z, 0-9, '_' or '-', starting with a letter or digit")
     return name
 
 

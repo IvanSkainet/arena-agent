@@ -19,6 +19,7 @@ on it needs three more things, all of which live here:
 
 Nothing here knows about OpenAI or any other wire format.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -172,8 +173,9 @@ def new_attachment_dir(root: Path, token: str) -> Path:
     return folder
 
 
-def prune_attachments(root: Path, *, older_than_seconds: float = ATTACHMENT_MAX_AGE_S,
-                      now: Callable[[], float] = time.time) -> int:
+def prune_attachments(
+    root: Path, *, older_than_seconds: float = ATTACHMENT_MAX_AGE_S, now: Callable[[], float] = time.time
+) -> int:
     """Delete request attachment folders older than the limit.
 
     Prompts and decoded images are only useful while the exchange is
