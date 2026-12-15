@@ -169,6 +169,14 @@ async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Ho
         if await hooks.is_gone():
             return await _give_up(root, message_id, hooks, DISCONNECTED, waited)
         if waited >= policy.timeout_s:
+            # Asked before the deadline is reported, because the two stories
+            # are different and the caller acts on them differently: "your
+            # agent did not answer in time" blames a session that never
+            # existed when nothing is polling. A short `X-Relay-Timeout` used
+            # to reach this branch before the grace check ever ran (#856,
+            # found by the fuzz gate).
+            if not await hooks.run(lambda: agent_present(root, message_id)):
+                return await _give_up(root, message_id, hooks, NO_AGENT, waited)
             return await _give_up(root, message_id, hooks, TIMEOUT, waited)
         if waited >= policy.absent_grace_s and not await hooks.run(lambda: agent_present(root, message_id)):
             return await _give_up(root, message_id, hooks, NO_AGENT, waited)

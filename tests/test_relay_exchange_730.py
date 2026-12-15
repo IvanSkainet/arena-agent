@@ -79,6 +79,34 @@ def test_nobody_polling_is_reported_after_the_grace_and_message_withdrawn(tmp_pa
     assert store.inbox_depth(tmp_path) == 0, "an unanswerable message must not wait for a later agent"
 
 
+def test_a_deadline_shorter_than_the_grace_still_says_nobody_was_there(tmp_path):
+    """The order of the last two checks is not free.
+
+    A caller may ask for one second of patience (`X-Relay-Timeout: 1`) on a
+    channel nothing has ever polled. The deadline arrives first, and reporting
+    it as a timeout says an agent was there and was slow -- which is a lie,
+    and the wrong advice: a timeout is marked `x-should-retry: false`, while
+    an absent agent is a 503 with `Retry-After`. Found by the fuzz gate on
+    #856, where the generated case was exactly this request.
+    """
+    msg = store.send_message(tmp_path, "q")
+    clk = _Clock()
+    out = _wait(tmp_path, msg.id, clk, exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    assert out.status == exchange.NO_AGENT
+    assert out.waited_s == 1.0
+    assert store.inbox_depth(tmp_path) == 0
+
+
+def test_a_deadline_on_a_listening_channel_is_still_a_timeout(tmp_path):
+    """The other side of that ordering: an agent that is there is slow, not absent."""
+    msg = store.send_message(tmp_path, "q")
+    store.record_agent_poll(tmp_path)
+    clk = _Clock()
+    out = _wait(tmp_path, msg.id, clk, exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    assert out.status == exchange.TIMEOUT
+    assert store.inbox_depth(tmp_path) == 0
+
+
 def test_grace_is_not_cut_short(tmp_path):
     msg = store.send_message(tmp_path, "q")
     clk = _Clock()

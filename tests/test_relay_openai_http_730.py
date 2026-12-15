@@ -383,6 +383,29 @@ def test_slow_agent_is_504_and_tells_the_sdk_not_to_retry(tmp_path):
     assert "within 1 s" in body["error"]["message"]
 
 
+def test_a_short_timeout_on_a_channel_nobody_polls_is_still_a_503(tmp_path):
+    """The fuzz gate's case, end to end.
+
+    Schemathesis sent `X-Relay-Timeout: 1` with `{"messages": [{}]}` to an
+    unpolled channel and got `504 agent_timeout` -- a code the caller is told
+    not to retry, for a session that was never there. The 503 with
+    `Retry-After` is the answer that helps.
+    """
+
+    async def scenario(client, ctx):
+        resp = await client.post(
+            "/openai/v1/chat/completions", json={"messages": [{}]}, headers={"X-Relay-Timeout": "1"}
+        )
+        return resp.status, dict(resp.headers), await resp.json(), ctx.audits[-1]["status"]
+
+    status, headers, body, audit = _run(tmp_path, scenario)
+    assert status == 503
+    assert headers["Retry-After"] == "15"
+    assert "x-should-retry" not in headers
+    assert body["error"]["code"] == "agent_unavailable"
+    assert audit == "agent_unavailable"
+
+
 def test_stream_failure_is_reported_inside_the_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway, "ABSENT_GRACE_S", 0.3)
     monkeypatch.setattr(gateway, "NO_LISTENER_GRACE_S", 0.3)
