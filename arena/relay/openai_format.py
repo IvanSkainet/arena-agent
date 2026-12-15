@@ -48,7 +48,12 @@ class RequestError(ValueError):
     """
 
     def __init__(
-        self, message: str, *, status: int = 400, code: str = "invalid_request_error", param: str | None = None,
+        self,
+        message: str,
+        *,
+        status: int = 400,
+        code: str = "invalid_request_error",
+        param: str | None = None,
         received: str | None = None,
     ) -> None:
         super().__init__(message)
@@ -72,7 +77,11 @@ class Rendered:
 
 
 def error_payload(
-    message: str, *, kind: str = "invalid_request_error", code: str | None = None, param: str | None = None,
+    message: str,
+    *,
+    kind: str = "invalid_request_error",
+    code: str | None = None,
+    param: str | None = None,
     received: str | None = None,
 ) -> dict[str, Any]:
     """The error envelope every OpenAI SDK knows how to read.

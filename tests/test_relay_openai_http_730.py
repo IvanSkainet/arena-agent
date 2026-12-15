@@ -278,9 +278,7 @@ def test_a_body_of_the_wrong_shape_names_its_type_in_the_openai_envelope(tmp_pat
     """
 
     async def scenario(client, ctx):
-        resp = await client.post(
-            "/openai/v1/chat/completions", data=raw, headers={"Content-Type": "application/json"}
-        )
+        resp = await client.post("/openai/v1/chat/completions", data=raw, headers={"Content-Type": "application/json"})
         return resp.status, await resp.json(), ctx
 
     status, body, ctx = _run(tmp_path, scenario)

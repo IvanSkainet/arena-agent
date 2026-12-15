@@ -85,9 +85,7 @@ NO_SESSION_OPERATIONS: tuple[tuple[str, str], ...] = (
 def _exchange_responses(success: str) -> dict:
     return {
         "200": {"description": success},
-        "400": _body_error(
-            "Malformed request: the body is not a JSON object, and the answer names the type received"
-        ),
+        "400": _body_error("Malformed request: the body is not a JSON object, and the answer names the type received"),
         "401": _error("Missing or invalid bridge token"),
         "413": _error("Prompt larger than the relay accepts (code context_length_exceeded)"),
         "503": _error("No agent session is polling the channel (code agent_unavailable)"),

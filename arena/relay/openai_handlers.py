@@ -372,9 +372,7 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
         try:
             job = await _run(lambda: _queue(root, channel, data, wire))
         except fmt.RequestError as exc:
-            return _error(
-                _Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received)
-            )
+            return _error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received))
         await _maybe_prune(root)
         # Asked after queueing and before waiting, because it decides how
         # long this connection stays open. A channel nobody has polled is
