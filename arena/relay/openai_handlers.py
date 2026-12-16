@@ -106,6 +106,15 @@ class _Job:
     rendered: fmt.Rendered
 
 
+@dataclass(frozen=True)
+class _Turn:
+    """One queued request as the wire and the wait see it: the job, its wire format, and its patience."""
+
+    job: _Job
+    wire: Any
+    policy: exchange.WaitPolicy
+
+
 def clamp_timeout(raw: Any) -> float:
     """Caller-requested patience, kept inside a survivable range."""
     try:
@@ -260,12 +269,27 @@ def _queue(root: Path, channel: str, data: Any, wire: Any) -> _Job:
     )
 
 
-def make_openai_handlers(ctx) -> OpenAIHandlers:
-    """Build the gateway endpoints on the relay's handler context."""
-    last_prune = {"at": 0.0}
+class _Gateway:
+    """The OpenAI-compatible endpoints, bound to one relay handler context."""
 
-    def _error(failure: _Failure) -> web.Response:
-        resp = ctx.cors_json_response(
+    def __init__(self, ctx) -> None:
+        """Keep the handler context and the housekeeping clock."""
+        self.ctx = ctx
+        self.last_prune = {"at": 0.0}
+
+    def handlers(self) -> OpenAIHandlers:
+        """Return the four gateway endpoints, ready to register."""
+        return OpenAIHandlers(
+            models=self.handle_v1_openai_models,
+            chat_completions=self.handle_v1_openai_chat_completions,
+            responses=self.handle_v1_openai_responses,
+            embeddings=self.handle_v1_openai_embeddings,
+        )
+
+    """Build the gateway endpoints on the relay's handler context."""
+
+    def _error(self, failure: _Failure) -> web.Response:
+        resp = self.ctx.cors_json_response(
             fmt.error_payload(
                 failure.message, kind=failure.kind, refusal=fmt.Refusal(code=failure.code, received=failure.received)
             ),
@@ -274,14 +298,14 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
         resp.headers.update(failure.headers)
         return resp
 
-    def _denied(request: web.Request) -> web.Response | None:
-        refused = ctx.require_auth(request)
+    def _denied(self, request: web.Request) -> web.Response | None:
+        refused = self.ctx.require_auth(request)
         if not refused:
-            ctx.record_request()
+            self.ctx.record_request()
             return None
         if refused.status == 429:
             retry = refused.headers.get("Retry-After", str(RETRY_AFTER_S))
-            return _error(
+            return self._error(
                 _Failure(
                     429,
                     "too many failed authentication attempts, try again later",
@@ -290,32 +314,32 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
                     {"Retry-After": retry},
                 )
             )
-        return _error(
+        return self._error(
             _Failure(refused.status, "missing or invalid bridge token", "authentication_error", "invalid_api_key", {})
         )
 
-    async def _run(func: Callable[[], Any]) -> Any:
-        return await asyncio.get_running_loop().run_in_executor(ctx.executor, func)
+    async def _run(self, func: Callable[[], Any]) -> Any:
+        return await asyncio.get_running_loop().run_in_executor(self.ctx.executor, func)
 
-    async def _maybe_prune(root: Path) -> None:
+    async def _maybe_prune(self, root: Path) -> None:
         now = time.monotonic()
-        if last_prune["at"] and now - last_prune["at"] < PRUNE_EVERY_S:
+        if self.last_prune["at"] and now - self.last_prune["at"] < PRUNE_EVERY_S:
             return
-        last_prune["at"] = now
+        self.last_prune["at"] = now
         with contextlib.suppress(Exception):  # housekeeping must never fail a request
-            await _run(lambda: exchange.prune_attachments(root))
+            await self._run(lambda: exchange.prune_attachments(root))
 
-    def _hooks(request: web.Request, tick: Callable[[], Any] | None = None) -> exchange.Hooks:
+    def _hooks(self, request: web.Request, tick: Callable[[], Any] | None = None) -> exchange.Hooks:
         async def is_gone() -> bool:
             transport = request.transport
             return transport is None or transport.is_closing()
 
         if tick is None:
-            return exchange.Hooks(run=_run, is_gone=is_gone)
-        return exchange.Hooks(run=_run, is_gone=is_gone, tick=tick)
+            return exchange.Hooks(run=self._run, is_gone=is_gone)
+        return exchange.Hooks(run=self._run, is_gone=is_gone, tick=tick)
 
-    def _audit(job: _Job, status: str, waited: float) -> None:
-        ctx.audit(
+    def _audit(self, job: _Job, status: str, waited: float) -> None:
+        self.ctx.audit(
             {
                 "type": "relay.openai",
                 "kind": job.rendered.kind,
@@ -326,16 +350,16 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
             }
         )
 
-    async def _plain(request: web.Request, job: _Job, wire: Any, policy: exchange.WaitPolicy) -> web.Response:
-        outcome = await exchange.await_reply(job.root, job.message_id, policy, _hooks(request))
+    async def _plain(self, request: web.Request, turn: _Turn) -> web.Response:
+        outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, self._hooks(request))
         answer = _answer_of(outcome)
-        failure = _failure_for(outcome, job.channel, policy.timeout_s) or _declined(answer)
-        _audit(job, failure.code if failure else outcome.status, outcome.waited_s)
+        failure = _failure_for(outcome, turn.job.channel, turn.policy.timeout_s) or _declined(answer)
+        self._audit(turn.job, failure.code if failure else outcome.status, outcome.waited_s)
         if failure:
-            return _error(failure)
-        return ctx.cors_json_response(wire.body(job, answer))
+            return self._error(failure)
+        return self.ctx.cors_json_response(turn.wire.body(turn.job, answer))
 
-    async def _streamed(request: web.Request, job: _Job, wire: Any, policy: exchange.WaitPolicy) -> web.StreamResponse:
+    async def _streamed(self, request: web.Request, turn: _Turn) -> web.StreamResponse:
         resp = web.StreamResponse(status=200, headers=SSE_HEADERS)
         await resp.prepare(request)
         last_write = {"at": time.monotonic()}
@@ -350,16 +374,16 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
                 await write([b": keepalive\n\n"])
 
         with contextlib.suppress(ConnectionError):
-            await write(wire.opening(job))
-            outcome = await exchange.await_reply(job.root, job.message_id, policy, _hooks(request, keepalive))
+            await write(turn.wire.opening(turn.job))
+            outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, self._hooks(request, keepalive))
             answer = _answer_of(outcome)
-            failure = _failure_for(outcome, job.channel, policy.timeout_s) or _declined(answer)
-            _audit(job, failure.code if failure else outcome.status, outcome.waited_s)
-            await write(wire.failing(job, failure) if failure else wire.closing(job, answer))
+            failure = _failure_for(outcome, turn.job.channel, turn.policy.timeout_s) or _declined(answer)
+            self._audit(turn.job, failure.code if failure else outcome.status, outcome.waited_s)
+            await write(turn.wire.failing(turn.job, failure) if failure else turn.wire.closing(turn.job, answer))
             await resp.write_eof()
         return resp
 
-    async def _serve(request: web.Request, wire: Any) -> web.StreamResponse:
+    async def _serve(self, request: web.Request, wire: Any) -> web.StreamResponse:
         try:
             # The read is the shared one, the envelope is not: `parse_json_body`
             # would hand back the bridge's `{"ok": false, "error": "..."}`, and
@@ -372,60 +396,61 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
             # `received` arrives only when there is a JSON type to name: the
             # helper leaves it None for a body that never parsed, and the
             # document marks the field optional for exactly that reason.
-            return _error(_Failure(400, str(exc), "invalid_request_error", "invalid_json", {}, exc.received))
+            return self._error(_Failure(400, str(exc), "invalid_request_error", "invalid_json", {}, exc.received))
         channel = channels.slug_channel(data.get("model"))
-        root = channels.channel_root(ctx.relay_root(), channel)
+        root = channels.channel_root(self.ctx.relay_root(), channel)
         try:
-            job = await _run(lambda: _queue(root, channel, data, wire))
+            job = await self._run(lambda: _queue(root, channel, data, wire))
         except fmt.RequestError as exc:
-            return _error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received))
-        await _maybe_prune(root)
+            return self._error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received))
+        await self._maybe_prune(root)
         # Asked after queueing and before waiting, because it decides how
         # long this connection stays open. A channel nobody has polled is
         # not a race worth 20 seconds of silence: the caller needs the 503
         # with Retry-After, and any client with a shorter read timeout would
         # otherwise see a socket error instead of an answer.
-        listening = await _run(lambda: exchange.has_listener(root))
+        listening = await self._run(lambda: exchange.has_listener(root))
         policy = exchange.WaitPolicy(
             timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)),
             absent_grace_s=ABSENT_GRACE_S if listening else NO_LISTENER_GRACE_S,
         )
+        turn = _Turn(job, wire, policy)
         if job.rendered.stream:
-            return await _streamed(request, job, wire, policy)
-        return await _plain(request, job, wire, policy)
+            return await self._streamed(request, turn)
+        return await self._plain(request, turn)
 
-    async def _guarded(request: web.Request, wire: Any) -> web.StreamResponse:
-        refused = _denied(request)
+    async def _guarded(self, request: web.Request, wire: Any) -> web.StreamResponse:
+        refused = self._denied(request)
         if refused is not None:
             return refused
         try:
-            return await _serve(request, wire)
+            return await self._serve(request, wire)
         except Exception as exc:  # noqa: BLE001 -- the caller must get an OpenAI-shaped 500
-            ctx.record_request(is_error=True, count_request=False)
-            return _error(_Failure(500, f"{type(exc).__name__}: {exc}", "server_error", "bridge_error", {}))
+            self.ctx.record_request(is_error=True, count_request=False)
+            return self._error(_Failure(500, f"{type(exc).__name__}: {exc}", "server_error", "bridge_error", {}))
 
-    async def handle_v1_openai_models(request: web.Request) -> web.Response:
+    async def handle_v1_openai_models(self, request: web.Request) -> web.Response:
         """GET /openai/v1/models -- one entry per relay channel."""
-        refused = _denied(request)
+        refused = self._denied(request)
         if refused is not None:
             return refused
-        names = await _run(lambda: channels.list_channels(ctx.relay_root()))
-        return ctx.cors_json_response(fmt.models_list(names or ["agent"]))
+        names = await self._run(lambda: channels.list_channels(self.ctx.relay_root()))
+        return self.ctx.cors_json_response(fmt.models_list(names or ["agent"]))
 
-    async def handle_v1_openai_chat_completions(request: web.Request) -> web.StreamResponse:
+    async def handle_v1_openai_chat_completions(self, request: web.Request) -> web.StreamResponse:
         """POST /openai/v1/chat/completions -- answered by the live agent."""
-        return await _guarded(request, _ChatWire)
+        return await self._guarded(request, _ChatWire)
 
-    async def handle_v1_openai_responses(request: web.Request) -> web.StreamResponse:
+    async def handle_v1_openai_responses(self, request: web.Request) -> web.StreamResponse:
         """POST /openai/v1/responses -- answered by the live agent."""
-        return await _guarded(request, _ResponsesWire)
+        return await self._guarded(request, _ResponsesWire)
 
-    async def handle_v1_openai_embeddings(request: web.Request) -> web.Response:
+    async def handle_v1_openai_embeddings(self, request: web.Request) -> web.Response:
         """POST /openai/v1/embeddings -- refused: an agent is not a vector model."""
-        refused = _denied(request)
+        refused = self._denied(request)
         if refused is not None:
             return refused
-        return _error(
+        return self._error(
             _Failure(
                 501,
                 "embeddings are not available: this endpoint is answered by a live agent "
@@ -436,9 +461,7 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
             )
         )
 
-    return OpenAIHandlers(
-        models=handle_v1_openai_models,
-        chat_completions=handle_v1_openai_chat_completions,
-        responses=handle_v1_openai_responses,
-        embeddings=handle_v1_openai_embeddings,
-    )
+
+def make_openai_handlers(ctx) -> OpenAIHandlers:
+    """Build the gateway endpoints on the relay's handler context."""
+    return _Gateway(ctx).handlers()

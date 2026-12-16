@@ -105,63 +105,85 @@ _TIMEOUT_HEADER = {
 }
 
 
+_MODEL_LABEL = {"type": "string", "description": "Free-form label; selects the relay channel the request is queued on."}
+
+
+def _models_item() -> dict:
+    """Path item for ``/openai/v1/models``."""
+    return {
+        "get": {
+            "summary": "List relay channels as OpenAI models",
+            "tags": [_TAG],
+            "responses": {
+                "200": {"description": "OpenAI model list"},
+                "401": _error(_UNAUTHORIZED_WHY),
+            },
+        }
+    }
+
+
+def _chat_item() -> dict:
+    """Path item for ``/openai/v1/chat/completions``."""
+    return {
+        "post": {
+            "summary": "Chat Completions answered by a live agent session",
+            "tags": [_TAG],
+            "parameters": [_TIMEOUT_HEADER],
+            "requestBody": _body(
+                {
+                    "model": _MODEL_LABEL,
+                    "messages": {"type": "array", "items": {"type": "object"}},
+                    "stream": {"type": "boolean", "default": False},
+                },
+                ["messages"],
+            ),
+            "responses": _exchange_responses(
+                "chat.completion object, or an SSE stream of chunks when stream is true"
+            ),
+        }
+    }
+
+
+def _responses_item() -> dict:
+    """Path item for ``/openai/v1/responses``."""
+    return {
+        "post": {
+            "summary": "Responses API answered by a live agent session",
+            "tags": [_TAG],
+            "parameters": [_TIMEOUT_HEADER],
+            "requestBody": _body(
+                {
+                    "model": _MODEL_LABEL,
+                    "input": {},
+                    "instructions": {"type": "string"},
+                    "stream": {"type": "boolean", "default": False},
+                },
+                ["input"],
+            ),
+            "responses": _exchange_responses("response object, or an SSE stream of events when stream is true"),
+        }
+    }
+
+
+def _embeddings_item() -> dict:
+    """Path item for ``/openai/v1/embeddings``."""
+    return {
+        "post": {
+            "summary": "Always refused: an agent session cannot produce vectors",
+            "tags": [_TAG],
+            "responses": {
+                "401": _error(_UNAUTHORIZED_WHY),
+                "501": _error("Embeddings are not available (code embeddings_unsupported)"),
+            },
+        }
+    }
+
+
 def gateway_path_items() -> dict:
     """Path items for ``/openai/v1/*``."""
-    model = {"type": "string", "description": "Free-form label; selects the relay channel the request is queued on."}
     return {
-        "/openai/v1/models": {
-            "get": {
-                "summary": "List relay channels as OpenAI models",
-                "tags": [_TAG],
-                "responses": {
-                    "200": {"description": "OpenAI model list"},
-                    "401": _error(_UNAUTHORIZED_WHY),
-                },
-            }
-        },
-        "/openai/v1/chat/completions": {
-            "post": {
-                "summary": "Chat Completions answered by a live agent session",
-                "tags": [_TAG],
-                "parameters": [_TIMEOUT_HEADER],
-                "requestBody": _body(
-                    {
-                        "model": model,
-                        "messages": {"type": "array", "items": {"type": "object"}},
-                        "stream": {"type": "boolean", "default": False},
-                    },
-                    ["messages"],
-                ),
-                "responses": _exchange_responses(
-                    "chat.completion object, or an SSE stream of chunks when stream is true"
-                ),
-            }
-        },
-        "/openai/v1/responses": {
-            "post": {
-                "summary": "Responses API answered by a live agent session",
-                "tags": [_TAG],
-                "parameters": [_TIMEOUT_HEADER],
-                "requestBody": _body(
-                    {
-                        "model": model,
-                        "input": {},
-                        "instructions": {"type": "string"},
-                        "stream": {"type": "boolean", "default": False},
-                    },
-                    ["input"],
-                ),
-                "responses": _exchange_responses("response object, or an SSE stream of events when stream is true"),
-            }
-        },
-        "/openai/v1/embeddings": {
-            "post": {
-                "summary": "Always refused: an agent session cannot produce vectors",
-                "tags": [_TAG],
-                "responses": {
-                    "401": _error(_UNAUTHORIZED_WHY),
-                    "501": _error("Embeddings are not available (code embeddings_unsupported)"),
-                },
-            }
-        },
+        "/openai/v1/models": _models_item(),
+        "/openai/v1/chat/completions": _chat_item(),
+        "/openai/v1/responses": _responses_item(),
+        "/openai/v1/embeddings": _embeddings_item(),
     }

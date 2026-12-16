@@ -84,10 +84,14 @@ def _error_fields(raw: Any) -> tuple[str, int]:
         return raw, DEFAULT_ERROR_STATUS
     if not isinstance(raw, dict):
         raise ValueError("'error' must be a string or an object")
-    status = raw.get("status", DEFAULT_ERROR_STATUS)
+    status = _checked_status(raw.get("status", DEFAULT_ERROR_STATUS))
+    return str(raw.get("message") or "the agent declined the request"), status
+
+
+def _checked_status(status: Any) -> int:
     if not isinstance(status, int) or isinstance(status, bool) or not 400 <= status <= 599:
         raise ValueError("'error.status' must be an integer from 400 to 599")
-    return str(raw.get("message") or "the agent declined the request"), status
+    return status
 
 
 def _reply_object(body: str) -> dict[str, Any]:
