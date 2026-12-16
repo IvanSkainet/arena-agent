@@ -88,8 +88,12 @@ def _error_fields(raw: Any) -> tuple[str, int]:
     return str(raw.get("message") or "the agent declined the request"), status
 
 
+def _is_plain_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _checked_status(status: Any) -> int:
-    if type(status) is not int or not 400 <= status <= 599:
+    if not _is_plain_int(status) or not 400 <= status <= 599:
         raise ValueError("'error.status' must be an integer from 400 to 599")
     return status
 
@@ -118,6 +122,10 @@ def _calls_field(raw: dict[str, Any]) -> list[Any]:
     return calls
 
 
+def _has_payload(answer: Answer) -> bool:
+    return bool(answer.content or answer.tool_calls or answer.error_message)
+
+
 def parse_structured(body: str) -> Answer:
     """Parse a ``format=json`` reply. Raises ``ValueError`` when malformed."""
     raw = _reply_object(body)
@@ -130,7 +138,7 @@ def parse_structured(body: str) -> Answer:
         error_message=message,
         error_status=status,
     )
-    if not (answer.content or answer.tool_calls or answer.error_message):
+    if not _has_payload(answer):
         raise ValueError("a json reply needs 'content', 'tool_calls' or 'error'")
     return answer
 

@@ -51,8 +51,16 @@ _BODY_ERROR = {
 }
 
 
+def _json_content(schema: dict) -> dict:
+    return {"application/json": {"schema": schema}}
+
+
+def _json_response(description: str, schema: dict) -> dict:
+    return {"description": description, "content": _json_content(schema)}
+
+
 def _error(description: str) -> dict:
-    return {"description": description, "content": {"application/json": {"schema": _ERROR}}}
+    return _json_response(description, _ERROR)
 
 
 def _body_error(description: str) -> dict:
@@ -63,12 +71,12 @@ def _body_error(description: str) -> dict:
     `_JSON_BODY_ERROR_ENVELOPE`, whose ``error`` is a string. The one fact it
     shares with that envelope is the list of types a refusal can name.
     """
-    return {"description": description, "content": {"application/json": {"schema": _BODY_ERROR}}}
+    return _json_response(description, _BODY_ERROR)
 
 
 def _body(properties: dict, required: list[str]) -> dict:
     schema = {"type": "object", "properties": properties, "required": required, "additionalProperties": True}
-    return {"required": True, "content": {"application/json": {"schema": schema}}}
+    return {"required": True, "content": _json_content(schema)}
 
 
 # The gateway answers 503 for a reason #260 does not cover: nothing is

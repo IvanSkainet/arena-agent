@@ -366,11 +366,13 @@ def test_mcp_and_http_resolve_the_same_directory():
     healthy -- the reason the fallback was removed.
     """
     import pathlib
+    import re
 
     repo = pathlib.Path(__file__).resolve().parents[1] / "arena" / "wiring"
     mcp = (repo / "mcp_task_runtime.py").read_text(encoding="utf-8")
     http = (repo / "tasks_skills_resources_registries.py").read_text(
         encoding="utf-8")
-    needle = 'g["ROOT_AGENT"] / "relay"'
-    assert needle in mcp, "MCP relay_root does not point at ROOT_AGENT/relay"
-    assert needle in http, "HTTP relay_root does not point at ROOT_AGENT/relay"
+    # The globals mapping is named differently on each side; the expression is the same.
+    needle = re.compile(r'\w+\["ROOT_AGENT"\] / "relay"')
+    assert needle.search(mcp), "MCP relay_root does not point at ROOT_AGENT/relay"
+    assert needle.search(http), "HTTP relay_root does not point at ROOT_AGENT/relay"
