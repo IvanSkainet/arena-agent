@@ -83,7 +83,8 @@ class _Failure:
     status: int
     message: str
     kind: str
-    code: str
+    # None is a real envelope value: some refusals report `"code": null` (#259).
+    code: str | None
     headers: dict[str, str]
     # The JSON type of a body refused for its shape (#259), None otherwise.
     received: str | None = None
@@ -338,7 +339,7 @@ class _Gateway:
             return exchange.Hooks(run=self._run, is_gone=is_gone)
         return exchange.Hooks(run=self._run, is_gone=is_gone, tick=tick)
 
-    def _audit(self, job: _Job, status: str, waited: float) -> None:
+    def _audit(self, job: _Job, status: str | None, waited: float) -> None:
         self.ctx.audit(
             {
                 "type": "relay.openai",

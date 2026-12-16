@@ -501,7 +501,7 @@ def response_finish_events(answer: Answer, stamp: Stamp) -> list[dict[str, Any]]
     return events
 
 
-def response_failed_event(message: str, code: str, stamp: Stamp) -> dict[str, Any]:
+def response_failed_event(message: str, code: str | None, stamp: Stamp) -> dict[str, Any]:
     """The terminal event of a streamed response that could not be answered."""
     failed = response_object(stamp, status="failed", error={"code": code, "message": message})
     return {"type": "response.failed", "response": failed}
