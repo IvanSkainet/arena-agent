@@ -35,9 +35,13 @@ def _hooks(clk, **extra):
     return exchange.Hooks(run=_run, clock=clk.clock, sleep=clk.sleep, **extra)
 
 
-def _wait(root, message_id, clk, *, policy=None, **extra):
+def _run_wait(root, message_id, policy, hooks):
+    return asyncio.run(exchange.await_reply(root, message_id, policy, hooks))
+
+
+def _wait(root, message_id, clk, policy=None):
     policy = policy or exchange.WaitPolicy(timeout_s=10.0, absent_grace_s=2.0, interval_s=0.5)
-    return asyncio.run(exchange.await_reply(root, message_id, policy, _hooks(clk, **extra)))
+    return _run_wait(root, message_id, policy, _hooks(clk))
 
 
 def test_reply_already_there_is_returned_at_once(tmp_path):
@@ -204,7 +208,9 @@ def test_caller_hanging_up_stops_the_wait_and_withdraws(tmp_path):
     async def gone():
         return clk.now >= 1.0
 
-    out = _wait(tmp_path, msg.id, clk, is_gone=gone)
+    out = _run_wait(
+        tmp_path, msg.id, exchange.WaitPolicy(timeout_s=10.0, absent_grace_s=2.0, interval_s=0.5), _hooks(clk, is_gone=gone)
+    )
     assert out.status == exchange.DISCONNECTED
     assert out.waited_s == pytest.approx(1.0)
     assert store.inbox_depth(tmp_path) == 0
@@ -220,7 +226,7 @@ def test_tick_runs_every_turn(tmp_path):
         ticks.append(clk.now)
 
     policy = exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=5.0, interval_s=0.5)
-    _wait(tmp_path, msg.id, clk, policy=policy, tick=tick)
+    _run_wait(tmp_path, msg.id, policy, _hooks(clk, tick=tick))
     assert ticks == [0.0, 0.5]
 
 
