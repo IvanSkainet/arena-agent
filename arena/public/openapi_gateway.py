@@ -131,6 +131,14 @@ def _models_item() -> dict:
     )
 
 
+_STREAM_FLAG = {"type": "boolean", "default": False}
+
+
+def _request_properties(**extra: dict) -> dict:
+    """The body fields every exchange shares (``model`` first, ``stream`` last), with ``extra`` between."""
+    return {"model": _MODEL_LABEL, **extra, "stream": _STREAM_FLAG}
+
+
 def _exchange_item(summary: str, properties: dict, required: list[str], success: str) -> dict:
     """The POST of one exchange endpoint: the same headers and answers for every shape."""
     return {
@@ -148,11 +156,7 @@ def _chat_item() -> dict:
     """Path item for ``/openai/v1/chat/completions``."""
     return _exchange_item(
         "Chat Completions answered by a live agent session",
-        {
-            "model": _MODEL_LABEL,
-            "messages": {"type": "array", "items": {"type": "object"}},
-            "stream": {"type": "boolean", "default": False},
-        },
+        _request_properties(messages={"type": "array", "items": {"type": "object"}}),
         ["messages"],
         "chat.completion object, or an SSE stream of chunks when stream is true",
     )
@@ -162,12 +166,7 @@ def _responses_item() -> dict:
     """Path item for ``/openai/v1/responses``."""
     return _exchange_item(
         "Responses API answered by a live agent session",
-        {
-            "model": _MODEL_LABEL,
-            "input": {},
-            "instructions": {"type": "string"},
-            "stream": {"type": "boolean", "default": False},
-        },
+        _request_properties(input={}, instructions={"type": "string"}),
         ["input"],
         "response object, or an SSE stream of events when stream is true",
     )
