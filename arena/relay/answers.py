@@ -1,4 +1,5 @@
-"""The agent's side of a relayed request: what a reply may contain (#730).
+"""
+The agent's side of a relayed request: what a reply may contain (#730).
 
 A reply is plain text by default; that is what an operator reading the
 Relay tab expects and what a chat client needs. A program that asked for
@@ -6,8 +7,8 @@ tool calls needs structure, so a reply may instead be marked
 ``format="json"`` and carry an object:
 
     {"content": "optional text",
-     "tool_calls": [{"name": "go_to", "arguments": {"x": 1}}],
-     "error": {"message": "why not", "status": 503}}
+    "tool_calls": [{"name": "go_to", "arguments": {"x": 1}}],
+    "error": {"message": "why not", "status": 503}}
 
 The format is the relay's own and deliberately small. It is validated
 when the agent posts it, not when the waiting program reads it: the agent
@@ -29,6 +30,7 @@ DEFAULT_ERROR_STATUS = 503
 
 @dataclass(frozen=True)
 class ToolCall:
+    """One function call the model asked for, in the OpenAI wire shape."""
     call_id: str
     name: str
     arguments: str  # JSON text, as every OpenAI-style wire format carries it
@@ -36,6 +38,7 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Answer:
+    """The text and tool calls one agent reply carries."""
     content: str = ""
     tool_calls: tuple[ToolCall, ...] = field(default_factory=tuple)
     error_message: str = ""
@@ -129,7 +132,8 @@ def parse_structured(body: str) -> Answer:
 
 
 def parse_reply(body: str, reply_format: Any = FORMAT_TEXT) -> Answer:
-    """Turn a stored reply into an ``Answer``.
+    """
+    Turn a stored reply into an ``Answer``.
 
     A reply that claims to be JSON but is not (written by an older bridge,
     or edited on disk) degrades to its text rather than failing the caller.

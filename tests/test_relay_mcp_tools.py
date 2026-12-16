@@ -127,7 +127,7 @@ def test_status_busy_and_resume_expose_durable_fresh_session_work(ctx):
     import json
 
     context, root = ctx
-    sent = store.send_message(root, "canonical daemon packet", meta={"kind": "repair"})
+    sent = store.send_message(root, "canonical daemon packet", store.Envelope(meta={"kind": "repair"}))
     status = json.loads(_text(R.handle_relay_tool("relay.status", {}, ctx=context)))
     assert status["queued_depth"] == 1
     assert status["repair_depth"] == 1

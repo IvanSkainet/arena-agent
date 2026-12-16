@@ -1,4 +1,5 @@
-"""HTTP surface for the operator <-> agent mailbox.
+"""
+HTTP surface for the operator <-> agent mailbox.
 
 Five endpoints, all authenticated like everything else on the bridge:
 
@@ -48,6 +49,7 @@ POLL_FRESH_S = store.POLL_FRESH_S
 
 @dataclass(frozen=True)
 class RelayHandlers:
+    """The five relay routes, as handler callables."""
     relay_send: Callable[..., Any]
     relay_poll: Callable[..., Any]
     relay_reply: Callable[..., Any]
@@ -72,7 +74,8 @@ PRUNE_EVERY_S = 3600.0
 
 
 def _channel_root(ctx: Any, request: web.Request, data: Any = None):
-    """Mailbox directory for the channel named in the body or the query.
+    """
+    Mailbox directory for the channel named in the body or the query.
 
     Raises ``ValueError`` for a malformed name; the empty name is the
     original operator mailbox, so existing callers are unaffected.
@@ -91,7 +94,8 @@ def _checked_reply_meta(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def make_relay_handlers(ctx) -> RelayHandlers:
-    """Build the relay endpoints.
+    """
+    Build the relay endpoints.
 
     `ctx` supplies `relay_root()` (a Path), plus the usual bridge
     plumbing: require_auth, record_request, cors_json_response, executor,
@@ -102,7 +106,8 @@ def make_relay_handlers(ctx) -> RelayHandlers:
     last_prune: dict[str, float] = {"at": 0.0}
 
     async def _maybe_prune(loop, root) -> None:
-        """Housekeeping, at most hourly, never on the critical path.
+        """
+        Housekeeping, at most hourly, never on the critical path.
 
         v4.166.0: `claimed/` grew forever. Measured: 500 messages read
         and answered left 1000 files behind. A `prune()` function nobody
@@ -135,7 +140,7 @@ def make_relay_handlers(ctx) -> RelayHandlers:
             root = _channel_root(ctx, request, data)
             msg = await loop.run_in_executor(
                 ctx.executor, lambda: store.send_message(
-                    root, body, sender=sender, meta=data.get("meta") or {}))
+                    root, body, store.Envelope(sender=sender, meta=data.get("meta") or {})))
         except ValueError as exc:
             return ctx.cors_json_response(
                 {"ok": False, "error": str(exc)}, status=400)
@@ -203,7 +208,7 @@ def make_relay_handlers(ctx) -> RelayHandlers:
                 ctx.executor, lambda: store.post_reply(
                     root, str(data.get("in_reply_to") or ""),
                     data.get("body", ""),
-                    sender=str(data.get("sender") or "agent")[:64], meta=meta))
+                    store.Envelope(sender=str(data.get("sender") or "agent")[:64], meta=meta)))
         except ValueError as exc:
             return ctx.cors_json_response(
                 {"ok": False, "error": str(exc)}, status=400)

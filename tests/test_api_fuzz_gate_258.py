@@ -1,4 +1,5 @@
-"""The fuzzing gate has to keep meaning what it says (#258).
+"""
+The fuzzing gate has to keep meaning what it says (#258).
 
 Schemathesis found #254 in 2.3 seconds, and the first gated run of it found
 ten more 5xx that fourteen source scanners had not: the defects are runtime,
@@ -80,7 +81,8 @@ def _operations_allowed_a_503(config: dict) -> set[str]:
 
 
 def test_the_503_exceptions_are_exactly_the_operations_that_document_one():
-    """One list of 503-answering operations per cause, not copies that drift.
+    """
+    One list of 503-answering operations per cause, not copies that drift.
 
     A 503 is allowed per operation rather than globally, because globally it
     would hide a real outage. That only holds while this list matches the
@@ -94,9 +96,9 @@ def test_the_503_exceptions_are_exactly_the_operations_that_document_one():
 
     * a local tool is missing (#260) -- `_NEEDS_LOCAL_TOOL`;
     * no agent session is polling the channel (#730) --
-      `NO_SESSION_OPERATIONS`, which is not a tool problem and must not be
-      folded into `_NEEDS_LOCAL_TOOL`, whose 503 body carries the
-      `unavailable` list these endpoints do not send.
+        `NO_SESSION_OPERATIONS`, which is not a tool problem and must not be
+        folded into `_NEEDS_LOCAL_TOOL`, whose 503 body carries the
+        `unavailable` list these endpoints do not send.
     """
     from arena.public.openapi import _NEEDS_LOCAL_TOOL
     from arena.public.openapi_gateway import NO_SESSION_OPERATIONS
@@ -146,7 +148,8 @@ def test_no_other_server_error_has_an_exception(config):
 
 
 def test_the_gate_still_watches_for_server_errors(config):
-    """The check the measurement said was ready first.
+    """
+    The check the measurement said was ready first.
 
     `[checks] enabled = false` switches everything off, so a typo in the
     line that switches this one back on would leave a job that runs, passes,
@@ -158,7 +161,8 @@ def test_the_gate_still_watches_for_server_errors(config):
 
 
 def test_the_second_batch_of_checks_is_on(config):
-    """Step 2 of #258: the answer has to be one the document admits to.
+    """
+    Step 2 of #258: the answer has to be one the document admits to.
 
     Turning these on took a fix per finding rather than an allowance
     (GET /v1/events answering an undocumented 400, plus 35 status codes
@@ -170,7 +174,8 @@ def test_the_second_batch_of_checks_is_on(config):
 
 
 def test_the_token_endpoint_stays_out_of_the_run(config):
-    """Fuzzing it ends the run: every later request carries a dead token.
+    """
+    Fuzzing it ends the run: every later request carries a dead token.
 
     Measured -- the run that reached it reported six failures where the same
     run without it reported thirteen. The other seven were not fixed by
@@ -183,7 +188,8 @@ def test_the_token_endpoint_stays_out_of_the_run(config):
 
 
 def test_the_server_neutralises_both_limiters():
-    """A fuzzer sharing one IP with itself trips both, and then tests nothing.
+    """
+    A fuzzer sharing one IP with itself trips both, and then tests nothing.
 
     The per-IP limiter allows 300 requests a minute against a run that sends
     thousands; the failed-auth throttle answers 429 to an address after ten
@@ -198,7 +204,8 @@ def test_the_server_neutralises_both_limiters():
 
 @pytest.mark.timeout(120)
 def test_the_run_leaves_nothing_in_the_checkout():
-    """Started for real, asked to write, and the checkout checked afterwards.
+    """
+    Started for real, asked to write, and the checkout checked afterwards.
 
     Not a source-text assertion: the first two attempts at this *looked*
     isolated and were not. A chdir does not move `TOKEN_FILE`, which hangs
@@ -250,7 +257,8 @@ def test_the_run_leaves_nothing_in_the_checkout():
 @pytest.mark.skipif(os.name != "posix",
                     reason="SIGTERM and mode bits are the POSIX half of this")
 def test_the_workspace_is_private_and_goes_away_when_the_run_is_killed():
-    """Both halves of what the temporary workspace has to guarantee.
+    """
+    Both halves of what the temporary workspace has to guarantee.
 
     It holds `token.txt`, the audit log and every `ARENA_AGENT_HOME` file
     while the run lasts, in a directory other local users can list -- so
@@ -320,7 +328,8 @@ def _wait_until_listening(proc: subprocess.Popen, port: int) -> None:
 
 
 def _post(port: int, path: str, body: dict) -> int:
-    """POST to the bridge and return the status.
+    """
+    POST to the bridge and return the status.
 
     Returns rather than swallows: the first version suppressed every HTTP
     and URL error, so a bridge that answered 500 -- or was not there at all
@@ -364,7 +373,8 @@ BRIDGE_WRITES = (
 
 
 def test_the_watched_paths_cover_everything_the_bridge_derives(monkeypatch):
-    """`BRIDGE_WRITES` against the bridge's own idea of its workspace.
+    """
+    `BRIDGE_WRITES` against the bridge's own idea of its workspace.
 
     A hardcoded list is only as good as the day it was written; this asks
     `ArenaPaths` -- the thing that actually decides where the bridge puts
@@ -406,7 +416,8 @@ def test_the_watched_paths_cover_everything_the_bridge_derives(monkeypatch):
 
 
 def _constant_paths(root: Path) -> set[Path]:
-    """The four files `arena.constants` places by itself.
+    """
+    The four files `arena.constants` places by itself.
 
     `ArenaPaths` does not know about them -- that is exactly why the fuzz
     runner has to repoint them by hand -- so the coverage check asks for
@@ -417,7 +428,8 @@ def _constant_paths(root: Path) -> set[Path]:
 
 
 def _bridge_written_paths() -> set[str]:
-    """The paths in the checkout that a misdirected bridge would create.
+    """
+    The paths in the checkout that a misdirected bridge would create.
 
     `__pycache__` is excluded on top of PYTHONDONTWRITEBYTECODE: importing
     the bridge writes bytecode, and that is Python doing its job rather than
@@ -440,7 +452,8 @@ def _bridge_written_paths() -> set[str]:
 
 
 def test_the_job_installs_hashes_and_starts_the_bridge_before_fuzzing(fuzz_job):
-    """The shape Scorecard and the run both depend on.
+    """
+    The shape Scorecard and the run both depend on.
 
     Unpinned installs are how a supply-chain swap lands with nothing turning
     red, and a fuzz run against a bridge that has not finished starting is a
@@ -457,7 +470,8 @@ def test_the_job_installs_hashes_and_starts_the_bridge_before_fuzzing(fuzz_job):
 
 
 def test_the_release_contract_lists_the_fuzz_cache(fuzz_job):
-    """RELEASE.md is the contract; the exclusion has to be in both places.
+    """
+    RELEASE.md is the contract; the exclusion has to be in both places.
 
     `.gitignore` keeps the cache out of commits and `make_release_zip.py`
     keeps it out of the archive, but the document that says what a release
@@ -470,7 +484,8 @@ def test_the_release_contract_lists_the_fuzz_cache(fuzz_job):
 
 
 def test_the_fuzzer_is_pointed_at_the_bridge_explicitly(fuzz_job):
-    """`--url`, because the document does not describe where the run is.
+    """
+    `--url`, because the document does not describe where the run is.
 
     The served schema advertises `servers: [{"url": "http://<host>:8765"}]`
     -- the address the operator's bridge answers on, not the throwaway one
@@ -485,7 +500,8 @@ def test_the_fuzzer_is_pointed_at_the_bridge_explicitly(fuzz_job):
 
 
 def test_the_bridge_token_is_generated_rather_than_written_down(fuzz_job):
-    """A token in the workflow is a known credential for a live bridge.
+    """
+    A token in the workflow is a known credential for a live bridge.
 
     The bridge under test grants shell, file and desktop access. It listens
     on 127.0.0.1 of an ephemeral runner, so the exposure is small, but a
@@ -509,7 +525,8 @@ def test_the_bridge_token_is_generated_rather_than_written_down(fuzz_job):
 
 
 def test_the_seed_changes_between_runs(fuzz_job):
-    """A fixed seed would test the same 4000 requests forever.
+    """
+    A fixed seed would test the same 4000 requests forever.
 
     Schemathesis is random, and pinning the seed turns a fuzzer into a
     fixture: the run that passes today passes tomorrow having explored not

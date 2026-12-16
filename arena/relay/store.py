@@ -1,4 +1,5 @@
-"""File-backed message store for the operator <-> agent relay.
+"""
+File-backed message store for the operator <-> agent relay.
 
 One JSON file per message, atomic writes, no database. The bridge already
 owns a state directory and the tasks queue proved the shape works; this
@@ -47,6 +48,7 @@ MESSAGE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 LOGGER = logging.getLogger(__name__)
 
 def validate_message_id(value: Any) -> str:
+    """Return the stripped message id, or raise ValueError if it is not one."""
     message_id = str(value or "").strip()
     if not MESSAGE_ID_RE.fullmatch(message_id):
         raise ValueError("message id must be exactly 12 lowercase hexadecimal characters")
@@ -72,6 +74,7 @@ def _required_float(value: Any, *, field_name: str) -> float:
 
 @dataclass
 class RelayMessage:
+    """One message in a relay mailbox: inbox, claimed, or reply."""
     id: str
     body: str
     sender: str
@@ -85,6 +88,7 @@ class RelayMessage:
     reply_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the JSON shape stored on disk."""
         return {
             "id": self.id,
             "body": self.body,
@@ -101,6 +105,7 @@ class RelayMessage:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> RelayMessage:
+        """Build a message from its stored JSON shape; missing fields become empty."""
         return cls(
             id=str(raw.get("id", "")),
             body=str(raw.get("body", "")),
@@ -116,7 +121,7 @@ class RelayMessage:
         )
 
 
-def _dirs(root: Path) -> tuple[Path, Path, Path]:
+def mailbox_dirs(root: Path) -> tuple[Path, Path, Path]:
     inbox = root / "inbox"
     claimed = root / "claimed"
     replies = root / "replies"
@@ -126,7 +131,8 @@ def _dirs(root: Path) -> tuple[Path, Path, Path]:
 
 
 def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
-    """Write JSON so a reader never sees a half-written file.
+    """
+    Write JSON so a reader never sees a half-written file.
 
     A partially written message would be parsed as corrupt and dropped,
     which on a channel whose whole job is not losing the operator's words
@@ -166,6 +172,7 @@ def record_agent_poll(
 
 
 def agent_poll_age(root: Path, *, now: Any = time.time) -> float | None:
+    """Return seconds since the agent last polled, or None when it has not."""
     path = root / "agent_activity.json"
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -179,15 +186,38 @@ def agent_poll_age(root: Path, *, now: Any = time.time) -> float | None:
     return max(0.0, float(now()) - polled_at)
 
 
-def send_message(root: Path, body: str, *, sender: str = "operator",
-                 meta: dict[str, Any] | None = None,
-                 max_bytes: int = MAX_BODY_BYTES) -> RelayMessage:
-    """Queue a message for the agent. Raises ValueError on bad input.
+@dataclass(frozen=True)
+class Envelope:
+    """Who a message is from, its optional attributes, and its size limit.
 
-    ``max_bytes`` exists for callers that relay a whole prompt rather than
-    an operator's sentence (the OpenAI-compatible gateway, #730). The
+    An empty ``sender`` means the function's own default: ``operator`` when
+    queuing a message, ``agent`` when answering one.
+    """
+
+    sender: str = ""
+    meta: dict[str, Any] | None = None
+    max_bytes: int = MAX_BODY_BYTES
+
+
+@dataclass(frozen=True)
+class WaitClock:
+    """The time source and the sleep a wait uses; the defaults are the real clock."""
+
+    now: Any = time.monotonic
+    sleep: Any = time.sleep
+
+
+def send_message(root: Path, body: str, envelope: Envelope = Envelope()) -> RelayMessage:
+    """
+    Queue a message for the agent. Raises ValueError on bad input.
+
+    ``envelope.max_bytes`` exists for callers that relay a whole prompt rather
+    than an operator's sentence (the OpenAI-compatible gateway, #730). The
     default stays at ``MAX_BODY_BYTES`` so the operator surface is unchanged.
     """
+    sender = envelope.sender or "operator"
+    meta = envelope.meta
+    max_bytes = envelope.max_bytes
     if not isinstance(body, str) or not body.strip():
         raise ValueError("message body is required")
     encoded = body.encode("utf-8")
@@ -196,7 +226,7 @@ def send_message(root: Path, body: str, *, sender: str = "operator",
             f"message is {len(encoded)} bytes; the relay caps a single "
             f"message at {max_bytes} (use /v1/fs for files)"
         )
-    inbox, _claimed, _replies = _dirs(root)
+    inbox, _claimed, _replies = mailbox_dirs(root)
     # One clock reading for both the record and the filename, so the stored
     # created_at can never disagree with the name it is sorted by.
     created_ns = time.time_ns()
@@ -216,12 +246,14 @@ def send_message(root: Path, body: str, *, sender: str = "operator",
 
 
 def inbox_depth(root: Path) -> int:
-    inbox, _c, _r = _dirs(root)
+    """Return how many messages wait in the inbox."""
+    inbox, _c, _r = mailbox_dirs(root)
     return len(list(inbox.glob("*.json")))
 
 
 def list_messages(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
-    inbox, claimed, replies = _dirs(root)
+    """Return up to ``limit`` messages per mailbox state, as dicts."""
+    inbox, claimed, replies = mailbox_dirs(root)
     out: list[dict[str, Any]] = []
     for state, folder in (("inbox", inbox), ("claimed", claimed), ("replies", replies)):
         for path in sorted(folder.glob("*.json"))[:limit]:
@@ -236,7 +268,8 @@ def list_messages(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
 
 
 def claim_next(root: Path) -> RelayMessage | None:
-    """Take the oldest message exactly once. None when the inbox is empty.
+    """
+    Take the oldest message exactly once. None when the inbox is empty.
 
     v4.166.0: this used `os.rename`, and the whole Windows matrix went red
     with `lost -29 message(s)` -- a NEGATIVE count, meaning messages were
@@ -254,7 +287,7 @@ def claim_next(root: Path) -> RelayMessage | None:
     run twice is a different outcome than run once -- so this is the one
     property worth paying an extra syscall for.
     """
-    inbox, claimed, _replies = _dirs(root)
+    inbox, claimed, _replies = mailbox_dirs(root)
     for path in _sorted_mailbox(inbox):
         lock = claimed / (path.name + ".lock")
         try:
@@ -318,7 +351,8 @@ def claim_next(root: Path) -> RelayMessage | None:
 def wait_for_message(root: Path, *, timeout: float = 25.0,
                      now: Any = time.monotonic,
                      sleep: Any = time.sleep) -> RelayMessage | None:
-    """Long-poll for the next message.
+    """
+    Long-poll for the next message.
 
     `now`/`sleep` are injectable so tests drive the clock instead of
     racing it -- the metrics staleness gate had to be rewritten for
@@ -334,14 +368,15 @@ def wait_for_message(root: Path, *, timeout: float = 25.0,
         sleep(POLL_INTERVAL_S)
 
 
-def post_reply(root: Path, in_reply_to: str, body: str, *,
-               sender: str = "agent",
-               meta: dict[str, Any] | None = None) -> RelayMessage:
-    """Answer a message. The operator picks this up with `read_replies`.
+def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Envelope(sender="agent")) -> RelayMessage:
+    """
+    Answer a message. The operator picks this up with `read_replies`.
 
-    ``meta`` carries optional reply attributes (for example ``format``);
+    ``envelope.meta`` carries optional reply attributes (for example ``format``);
     ``in_reply_to`` always wins over a caller-supplied key of that name.
     """
+    sender = envelope.sender or "agent"
+    meta = envelope.meta
     if not isinstance(in_reply_to, str) or not in_reply_to.strip():
         raise ValueError("in_reply_to is required")
     target_id = validate_message_id(in_reply_to)
@@ -350,7 +385,7 @@ def post_reply(root: Path, in_reply_to: str, body: str, *,
     encoded = body.encode("utf-8")
     if len(encoded) > MAX_BODY_BYTES:
         raise ValueError(f"reply is {len(encoded)} bytes; cap is {MAX_BODY_BYTES}")
-    _inbox, _claimed, replies = _dirs(root)
+    _inbox, _claimed, replies = mailbox_dirs(root)
     # read_replies sorts these names too, so replies need the same ordering
     # guarantee as inbox messages -- two answers in one tick must not swap.
     replied_ns = time.time_ns()
@@ -387,7 +422,8 @@ def post_reply(root: Path, in_reply_to: str, body: str, *,
 
 def read_replies(root: Path, *, in_reply_to: str = "",
                  consume: bool = True) -> list[RelayMessage]:
-    """Collect replies, optionally filtered to one conversation.
+    """
+    Collect replies, optionally filtered to one conversation.
 
     v4.166.2 (bug #73): the consuming path had exactly the defect
     `claim_next` was hardened against in v4.166.0, and it survived
@@ -428,7 +464,7 @@ def read_replies(root: Path, *, in_reply_to: str = "",
     `consume=False` (used by `/v1/relay/status` for a depth count) takes
     no locks and deletes nothing, so counting can never eat a reply.
     """
-    _inbox, _claimed, replies = _dirs(root)
+    _inbox, _claimed, replies = mailbox_dirs(root)
     found: list[RelayMessage] = []
     for path in _sorted_mailbox(replies):
         if path.name.endswith(".taken"):
@@ -472,7 +508,8 @@ def read_replies(root: Path, *, in_reply_to: str = "",
 
 def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
           keep_recent: int = 200) -> dict[str, int]:
-    """Delete claimed messages the operator will never look at again.
+    """
+    Delete claimed messages the operator will never look at again.
 
     v4.166.0: nothing removed anything. Measured before adding this --
     500 messages read and answered left **1000 files** in `claimed/`
@@ -490,7 +527,7 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
     cannot age everything out at once and leave nothing to inspect after
     an incident.
     """
-    _inbox, claimed, _replies = _dirs(root)
+    _inbox, claimed, _replies = mailbox_dirs(root)
     entries = sorted(claimed.glob("*"), key=lambda p: p.name)
     cutoff = time.time() - max(0.0, older_than_seconds)
     protected = {p.name for p in entries[-keep_recent:]} if keep_recent > 0 else set()
@@ -526,9 +563,11 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
             "remaining": len(list(claimed.glob("*")))}
 
 
-def wait_for_reply(root: Path, in_reply_to: str, *, timeout: float = 300.0,
-                   now: Any = time.monotonic,
-                   sleep: Any = time.sleep) -> RelayMessage | None:
+def wait_for_reply(
+    root: Path, in_reply_to: str, *, timeout: float = 300.0, clock: WaitClock = WaitClock()
+) -> RelayMessage | None:
+    """Wait for a reply to ``in_reply_to``; return it, or None when the timeout passes."""
+    now, sleep = clock.now, clock.sleep
     deadline = now() + max(0.0, timeout)
     while True:
         found = read_replies(root, in_reply_to=in_reply_to, consume=True)

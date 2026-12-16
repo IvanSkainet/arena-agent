@@ -1,4 +1,5 @@
-"""OpenAPI entries for the OpenAI-compatible relay gateway (#730).
+"""
+OpenAPI entries for the OpenAI-compatible relay gateway (#730).
 
 These four routes follow OpenAI's request and response shapes, not the
 bridge's own envelope, so they are described separately and briefly: the
@@ -56,7 +57,8 @@ def _error(description: str) -> dict:
 
 
 def _body_error(description: str) -> dict:
-    """The 400 of an operation that reads a JSON object body.
+    """
+    The 400 of an operation that reads a JSON object body.
 
     The gateway's envelope stays OpenAI's own -- an SDK reads
     ``error.message`` and nothing else -- so this cannot reuse the bridge's

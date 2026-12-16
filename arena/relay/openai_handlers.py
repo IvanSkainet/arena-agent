@@ -1,4 +1,5 @@
-"""OpenAI-compatible endpoints answered by a live agent session (#730).
+"""
+OpenAI-compatible endpoints answered by a live agent session (#730).
 
     GET  /openai/v1/models
     POST /openai/v1/chat/completions
@@ -15,10 +16,10 @@ There is no model behind this, so the failure modes are stated rather
 than hidden:
 
 * **503 ``agent_unavailable``** -- nobody is polling the channel. The
-  bridge cannot wake a session that is not running.
+    bridge cannot wake a session that is not running.
 * **504 ``agent_timeout``** -- an agent is there but did not answer in
-  time. Marked ``x-should-retry: false``: resending the same prompt to the
-  same busy agent only queues a duplicate.
+    time. Marked ``x-should-retry: false``: resending the same prompt to the
+    same busy agent only queues a duplicate.
 
 The routes sit outside ``/v1/*`` on purpose: they follow someone else's
 contract and must not be mistaken for the bridge's own API.
@@ -70,6 +71,7 @@ SSE_HEADERS = {
 
 @dataclass(frozen=True)
 class OpenAIHandlers:
+    """The three OpenAI-compatible route handlers."""
     models: Callable[..., Any]
     chat_completions: Callable[..., Any]
     responses: Callable[..., Any]
@@ -96,6 +98,11 @@ class _Job:
     message_id: str
     request_id: str
     created: int
+
+    @property
+    def stamp(self) -> fmt.Stamp:
+        """The model, request id, and creation time every body of this job carries."""
+        return fmt.Stamp(model=self.rendered.model, request_id=self.request_id, created=self.created)
     rendered: fmt.Rendered
 
 
@@ -126,21 +133,19 @@ class _ChatWire:
 
     @staticmethod
     def body(job: _Job, answer: answers.Answer) -> dict[str, Any]:
-        return fmt.chat_completion(answer, model=job.rendered.model, request_id=job.request_id, created=job.created)
+        return fmt.chat_completion(answer, job.stamp)
 
     @staticmethod
     def opening(job: _Job) -> list[bytes]:
         return [
-            _sse_data(fmt.chat_first_chunk(model=job.rendered.model, request_id=job.request_id, created=job.created))
+            _sse_data(fmt.chat_first_chunk(job.stamp))
         ]
 
     @staticmethod
     def closing(job: _Job, answer: answers.Answer) -> list[bytes]:
         chunks = fmt.chat_chunks(
             answer,
-            model=job.rendered.model,
-            request_id=job.request_id,
-            created=job.created,
+            job.stamp,
             include_usage=job.rendered.include_usage,
         )
         return [_sse_data(chunk) for chunk in chunks] + [_sse_data("[DONE]")]
@@ -148,7 +153,7 @@ class _ChatWire:
     @staticmethod
     def failing(job: _Job, failure: _Failure) -> list[bytes]:
         del job
-        return [_sse_data(fmt.error_payload(failure.message, kind=failure.kind, code=failure.code))]
+        return [_sse_data(fmt.error_payload(failure.message, kind=failure.kind, refusal=fmt.Refusal(code=failure.code)))]
 
 
 class _ResponsesWire:
@@ -159,30 +164,26 @@ class _ResponsesWire:
     @staticmethod
     def body(job: _Job, answer: answers.Answer) -> dict[str, Any]:
         return fmt.response_object(
-            model=job.rendered.model,
-            request_id=job.request_id,
-            created=job.created,
+            job.stamp,
             status="completed",
             output=fmt.response_items(answer, job.request_id),
         )
 
     @staticmethod
     def opening(job: _Job) -> list[bytes]:
-        events = fmt.response_start_events(model=job.rendered.model, request_id=job.request_id, created=job.created)
+        events = fmt.response_start_events(job.stamp)
         return [_sse_event(event) for event in fmt.number_events(events)]
 
     @staticmethod
     def closing(job: _Job, answer: answers.Answer) -> list[bytes]:
         events = fmt.response_finish_events(
-            answer, model=job.rendered.model, request_id=job.request_id, created=job.created
+            answer, job.stamp
         )
         return [_sse_event(event) for event in fmt.number_events(events, start=2)]
 
     @staticmethod
     def failing(job: _Job, failure: _Failure) -> list[bytes]:
-        event = fmt.response_failed_event(
-            failure.message, failure.code, model=job.rendered.model, request_id=job.request_id, created=job.created
-        )
+        event = fmt.response_failed_event(failure.message, failure.code, job.stamp)
         return [_sse_event(fmt.number_events([event], start=2)[0])]
 
 
@@ -239,7 +240,8 @@ def _queue(root: Path, channel: str, data: Any, wire: Any) -> _Job:
     body = fmt.transcript(rendered, request_path=str(request_path))
     if len(body.encode("utf-8")) > MAX_PROMPT_BYTES:
         raise fmt.RequestError(
-            f"prompt is larger than {MAX_PROMPT_BYTES} bytes of text", status=413, code="context_length_exceeded"
+            f"prompt is larger than {MAX_PROMPT_BYTES} bytes of text",
+            fmt.Refusal(status=413, code="context_length_exceeded"),
         )
     meta = {
         "kind": rendered.kind,
@@ -250,7 +252,9 @@ def _queue(root: Path, channel: str, data: Any, wire: Any) -> _Job:
         "images": list(rendered.images),
         "request_path": str(request_path),
     }
-    msg = store.send_message(root, body, sender=f"openai:{channel}", meta=meta, max_bytes=MAX_PROMPT_BYTES)
+    msg = store.send_message(
+        root, body, store.Envelope(sender=f"openai:{channel}", meta=meta, max_bytes=MAX_PROMPT_BYTES)
+    )
     return _Job(
         root=root, channel=channel, message_id=msg.id, request_id=token, created=int(time.time()), rendered=rendered
     )
@@ -262,7 +266,9 @@ def make_openai_handlers(ctx) -> OpenAIHandlers:
 
     def _error(failure: _Failure) -> web.Response:
         resp = ctx.cors_json_response(
-            fmt.error_payload(failure.message, kind=failure.kind, code=failure.code, received=failure.received),
+            fmt.error_payload(
+                failure.message, kind=failure.kind, refusal=fmt.Refusal(code=failure.code, received=failure.received)
+            ),
             status=failure.status,
         )
         resp.headers.update(failure.headers)

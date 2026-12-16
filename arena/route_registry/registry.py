@@ -1,4 +1,5 @@
-"""Unified declarative route registry (v3.90.0).
+"""
+Unified declarative route registry (v3.90.0).
 
 Every HTTP route in the bridge is declared here as a single
 ``Route`` tuple in the ``ROUTES`` list. The five legacy per-group
@@ -422,7 +423,8 @@ _CDP_EXPANDED = _cdp_routes()
 
 
 def all_routes() -> list[Route]:
-    """The full effective route table: hand-declared + imported
+    """
+    The full effective route table: hand-declared + imported
     legacy + CDP expansion."""
     return list(ROUTES) + _CDP_EXPANDED
 
@@ -442,7 +444,8 @@ def register_group(
     *,
     strict: bool = False,
 ) -> int:
-    """Register every route whose group matches. Returns count.
+    """
+    Register every route whose group matches. Returns count.
 
     ``strict=True`` raises ``KeyError`` when a handler name is missing
     from ``h``; the default is ``False`` (skip silently) so shims can
@@ -466,7 +469,8 @@ def register_all(
     app: web.Application,
     h: Mapping[str, Callable],
 ) -> int:
-    """Register every route regardless of group. Convenience for
+    """
+    Register every route regardless of group. Convenience for
     callers that already assemble the full handler dict."""
     count = 0
     for method, path, handler_name, _grp, _opts in all_routes():

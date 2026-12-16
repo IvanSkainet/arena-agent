@@ -1,9 +1,10 @@
-"""OpenAI wire formats for the relay gateway (#730). Pure functions only.
+"""
+OpenAI wire formats for the relay gateway (#730). Pure functions only.
 
 Two directions:
 
 * a Chat Completions or Responses request becomes a transcript an agent
-  can read in one look, with images written out as files;
+    can read in one look, with images written out as files;
 * an ``Answer`` becomes the JSON or the stream events each API promises.
 
 Kept free of I/O (image bytes go through a callback) so every branch is
@@ -38,8 +39,28 @@ _IMAGE_PART_TYPES = ("image_url", "input_image")
 SaveImage = Callable[[bytes, str], str]
 
 
+@dataclass(frozen=True)
+class Stamp:
+    """The identity every body of one request carries: model, request id, and creation time."""
+
+    model: str
+    request_id: str
+    created: int
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """The HTTP status and the error fields a refused request reports."""
+
+    status: int = 400
+    code: str | None = "invalid_request_error"
+    param: str | None = None
+    received: str | None = None
+
+
 class RequestError(ValueError):
-    """A request the gateway refuses, with the HTTP status to refuse it with.
+    """
+    A request the gateway refuses, with the HTTP status to refuse it with.
 
     `received` carries the JSON type the body had when the refusal is about
     the body's shape (#259). It is a word out of the five the shared helper
@@ -47,20 +68,13 @@ class RequestError(ValueError):
     business being reflected out of an error envelope.
     """
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        status: int = 400,
-        code: str = "invalid_request_error",
-        param: str | None = None,
-        received: str | None = None,
-    ) -> None:
+    def __init__(self, message: str, refusal: Refusal = Refusal()) -> None:
+        """Keep the message and the refusal's status and error fields."""
         super().__init__(message)
-        self.status = status
-        self.code = code
-        self.param = param
-        self.received = received
+        self.status = refusal.status
+        self.code = refusal.code
+        self.param = refusal.param
+        self.received = refusal.received
 
 
 @dataclass(frozen=True)
@@ -76,24 +90,22 @@ class Rendered:
     include_usage: bool = False
 
 
-def error_payload(
-    message: str,
-    *,
-    kind: str = "invalid_request_error",
-    code: str | None = None,
-    param: str | None = None,
-    received: str | None = None,
-) -> dict[str, Any]:
-    """The error envelope every OpenAI SDK knows how to read.
+def error_payload(message: str, *, kind: str = "invalid_request_error", refusal: Refusal | None = None) -> dict[str, Any]:
+    """
+    The error envelope every OpenAI SDK knows how to read.
 
     ``ok: false`` rides along for the bridge's own clients, which test that
     field on every response; OpenAI SDKs ignore keys they do not know.
     ``received`` joins the same way when the refusal is about the shape of
     the body: it names one of five JSON types, so it is not caller text.
     """
-    payload: dict[str, Any] = {"ok": False, "error": {"message": message, "type": kind, "param": param, "code": code}}
-    if received is not None:
-        payload["received"] = received
+    refusal = refusal or Refusal(code=None)
+    payload: dict[str, Any] = {
+        "ok": False,
+        "error": {"message": message, "type": kind, "param": refusal.param, "code": refusal.code},
+    }
+    if refusal.received is not None:
+        payload["received"] = refusal.received
     return payload
 
 
@@ -109,7 +121,7 @@ def _image_ref(url: Any, save_image: SaveImage, images: list[str]) -> str:
     try:
         raw = base64.b64decode(match.group(2), validate=False)
     except (binascii.Error, ValueError) as exc:
-        raise RequestError(f"image data is not valid base64: {exc}", param="messages") from exc
+        raise RequestError(f"image data is not valid base64: {exc}", Refusal(param="messages")) from exc
     path = save_image(raw, _IMAGE_EXT.get(mime, "bin"))
     images.append(path)
     return f"[image: {path}]"
@@ -154,7 +166,7 @@ def _tool_call_lines(calls: Any) -> list[str]:
 
 def _chat_section(msg: Any, save_image: SaveImage, images: list[str]) -> str:
     if not isinstance(msg, dict):
-        raise RequestError("each message must be an object", param="messages")
+        raise RequestError("each message must be an object", Refusal(param="messages"))
     role = str(msg.get("role") or "user")
     head = f"## {role}"
     if msg.get("tool_call_id"):
@@ -183,7 +195,8 @@ def _tool_names(tools: Any) -> tuple[str, ...]:
 
 
 def _require_object(data: Any) -> dict[str, Any]:
-    """Refuse a body that is JSON but not an object, naming its type (#259).
+    """
+    Refuse a body that is JSON but not an object, naming its type (#259).
 
     The sentence and the type word come from ``JsonBodyError``, the helper
     every other endpoint uses: a second hand-written message would be a
@@ -192,7 +205,7 @@ def _require_object(data: Any) -> dict[str, Any]:
     """
     if not isinstance(data, dict):
         refusal = JsonBodyError(data)
-        raise RequestError(str(refusal), code="invalid_json", received=refusal.received)
+        raise RequestError(str(refusal), Refusal(code="invalid_json", received=refusal.received))
     return data
 
 
@@ -201,7 +214,7 @@ def render_chat(data: Any, save_image: SaveImage) -> Rendered:
     body = _require_object(data)
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
-        raise RequestError("'messages' must be a non-empty list", param="messages")
+        raise RequestError("'messages' must be a non-empty list", Refusal(param="messages"))
     images: list[str] = []
     sections = tuple(_chat_section(msg, save_image, images) for msg in messages)
     options = body.get("stream_options")
@@ -229,7 +242,7 @@ def _item_section(item: Any, save_image: SaveImage, images: list[str]) -> str:
     if isinstance(item, str):
         return f"## user\n{item}"
     if not isinstance(item, dict):
-        raise RequestError("each input item must be an object or a string", param="input")
+        raise RequestError("each input item must be an object or a string", Refusal(param="input"))
     kind = str(item.get("type") or "message")
     if kind == "reasoning":
         return ""
@@ -246,7 +259,7 @@ def _input_items(body: dict[str, Any]) -> list[Any]:
     if isinstance(raw_input, str):
         raw_input = [raw_input] if raw_input.strip() else []
     if not isinstance(raw_input, list) or not raw_input:
-        raise RequestError("'input' must be a non-empty string or list", param="input")
+        raise RequestError("'input' must be a non-empty string or list", Refusal(param="input"))
     return raw_input
 
 
@@ -284,7 +297,8 @@ def transcript(rendered: Rendered, *, request_path: str = "") -> str:
 
 
 def strip_image_data(value: Any) -> Any:
-    """Copy of a request with inline image bytes replaced by a marker.
+    """
+    Copy of a request with inline image bytes replaced by a marker.
 
     The saved request is for reading tool schemas and parameters; the
     decoded images already sit next to it as files.
@@ -319,8 +333,9 @@ def _finish_reason(answer: Answer) -> str:
     return "tool_calls" if answer.tool_calls else "stop"
 
 
-def chat_completion(answer: Answer, *, model: str, request_id: str, created: int) -> dict[str, Any]:
+def chat_completion(answer: Answer, stamp: Stamp) -> dict[str, Any]:
     """Non-streaming Chat Completions body."""
+    model, request_id, created = stamp.model, stamp.request_id, stamp.created
     message: dict[str, Any] = {"role": "assistant", "content": answer.content or None}
     if answer.tool_calls:
         message["tool_calls"] = _chat_calls(answer.tool_calls, indexed=False)
@@ -334,7 +349,8 @@ def chat_completion(answer: Answer, *, model: str, request_id: str, created: int
     }
 
 
-def _chunk(request_id: str, created: int, model: str, delta: dict[str, Any], finish: str | None) -> dict[str, Any]:
+def _chunk(stamp: Stamp, delta: dict[str, Any], finish: str | None) -> dict[str, Any]:
+    model, request_id, created = stamp.model, stamp.request_id, stamp.created
     return {
         "id": f"chatcmpl-{request_id}",
         "object": "chat.completion.chunk",
@@ -344,25 +360,23 @@ def _chunk(request_id: str, created: int, model: str, delta: dict[str, Any], fin
     }
 
 
-def chat_first_chunk(*, model: str, request_id: str, created: int) -> dict[str, Any]:
+def chat_first_chunk(stamp: Stamp) -> dict[str, Any]:
     """The role chunk; safe to send before the agent has answered."""
-    return _chunk(request_id, created, model, {"role": "assistant", "content": ""}, None)
+    return _chunk(stamp, {"role": "assistant", "content": ""}, None)
 
 
-def chat_chunks(
-    answer: Answer, *, model: str, request_id: str, created: int, include_usage: bool = False
-) -> list[dict[str, Any]]:
+def chat_chunks(answer: Answer, stamp: Stamp, *, include_usage: bool = False) -> list[dict[str, Any]]:
     """Chunks that follow the role chunk in a streamed Chat Completion."""
     chunks = []
     if answer.content:
-        chunks.append(_chunk(request_id, created, model, {"content": answer.content}, None))
+        chunks.append(_chunk(stamp, {"content": answer.content}, None))
     if answer.tool_calls:
         chunks.append(
-            _chunk(request_id, created, model, {"tool_calls": _chat_calls(answer.tool_calls, indexed=True)}, None)
+            _chunk(stamp, {"tool_calls": _chat_calls(answer.tool_calls, indexed=True)}, None)
         )
-    chunks.append(_chunk(request_id, created, model, {}, _finish_reason(answer)))
+    chunks.append(_chunk(stamp, {}, _finish_reason(answer)))
     if include_usage:
-        usage_chunk = _chunk(request_id, created, model, {}, None)
+        usage_chunk = _chunk(stamp, {}, None)
         usage_chunk["choices"] = []
         usage_chunk["usage"] = dict(ZERO_USAGE_CHAT)
         chunks.append(usage_chunk)
@@ -401,15 +415,14 @@ def response_items(answer: Answer, request_id: str) -> list[dict[str, Any]]:
 
 
 def response_object(
+    stamp: Stamp,
     *,
-    model: str,
-    request_id: str,
-    created: int,
     status: str,
     output: list[dict[str, Any]] | None = None,
     error: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A Responses API ``response`` object in the given state."""
+    model, request_id, created = stamp.model, stamp.request_id, stamp.created
     body: dict[str, Any] = {
         "id": f"resp_{request_id}",
         "object": "response",
@@ -466,14 +479,15 @@ def _call_events(call: ToolCall, call_index: int, request_id: str, index: int) -
     ]
 
 
-def response_start_events(*, model: str, request_id: str, created: int) -> list[dict[str, Any]]:
+def response_start_events(stamp: Stamp) -> list[dict[str, Any]]:
     """Events that open a streamed response; sent before the agent answers."""
-    opening = response_object(model=model, request_id=request_id, created=created, status="in_progress")
+    opening = response_object(stamp, status="in_progress")
     return [{"type": "response.created", "response": opening}, {"type": "response.in_progress", "response": opening}]
 
 
-def response_finish_events(answer: Answer, *, model: str, request_id: str, created: int) -> list[dict[str, Any]]:
+def response_finish_events(answer: Answer, stamp: Stamp) -> list[dict[str, Any]]:
     """Events that deliver the agent's answer and close the response."""
+    request_id = stamp.request_id
     events: list[dict[str, Any]] = []
     index = 0
     if answer.content:
@@ -482,22 +496,14 @@ def response_finish_events(answer: Answer, *, model: str, request_id: str, creat
     for call_index, call in enumerate(answer.tool_calls):
         events.extend(_call_events(call, call_index, request_id, index))
         index += 1
-    final = response_object(
-        model=model,
-        request_id=request_id,
-        created=created,
-        status="completed",
-        output=response_items(answer, request_id),
-    )
+    final = response_object(stamp, status="completed", output=response_items(answer, request_id))
     events.append({"type": "response.completed", "response": final})
     return events
 
 
-def response_failed_event(message: str, code: str, *, model: str, request_id: str, created: int) -> dict[str, Any]:
+def response_failed_event(message: str, code: str, stamp: Stamp) -> dict[str, Any]:
     """The terminal event of a streamed response that could not be answered."""
-    failed = response_object(
-        model=model, request_id=request_id, created=created, status="failed", error={"code": code, "message": message}
-    )
+    failed = response_object(stamp, status="failed", error={"code": code, "message": message})
     return {"type": "response.failed", "response": failed}
 
 

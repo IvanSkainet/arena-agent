@@ -202,7 +202,8 @@ def _apply_success_schemas(spec: dict) -> dict:
 
 
 def _has_integer_query_parameter(operation: dict) -> bool:
-    """True when the operation declares a query parameter parsed as an integer.
+    """
+    True when the operation declares a query parameter parsed as an integer.
 
     Only integers, deliberately. A `type: string` parameter accepts whatever
     arrives and cannot cause a parse failure; `number` and `boolean` ones are
@@ -220,7 +221,8 @@ def _has_integer_query_parameter(operation: dict) -> bool:
 
 
 def _reads_a_json_object_body(operation: dict) -> bool:
-    """True when the operation takes a JSON body its handler reads as an object.
+    """
+    True when the operation takes a JSON body its handler reads as an object.
 
     Every such handler goes through ``json_object_body`` since #259, so the
     400 documented below is one it will actually give -- checked end to end
@@ -236,7 +238,8 @@ def _reads_a_json_object_body(operation: dict) -> bool:
 
 
 def _attach_refusal_400(operation: dict, responses: dict) -> None:
-    """Document the 400 an operation can now answer, if it can answer one.
+    """
+    Document the 400 an operation can now answer, if it can answer one.
 
     Two independent reasons, and an operation can have both: an integer
     query parameter handed something that is not one (#254), and a body that
@@ -257,7 +260,8 @@ def _attach_refusal_400(operation: dict, responses: dict) -> None:
 
 
 def _has_integer_body_field(operation: dict) -> bool:
-    """Whether the body this operation reads declares a numeric field (#270).
+    """
+    Whether the body this operation reads declares a numeric field (#270).
 
     Read off the document rather than the handlers for the same reason the
     other two are: the test that walks this list sends a malformed value at
@@ -303,7 +307,8 @@ _JSON_BODY_400 = _Refusal400(
 
 
 def _merge_400(responses: dict, reasons: list) -> None:
-    """Write the 400, completing one the operation declared itself.
+    """
+    Write the 400, completing one the operation declared itself.
 
     `setdefault` alone was not enough, as three reviewers pointed out on the
     #259 PR: `POST /v1/exec/stream` declares a 400 of its own with a
@@ -331,7 +336,8 @@ def _merge_400(responses: dict, reasons: list) -> None:
 
 
 def _union_envelope(envelopes: list) -> dict:
-    """One schema describing a response that can carry either reason's field.
+    """
+    One schema describing a response that can carry either reason's field.
 
     `param` and `received` are each optional here even though the
     single-reason envelope requires `param`: a body that answers the other
@@ -371,7 +377,8 @@ def _attach_authentication_responses(responses: dict) -> None:
 
 
 def _attach_unavailable_503(method: str, path: str, responses: dict) -> None:
-    """Document the 503 for an operation that needs a tool on the host.
+    """
+    Document the 503 for an operation that needs a tool on the host.
 
     Only the operations in `_NEEDS_LOCAL_TOOL`. Sprayed wider it would
     promise a status the endpoint cannot produce, which is the same defect as
@@ -401,7 +408,8 @@ def _operations_of(item: dict):
 
 
 def _apply_universal_responses(spec: dict) -> dict:
-    """Attach the responses every authenticated operation can actually return.
+    """
+    Attach the responses every authenticated operation can actually return.
 
     Never overwrites an existing entry: an endpoint that documents its own
     401 or 500 has said something more specific than this function knows.
@@ -474,6 +482,7 @@ def _with_openai_gateway(spec: dict) -> dict:
 
 
 def build_openapi_spec(ctx) -> dict:
+    """Return the full OpenAPI document for the bridge."""
     plan_schema, react_schema, reflect_schema = _cognitive_request_schemas()
     spec: dict = {
         "openapi": "3.0.3",

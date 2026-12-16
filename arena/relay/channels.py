@@ -1,4 +1,5 @@
-"""Named relay channels (#730).
+"""
+Named relay channels (#730).
 
 The relay started as one mailbox: an operator on one side, an agent on the
 other. External programs that want an answer from the live agent session
@@ -30,7 +31,8 @@ _UNSAFE_RE = re.compile(r"[^a-z0-9_-]+")
 
 
 def normalize_channel(value: Any) -> str:
-    """Return a validated channel name; ``""`` means the root mailbox.
+    """
+    Return a validated channel name; ``""`` means the root mailbox.
 
     Raises ``ValueError`` for anything that is not a short lowercase slug.
     The name becomes a directory, so the check is strict on purpose: no
@@ -62,7 +64,8 @@ def channel_root(root: Path, channel: Any = "") -> Path:
 
 
 def slug_channel(value: Any, *, fallback: str = "agent") -> str:
-    """Turn a free-form label (an OpenAI ``model`` id) into a channel name.
+    """
+    Turn a free-form label (an OpenAI ``model`` id) into a channel name.
 
     A label that already is a channel name is returned untouched, so
     ``gpt-4o`` stays ``gpt-4o``. Anything that has to be folded is given a

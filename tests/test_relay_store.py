@@ -305,7 +305,7 @@ def test_claiming_moves_the_file_rather_than_deleting_it(root):
 
 
 def test_the_stored_file_is_valid_json_with_the_expected_shape(root):
-    msg = S.send_message(root, "hello", meta={"source": "cli"})
+    msg = S.send_message(root, "hello", S.Envelope(meta={"source": "cli"}))
     path = next((root / "inbox").glob("*.json"))
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["id"] == msg.id
@@ -344,7 +344,7 @@ def test_waiting_gives_up_at_the_deadline(root):
 def test_waiting_for_a_reply_gives_up_at_the_deadline(root):
     clock = iter([0.0, 0.0, 999.0, 999.0, 999.0])
     assert S.wait_for_reply(root, "nobody", timeout=10,
-                            now=lambda: next(clock), sleep=lambda _s: None) is None
+                            clock=S.WaitClock(now=lambda: next(clock), sleep=lambda _s: None)) is None
 
 
 def test_a_zero_timeout_still_checks_once(root):
@@ -378,7 +378,7 @@ def test_lifecycle_snapshot_supports_honest_fresh_session_resume(root):
     sent = S.send_message(
         root,
         "repair the current turn",
-        meta={"kind": "repair", "transport": "terminal", "sequence": 7},
+        S.Envelope(meta={"kind": "repair", "transport": "terminal", "sequence": 7}),
     )
     queued = L.relay_snapshot(root)
     assert queued["queued_depth"] == 1
@@ -454,7 +454,7 @@ def test_mark_busy_requires_a_real_claimed_message(root):
 def test_legacy_claimed_archive_is_not_fabricated_as_recoverable_work(root):
     sent = S.send_message(root, "historical completed work")
     S.claim_next(root)
-    _inbox, claimed, _replies = S._dirs(root)
+    _inbox, claimed, _replies = S.mailbox_dirs(root)
     path = next(claimed.glob(f"*-{sent.id}.json"))
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw.pop("lifecycle", None)
@@ -470,9 +470,9 @@ def test_legacy_claimed_archive_is_not_fabricated_as_recoverable_work(root):
 
 def test_agent_poll_heartbeat_is_shared_and_expires_honestly(root):
     S.record_agent_poll(root, session_id="arena-session", now=lambda: 100.0)
-    assert S.agent_poll_age(root, now=lambda: 105.0) == 5.0
-    assert S.agent_poll_age(root, now=lambda: 200.0) == 100.0
-    assert S.POLL_FRESH_S == 60.0
+    assert S.agent_poll_age(root, now=lambda: 105.0) == pytest.approx(5.0)
+    assert S.agent_poll_age(root, now=lambda: 200.0) == pytest.approx(100.0)
+    assert S.POLL_FRESH_S == pytest.approx(60.0)
 
     activity = json.loads((root / "agent_activity.json").read_text(encoding="utf-8"))
     assert activity == {"polled_at": 100.0, "session_id": "arena-session"}
@@ -502,7 +502,7 @@ def test_non_finite_or_invalid_heartbeat_never_fabricates_a_listener(root, polle
 
 
 def test_corrupt_claimed_record_is_isolated_from_status_and_resume(root):
-    _inbox, claimed, _replies = S._dirs(root)
+    _inbox, claimed, _replies = S.mailbox_dirs(root)
     corrupt_id = "a" * 12
     (claimed / f"000000000000000-{corrupt_id}.json").write_text(
         json.dumps(
@@ -528,7 +528,7 @@ def test_corrupt_claimed_record_is_isolated_from_status_and_resume(root):
 
 
 def test_corrupt_reply_does_not_hide_or_delete_healthy_replies(root):
-    _inbox, _claimed, replies = S._dirs(root)
+    _inbox, _claimed, replies = S.mailbox_dirs(root)
     corrupt = replies / "000000000000000-aaaaaaaaaaaa.json"
     corrupt.write_text(
         json.dumps(
@@ -553,10 +553,10 @@ def test_corrupt_reply_does_not_hide_or_delete_healthy_replies(root):
 
 
 def test_snapshot_deduplicates_failed_move_copy_with_claimed_precedence(root):
-    sent = S.send_message(root, "claim once", meta={"kind": "repair"})
+    sent = S.send_message(root, "claim once", S.Envelope(meta={"kind": "repair"}))
     claimed_msg = S.claim_next(root)
     assert claimed_msg is not None
-    inbox, claimed, _replies = S._dirs(root)
+    inbox, claimed, _replies = S.mailbox_dirs(root)
     claimed_path = next(claimed.glob(f"*-{sent.id}.json"))
     # Recreate the Windows fallback shape: the claimed copy is durable but the
     # source inbox file could not be removed.

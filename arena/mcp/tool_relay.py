@@ -194,7 +194,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
             return {"isError": True, "content": [{"type": "text", "text":
                     "ERROR: in_reply_to is required (the id from relay.check)"}]}
         try:
-            store.post_reply(root, target, body, sender="agent")
+            store.post_reply(root, target, body)
         except ValueError as exc:
             return {"isError": True,
                     "content": [{"type": "text", "text": f"ERROR: {exc}"}]}
@@ -204,7 +204,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
     # mid-task rather than guessing.
     body = args.get("body", "")
     try:
-        msg = store.send_message(root, body, sender="agent")
+        msg = store.send_message(root, body, store.Envelope(sender="agent"))
     except ValueError as exc:
         return {"isError": True,
                 "content": [{"type": "text", "text": f"ERROR: {exc}"}]}

@@ -1,4 +1,5 @@
-"""The OpenAI-compatible gateway over HTTP (#730).
+"""
+The OpenAI-compatible gateway over HTTP (#730).
 
 A real aiohttp app with the real handlers and store; the "agent" is a
 coroutine that uses the relay endpoints the way a live session would.
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -59,7 +61,15 @@ def _app(ctx: _Ctx) -> web.Application:
     return app
 
 
-async def _agent(client, channel, body, reply_format=None, seen=None):
+@dataclass
+class _Reply:
+    """How the fake agent answers: the reply format, and a list to record requests in."""
+
+    fmt: str | None = None
+    seen: list | None = None
+
+
+async def _agent(client, channel, body, reply=_Reply()):
     """Poll one request from the channel and answer it."""
     for _ in range(100):
         resp = await client.get("/v1/relay/poll", params={"channel": channel, "wait": "0"})
@@ -69,11 +79,11 @@ async def _agent(client, channel, body, reply_format=None, seen=None):
         await asyncio.sleep(0.02)
     else:
         raise AssertionError("no request reached the channel")
-    if seen is not None:
-        seen.append(message)
+    if reply.seen is not None:
+        reply.seen.append(message)
     payload = {"channel": channel, "in_reply_to": message["id"], "body": body}
-    if reply_format:
-        payload["format"] = reply_format
+    if reply.fmt:
+        payload["format"] = reply.fmt
     resp = await client.post("/v1/relay/reply", json=payload)
     assert resp.status == 200, await resp.text()
 
@@ -103,7 +113,7 @@ CHAT = {"model": "Andy", "messages": [{"role": "system", "content": "be brief"},
 def test_chat_round_trip(tmp_path):
     async def scenario(client, ctx):
         seen = []
-        agent = asyncio.create_task(_agent(client, "andy", "Привет!", seen=seen))
+        agent = asyncio.create_task(_agent(client, "andy", "Привет!", _Reply(seen=seen)))
         resp = await client.post("/openai/v1/chat/completions", json=CHAT)
         await agent
         return resp.status, await resp.json(), seen[0], ctx
@@ -140,7 +150,7 @@ def test_chat_round_trip(tmp_path):
 def test_image_is_written_next_to_the_request(tmp_path):
     async def scenario(client, ctx):
         seen = []
-        agent = asyncio.create_task(_agent(client, "eye", "a tree", seen=seen))
+        agent = asyncio.create_task(_agent(client, "eye", "a tree", _Reply(seen=seen)))
         resp = await client.post(
             "/openai/v1/chat/completions",
             json={
@@ -206,7 +216,7 @@ def test_responses_stream_with_tool_call(tmp_path):
         seen = []
         lane = channels.slug_channel(RESPONSES["model"])
         assert lane != "h", "a qualified model id must not share a mailbox with the bare leaf"
-        agent = asyncio.create_task(_agent(client, lane, STRUCTURED, "json", seen=seen))
+        agent = asyncio.create_task(_agent(client, lane, STRUCTURED, _Reply("json", seen)))
         resp = await client.post("/openai/v1/responses", json=RESPONSES)
         text = await resp.text()
         await agent
@@ -271,7 +281,8 @@ BAD_BODIES = (("false", "boolean"), ("[]", "array"), ('"x"', "string"), ("null",
 
 @pytest.mark.parametrize(("raw", "word"), BAD_BODIES)
 def test_a_body_of_the_wrong_shape_names_its_type_in_the_openai_envelope(tmp_path, raw, word):
-    """The rule is #259's, the envelope is #730's (#259 on this wire).
+    """
+    The rule is #259's, the envelope is #730's (#259 on this wire).
 
     Before this, `POST /openai/v1/chat/completions -d false` answered
     `400 invalid json: Expecting value: line 1 column 1 (char 0)` -- the
@@ -297,7 +308,8 @@ def test_a_body_of_the_wrong_shape_names_its_type_in_the_openai_envelope(tmp_pat
 
 
 def test_a_body_that_is_not_json_at_all_is_refused_without_inventing_a_type(tmp_path):
-    """No parse, no type to name: `received` is absent, not a guess at null.
+    """
+    No parse, no type to name: `received` is absent, not a guess at null.
 
     The document says the same thing by leaving the field out of `required`,
     which is the half of #259 that a client can act on.
@@ -317,7 +329,8 @@ def test_a_body_that_is_not_json_at_all_is_refused_without_inventing_a_type(tmp_
 
 
 def test_a_channel_nobody_ever_polled_is_not_held_open_for_the_full_grace(tmp_path, monkeypatch):
-    """Patience is for a race, not for an empty room.
+    """
+    Patience is for a race, not for an empty room.
 
     ABSENT_GRACE_S covers an agent that polls every few seconds and so claims
     the message late. On a channel with no poll at all nothing is going to
@@ -386,7 +399,8 @@ def test_slow_agent_is_504_and_tells_the_sdk_not_to_retry(tmp_path):
 
 
 def test_a_short_timeout_on_a_channel_nobody_polls_is_still_a_503(tmp_path):
-    """The fuzz gate's case, end to end.
+    """
+    The fuzz gate's case, end to end.
 
     Schemathesis sent `X-Relay-Timeout: 1` with `{"messages": [{}]}` to an
     unpolled channel and got `504 agent_timeout` -- a code the caller is told
@@ -429,7 +443,7 @@ def test_stream_failure_is_reported_inside_the_stream(tmp_path, monkeypatch):
 def test_agent_may_decline_with_its_own_status(tmp_path):
     async def scenario(client, ctx):
         declined = json.dumps({"error": {"message": "not now", "status": 429}})
-        agent = asyncio.create_task(_agent(client, "andy", declined, "json"))
+        agent = asyncio.create_task(_agent(client, "andy", declined, _Reply("json")))
         resp = await client.post("/openai/v1/chat/completions", json=CHAT)
         await agent
         return resp.status, dict(resp.headers), await resp.json()

@@ -31,7 +31,7 @@ LIFECYCLE_LOCK_TIMEOUT_S = 5.0
 
 
 def _claimed_message_path(root: Path, message_id: str) -> Path | None:
-    _inbox, claimed, _replies = store._dirs(root)
+    _inbox, claimed, _replies = store.mailbox_dirs(root)
     wanted = store.validate_message_id(message_id)
     for path in sorted(claimed.glob(f"*-{glob.escape(wanted)}.json")):
         try:
@@ -58,7 +58,7 @@ def _lifecycle_update_lock(
     only the shared locking inode, not an ownership marker.
     """
     wanted = store.validate_message_id(message_id)
-    _inbox, claimed, _replies = store._dirs(root)
+    _inbox, claimed, _replies = store.mailbox_dirs(root)
     lock = claimed / f".{wanted}.lifecycle.lock"
     try:
         handle = lock.open("a+b")
@@ -181,7 +181,7 @@ def resume_claimed(root: Path, message_id: str = "") -> store.RelayMessage | Non
     is known to be gone. Re-reading claimed work automatically on every poll
     would let two live sessions author the same turn concurrently.
     """
-    _inbox, claimed, replies = store._dirs(root)
+    _inbox, claimed, replies = store.mailbox_dirs(root)
     replied_targets: set[str] = set()
     for reply_path in replies.glob("*.json"):
         try:
@@ -227,7 +227,7 @@ def resume_claimed(root: Path, message_id: str = "") -> store.RelayMessage | Non
 
 def outstanding_depth(root: Path) -> int:
     """Count unique claimed/busy records for the hot empty-poll path."""
-    _inbox, claimed, _replies = store._dirs(root)
+    _inbox, claimed, _replies = store.mailbox_dirs(root)
     outstanding_ids: set[str] = set()
     for path in claimed.glob("*.json"):
         try:
@@ -244,7 +244,7 @@ def outstanding_depth(root: Path) -> int:
 
 def relay_snapshot(root: Path, *, limit: int = 50) -> dict[str, Any]:
     """Return exact lifecycle depths and bounded body-free metadata."""
-    inbox, claimed, replies = store._dirs(root)
+    inbox, claimed, replies = store.mailbox_dirs(root)
     summaries_by_id: dict[str, dict[str, Any]] = {}
     counts = {"queued": 0, "claimed": 0, "busy": 0, "replied": 0}
 

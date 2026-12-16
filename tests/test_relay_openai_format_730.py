@@ -251,7 +251,7 @@ def test_error_payload_shape():
         "ok": False,
         "error": {"message": "boom", "type": "invalid_request_error", "param": None, "code": None},
     }
-    assert fmt.error_payload("x", kind="server_error", code="c", param="p")["error"] == {
+    assert fmt.error_payload("x", kind="server_error", refusal=fmt.Refusal(code="c", param="p"))["error"] == {
         "message": "x",
         "type": "server_error",
         "param": "p",
@@ -263,7 +263,7 @@ CALLS = (ToolCall("c1", "go_to", '{"x": 1}'), ToolCall("c2", "look", "{}"))
 
 
 def test_chat_completion_text():
-    body = fmt.chat_completion(Answer(content="hi"), model="m", request_id="r1", created=7)
+    body = fmt.chat_completion(Answer(content="hi"), fmt.Stamp("m", "r1", 7))
     assert body == {
         "id": "chatcmpl-r1",
         "object": "chat.completion",
@@ -275,7 +275,7 @@ def test_chat_completion_text():
 
 
 def test_chat_completion_tool_calls_have_null_content():
-    body = fmt.chat_completion(Answer(tool_calls=CALLS), model="m", request_id="r1", created=7)
+    body = fmt.chat_completion(Answer(tool_calls=CALLS), fmt.Stamp("m", "r1", 7))
     choice = body["choices"][0]
     assert choice["finish_reason"] == "tool_calls"
     assert choice["message"]["content"] is None
@@ -286,7 +286,7 @@ def test_chat_completion_tool_calls_have_null_content():
 
 
 def test_chat_stream_chunks():
-    first = fmt.chat_first_chunk(model="m", request_id="r1", created=7)
+    first = fmt.chat_first_chunk(fmt.Stamp("m", "r1", 7))
     assert first == {
         "id": "chatcmpl-r1",
         "object": "chat.completion.chunk",
@@ -295,7 +295,7 @@ def test_chat_stream_chunks():
         "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}],
     }
     chunks = fmt.chat_chunks(
-        Answer(content="hi", tool_calls=CALLS), model="m", request_id="r1", created=7, include_usage=True
+        Answer(content="hi", tool_calls=CALLS), fmt.Stamp("m", "r1", 7), include_usage=True
     )
     assert [c["choices"][0]["delta"] if c["choices"] else None for c in chunks] == [
         {"content": "hi"},
@@ -315,7 +315,7 @@ def test_chat_stream_chunks():
 
 
 def test_chat_stream_text_only_without_usage():
-    chunks = fmt.chat_chunks(Answer(content="hi"), model="m", request_id="r1", created=7)
+    chunks = fmt.chat_chunks(Answer(content="hi"), fmt.Stamp("m", "r1", 7))
     assert len(chunks) == 2
     assert chunks[1]["choices"][0] == {"index": 0, "delta": {}, "finish_reason": "stop"}
     assert "usage" not in chunks[1]
@@ -349,20 +349,20 @@ def test_response_object_and_items():
         },
     ]
     assert fmt.response_items(Answer(tool_calls=CALLS[:1]), "r1")[0]["type"] == "function_call"
-    done = fmt.response_object(model="m", request_id="r1", created=7, status="completed", output=items)
+    done = fmt.response_object(fmt.Stamp("m", "r1", 7), status="completed", output=items)
     assert done["id"] == "resp_r1" and done["object"] == "response" and done["created_at"] == 7
     assert done["status"] == "completed" and done["model"] == "m" and done["output"] == items
     assert done["error"] is None
     assert done["usage"] == {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
-    pending = fmt.response_object(model="m", request_id="r1", created=7, status="in_progress")
+    pending = fmt.response_object(fmt.Stamp("m", "r1", 7), status="in_progress")
     assert pending["output"] == [] and "usage" not in pending
 
 
 def test_responses_stream_events_in_protocol_order():
-    start = fmt.response_start_events(model="m", request_id="r1", created=7)
+    start = fmt.response_start_events(fmt.Stamp("m", "r1", 7))
     assert [e["type"] for e in start] == ["response.created", "response.in_progress"]
     assert start[0]["response"]["status"] == "in_progress"
-    events = fmt.response_finish_events(Answer(content="hi", tool_calls=CALLS), model="m", request_id="r1", created=7)
+    events = fmt.response_finish_events(Answer(content="hi", tool_calls=CALLS), fmt.Stamp("m", "r1", 7))
     assert [e["type"] for e in events] == [
         "response.output_item.added",
         "response.content_part.added",
@@ -415,13 +415,13 @@ def test_responses_stream_events_in_protocol_order():
 
 
 def test_responses_stream_with_only_tool_calls_starts_at_index_zero():
-    events = fmt.response_finish_events(Answer(tool_calls=CALLS[:1]), model="m", request_id="r1", created=7)
+    events = fmt.response_finish_events(Answer(tool_calls=CALLS[:1]), fmt.Stamp("m", "r1", 7))
     assert [e.get("output_index") for e in events[:-1]] == [0, 0, 0, 0]
     assert len(events) == 5
 
 
 def test_failed_event_and_numbering():
-    failed = fmt.response_failed_event("nobody home", "agent_unavailable", model="m", request_id="r1", created=7)
+    failed = fmt.response_failed_event("nobody home", "agent_unavailable", fmt.Stamp("m", "r1", 7))
     assert failed["type"] == "response.failed"
     assert failed["response"]["status"] == "failed"
     assert failed["response"]["error"] == {"code": "agent_unavailable", "message": "nobody home"}
@@ -441,8 +441,8 @@ def test_models_list():
 def test_everything_emitted_is_json_serialisable():
     answer = Answer(content="привет", tool_calls=CALLS)
     for payload in (
-        fmt.chat_completion(answer, model="m", request_id="r", created=1),
-        fmt.chat_chunks(answer, model="m", request_id="r", created=1),
-        fmt.response_finish_events(answer, model="m", request_id="r", created=1),
+        fmt.chat_completion(answer, fmt.Stamp("m", "r", 1)),
+        fmt.chat_chunks(answer, fmt.Stamp("m", "r", 1)),
+        fmt.response_finish_events(answer, fmt.Stamp("m", "r", 1)),
     ):
         assert "привет" in json.dumps(payload, ensure_ascii=False)

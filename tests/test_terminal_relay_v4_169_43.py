@@ -206,7 +206,7 @@ def test_loop_round_trips_through_the_real_mailbox(tmp_path: Path) -> None:
     seen_meta: list[dict] = []
 
     def send_prompt(body: str, sender: str, meta: dict) -> dict:
-        sent = store.send_message(relay_root, body, sender=sender, meta=meta)
+        sent = store.send_message(relay_root, body, store.Envelope(sender=sender, meta=meta))
         seen_meta.append(meta)
         # Simulate an already-running agent claiming the packet and replying.
         claimed = store.claim_next(relay_root)
