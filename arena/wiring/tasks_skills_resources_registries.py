@@ -13,7 +13,7 @@ from arena.wiring.mission_lifecycle_wiring import build_mission_lifecycle_regist
 from arena.wiring.mission_resource_wiring import build_resource_registry
 
 
-def _task_registry(env: RuntimeEnv, registry: dict[str, Any], module_globals: MutableMapping[str, Any]) -> None:
+def _task_registry(env: RuntimeEnv, registry: dict[str, Any]) -> None:
     """Task queue, task handlers: the operator's /v1/tasks surface."""
     task_queue_runtime_ctx = env.TaskQueueRuntimeContext(
         inbox=env.INBOX,
@@ -219,7 +219,7 @@ def build_tasks_skills_resources_registries(module_globals: MutableMapping[str, 
     """Build task queue, skill and resource compatibility globals/handlers."""
     env = RuntimeEnv(module_globals)
     registry: dict[str, Any] = {}
-    _task_registry(env, registry, module_globals)
+    _task_registry(env, registry)
     _relay_registry(env, registry, module_globals)
     _boe_registry(env, registry)
     _skill_registry(env, registry, module_globals)

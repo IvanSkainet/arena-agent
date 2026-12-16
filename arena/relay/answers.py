@@ -56,15 +56,19 @@ def normalize_format(value: Any) -> str:
 def _arguments_text(raw: Any) -> str:
     if raw is None:
         return "{}"
-    if isinstance(raw, str):
-        try:
-            json.loads(raw)
-        except ValueError as exc:
-            raise ValueError(f"tool call arguments are not valid JSON: {exc}") from exc
-        return raw
     if isinstance(raw, dict):
         return json.dumps(raw, ensure_ascii=False)
-    raise ValueError("tool call arguments must be an object or a JSON string")
+    if not isinstance(raw, str):
+        raise ValueError("tool call arguments must be an object or a JSON string")
+    _require_json_text(raw)
+    return raw
+
+
+def _require_json_text(text: str) -> None:
+    try:
+        json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"tool call arguments are not valid JSON: {exc}") from exc
 
 
 def _tool_call(raw: Any) -> ToolCall:

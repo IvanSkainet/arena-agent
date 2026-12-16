@@ -114,18 +114,21 @@ _TIMEOUT_HEADER = {
 _MODEL_LABEL = {"type": "string", "description": "Free-form label; selects the relay channel the request is queued on."}
 
 
+def _operation_item(method: str, summary: str, responses: dict) -> dict:
+    """A path item with one operation: the summary, the gateway tag and its answers."""
+    return {method: {"summary": summary, "tags": [_TAG], "responses": responses}}
+
+
 def _models_item() -> dict:
     """Path item for ``/openai/v1/models``."""
-    return {
-        "get": {
-            "summary": "List relay channels as OpenAI models",
-            "tags": [_TAG],
-            "responses": {
-                "200": {"description": "OpenAI model list"},
-                "401": _error(_UNAUTHORIZED_WHY),
-            },
-        }
-    }
+    return _operation_item(
+        "get",
+        "List relay channels as OpenAI models",
+        {
+            "200": {"description": "OpenAI model list"},
+            "401": _error(_UNAUTHORIZED_WHY),
+        },
+    )
 
 
 def _exchange_item(summary: str, properties: dict, required: list[str], success: str) -> dict:
@@ -172,16 +175,14 @@ def _responses_item() -> dict:
 
 def _embeddings_item() -> dict:
     """Path item for ``/openai/v1/embeddings``."""
-    return {
-        "post": {
-            "summary": "Always refused: an agent session cannot produce vectors",
-            "tags": [_TAG],
-            "responses": {
-                "401": _error(_UNAUTHORIZED_WHY),
-                "501": _error("Embeddings are not available (code embeddings_unsupported)"),
-            },
-        }
-    }
+    return _operation_item(
+        "post",
+        "Always refused: an agent session cannot produce vectors",
+        {
+            "401": _error(_UNAUTHORIZED_WHY),
+            "501": _error("Embeddings are not available (code embeddings_unsupported)"),
+        },
+    )
 
 
 def gateway_path_items() -> dict:
