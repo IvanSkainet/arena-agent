@@ -3,6 +3,18 @@
 // block state ranges, properties, collision shapes, hardness and tool tags;
 // item stack sizes and tool tiers; entity sizes and categories; recipes.
 // Runs once per script load (world load, /reload). Read-only for the world.
+//
+// Rhino (the KubeJS script engine) pitfalls this script works around:
+//   - Block, Item and similar names are KubeJS bindings: `const Block = ...` fails
+//     with "redeclaration of var"; local names carry an Ar prefix.
+//   - a `function f () {}` declared inside try {} is not hoisted; use `let f = function`.
+//   - overloaded Java methods (state.is(TagKey)) fail as "ambiguous"; tags are read
+//     from block.builtInRegistryHolder().tags() instead.
+//   - methods of private JDK classes cannot be called (List.copyOf(), Stream.toList()
+//     results throw IllegalAccessException): use toArray() or copy into a java.util.ArrayList.
+//   - KubeJS replaces Ingredient.getItems() with getItemIds() and Recipe.getType()
+//     with a string; recipe types are taken from the registry we iterate.
+//   - JsonIO.write() does not create directories: write to kubejs/, not kubejs/exported/.
 (function () {
   let t0 = Date.now()
   try {
