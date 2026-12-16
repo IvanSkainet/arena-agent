@@ -84,8 +84,7 @@ def test_nobody_polling_is_reported_after_the_grace_and_message_withdrawn(tmp_pa
 
 
 def test_a_deadline_shorter_than_the_grace_still_says_nobody_was_there(tmp_path):
-    """
-    The order of the last two checks is not free.
+    """The order of the last two checks is not free.
 
     A caller may ask for one second of patience (`X-Relay-Timeout: 1`) on a
     channel nothing has ever polled. The deadline arrives first, and reporting
@@ -113,8 +112,7 @@ def test_a_deadline_on_a_listening_channel_is_still_a_timeout(tmp_path):
 
 
 def test_a_reply_that_lands_while_the_deadline_is_read_is_still_delivered(tmp_path):
-    """
-    The mailbox is read once more before a timeout is declared.
+    """The mailbox is read once more before a timeout is declared.
 
     The first read and the deadline decision are two moments, and the agent can
     answer between them; a client that holds an answer in its hand must not be

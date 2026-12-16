@@ -1,5 +1,4 @@
-"""
-The OpenAI-compatible gateway over HTTP (#730).
+"""The OpenAI-compatible gateway over HTTP (#730).
 
 A real aiohttp app with the real handlers and store; the "agent" is a
 coroutine that uses the relay endpoints the way a live session would.
@@ -281,8 +280,7 @@ BAD_BODIES = (("false", "boolean"), ("[]", "array"), ('"x"', "string"), ("null",
 
 @pytest.mark.parametrize(("raw", "word"), BAD_BODIES)
 def test_a_body_of_the_wrong_shape_names_its_type_in_the_openai_envelope(tmp_path, raw, word):
-    """
-    The rule is #259's, the envelope is #730's (#259 on this wire).
+    """The rule is #259's, the envelope is #730's (#259 on this wire).
 
     Before this, `POST /openai/v1/chat/completions -d false` answered
     `400 invalid json: Expecting value: line 1 column 1 (char 0)` -- the
@@ -308,8 +306,7 @@ def test_a_body_of_the_wrong_shape_names_its_type_in_the_openai_envelope(tmp_pat
 
 
 def test_a_body_that_is_not_json_at_all_is_refused_without_inventing_a_type(tmp_path):
-    """
-    No parse, no type to name: `received` is absent, not a guess at null.
+    """No parse, no type to name: `received` is absent, not a guess at null.
 
     The document says the same thing by leaving the field out of `required`,
     which is the half of #259 that a client can act on.
@@ -329,8 +326,7 @@ def test_a_body_that_is_not_json_at_all_is_refused_without_inventing_a_type(tmp_
 
 
 def test_a_channel_nobody_ever_polled_is_not_held_open_for_the_full_grace(tmp_path, monkeypatch):
-    """
-    Patience is for a race, not for an empty room.
+    """Patience is for a race, not for an empty room.
 
     ABSENT_GRACE_S covers an agent that polls every few seconds and so claims
     the message late. On a channel with no poll at all nothing is going to
@@ -399,8 +395,7 @@ def test_slow_agent_is_504_and_tells_the_sdk_not_to_retry(tmp_path):
 
 
 def test_a_short_timeout_on_a_channel_nobody_polls_is_still_a_503(tmp_path):
-    """
-    The fuzz gate's case, end to end.
+    """The fuzz gate's case, end to end.
 
     Schemathesis sent `X-Relay-Timeout: 1` with `{"messages": [{}]}` to an
     unpolled channel and got `504 agent_timeout` -- a code the caller is told

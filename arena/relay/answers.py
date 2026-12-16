@@ -1,5 +1,4 @@
-"""
-The agent's side of a relayed request: what a reply may contain (#730).
+"""The agent's side of a relayed request: what a reply may contain (#730).
 
 A reply is plain text by default; that is what an operator reading the
 Relay tab expects and what a chat client needs. A program that asked for
@@ -90,7 +89,7 @@ def _error_fields(raw: Any) -> tuple[str, int]:
 
 
 def _checked_status(status: Any) -> int:
-    if not isinstance(status, int) or isinstance(status, bool) or not 400 <= status <= 599:
+    if type(status) is not int or not 400 <= status <= 599:
         raise ValueError("'error.status' must be an integer from 400 to 599")
     return status
 
@@ -137,8 +136,7 @@ def parse_structured(body: str) -> Answer:
 
 
 def parse_reply(body: str, reply_format: Any = FORMAT_TEXT) -> Answer:
-    """
-    Turn a stored reply into an ``Answer``.
+    """Turn a stored reply into an ``Answer``.
 
     A reply that claims to be JSON but is not (written by an older bridge,
     or edited on disk) degrades to its text rather than failing the caller.

@@ -1,5 +1,4 @@
-"""
-Request/response exchange over the relay mailbox (#730).
+"""Request/response exchange over the relay mailbox (#730).
 
 The mailbox was built for an operator who leaves a note and comes back
 later. A program that holds an HTTP connection open and expects an answer
@@ -56,8 +55,7 @@ class Outcome:
 
 @dataclass(frozen=True)
 class WaitPolicy:
-    """
-    Limits for one exchange.
+    """Limits for one exchange.
 
     ``timeout_s``: total patience. ``absent_grace_s``: how long a queued
     message may sit with no agent polling before the exchange is declared
@@ -83,8 +81,7 @@ def is_queued(root: Path, message_id: str) -> bool:
 
 
 def withdraw(root: Path, message_id: str) -> bool:
-    """
-    Remove a message nobody claimed. False when it is already taken.
+    """Remove a message nobody claimed. False when it is already taken.
 
     Losing the race with a claim is fine and expected: ``claim_next``
     renames the file, the unlink here then fails, and the agent simply
@@ -101,8 +98,7 @@ def withdraw(root: Path, message_id: str) -> bool:
 
 
 def has_listener(root: Path) -> bool:
-    """
-    Has an agent polled this channel recently enough to be listening?
+    """Has an agent polled this channel recently enough to be listening?
 
     The same freshness rule `POST /v1/relay/send` reports as
     ``agent_polling``, in one place so a caller that wants to know before it
@@ -113,8 +109,7 @@ def has_listener(root: Path) -> bool:
 
 
 def agent_present(root: Path, message_id: str) -> bool:
-    """
-    Is anyone going to answer this message?
+    """Is anyone going to answer this message?
 
     Yes if it was claimed (someone is working on it) or if an agent polled
     this mailbox recently enough to be considered listening.
@@ -139,8 +134,7 @@ async def _no_tick() -> None:
 
 @dataclass(frozen=True)
 class Hooks:
-    """
-    Caller-supplied behaviour for the wait loop.
+    """Caller-supplied behaviour for the wait loop.
 
     ``run`` executes a blocking callable off the loop. ``is_gone`` reports
     that the caller hung up. ``tick`` runs once per loop turn and is where
@@ -181,8 +175,7 @@ async def _at_deadline(hooks: Hooks, root: Path, message_id: str, waited: float)
 
 
 async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Hooks) -> Outcome:
-    """
-    Wait for the agent's answer to ``message_id``.
+    """Wait for the agent's answer to ``message_id``.
 
     Order of checks inside one turn matters: a reply that has arrived is
     delivered even if the deadline passed in the same turn, because the
@@ -205,8 +198,7 @@ async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Ho
 
 
 def new_attachment_dir(root: Path, token: str) -> Path:
-    """
-    Create a directory for files that travel with one request.
+    """Create a directory for files that travel with one request.
 
     Owner-only: what lands here is the prompt text and the decoded images of
     one conversation, the same kind of material the relay keeps private
@@ -225,8 +217,7 @@ def new_attachment_dir(root: Path, token: str) -> Path:
 def prune_attachments(
     root: Path, *, older_than_seconds: float = ATTACHMENT_MAX_AGE_S, now: Callable[[], float] = time.time
 ) -> int:
-    """
-    Delete request attachment folders older than the limit.
+    """Delete request attachment folders older than the limit.
 
     Prompts and decoded images are only useful while the exchange is
     live or freshly debugged; kept forever they are the largest thing the

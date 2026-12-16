@@ -1,5 +1,4 @@
-"""
-OpenAPI entries for the OpenAI-compatible relay gateway (#730).
+"""OpenAPI entries for the OpenAI-compatible relay gateway (#730).
 
 These four routes follow OpenAI's request and response shapes, not the
 bridge's own envelope, so they are described separately and briefly: the
@@ -57,8 +56,7 @@ def _error(description: str) -> dict:
 
 
 def _body_error(description: str) -> dict:
-    """
-    The 400 of an operation that reads a JSON object body.
+    """The 400 of an operation that reads a JSON object body.
 
     The gateway's envelope stays OpenAI's own -- an SDK reads
     ``error.message`` and nothing else -- so this cannot reuse the bridge's
@@ -122,47 +120,46 @@ def _models_item() -> dict:
     }
 
 
-def _chat_item() -> dict:
-    """Path item for ``/openai/v1/chat/completions``."""
+def _exchange_item(summary: str, properties: dict, required: list[str], success: str) -> dict:
+    """The POST of one exchange endpoint: the same headers and answers for every shape."""
     return {
         "post": {
-            "summary": "Chat Completions answered by a live agent session",
+            "summary": summary,
             "tags": [_TAG],
             "parameters": [_TIMEOUT_HEADER],
-            "requestBody": _body(
-                {
-                    "model": _MODEL_LABEL,
-                    "messages": {"type": "array", "items": {"type": "object"}},
-                    "stream": {"type": "boolean", "default": False},
-                },
-                ["messages"],
-            ),
-            "responses": _exchange_responses(
-                "chat.completion object, or an SSE stream of chunks when stream is true"
-            ),
+            "requestBody": _body(properties, required),
+            "responses": _exchange_responses(success),
         }
     }
+
+
+def _chat_item() -> dict:
+    """Path item for ``/openai/v1/chat/completions``."""
+    return _exchange_item(
+        "Chat Completions answered by a live agent session",
+        {
+            "model": _MODEL_LABEL,
+            "messages": {"type": "array", "items": {"type": "object"}},
+            "stream": {"type": "boolean", "default": False},
+        },
+        ["messages"],
+        "chat.completion object, or an SSE stream of chunks when stream is true",
+    )
 
 
 def _responses_item() -> dict:
     """Path item for ``/openai/v1/responses``."""
-    return {
-        "post": {
-            "summary": "Responses API answered by a live agent session",
-            "tags": [_TAG],
-            "parameters": [_TIMEOUT_HEADER],
-            "requestBody": _body(
-                {
-                    "model": _MODEL_LABEL,
-                    "input": {},
-                    "instructions": {"type": "string"},
-                    "stream": {"type": "boolean", "default": False},
-                },
-                ["input"],
-            ),
-            "responses": _exchange_responses("response object, or an SSE stream of events when stream is true"),
-        }
-    }
+    return _exchange_item(
+        "Responses API answered by a live agent session",
+        {
+            "model": _MODEL_LABEL,
+            "input": {},
+            "instructions": {"type": "string"},
+            "stream": {"type": "boolean", "default": False},
+        },
+        ["input"],
+        "response object, or an SSE stream of events when stream is true",
+    )
 
 
 def _embeddings_item() -> dict:

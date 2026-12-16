@@ -1,5 +1,4 @@
-"""
-File-backed message store for the operator <-> agent relay.
+"""File-backed message store for the operator <-> agent relay.
 
 One JSON file per message, atomic writes, no database. The bridge already
 owns a state directory and the tasks queue proved the shape works; this
@@ -133,8 +132,7 @@ def mailbox_dirs(root: Path) -> tuple[Path, Path, Path]:
 
 
 def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
-    """
-    Write JSON so a reader never sees a half-written file.
+    """Write JSON so a reader never sees a half-written file.
 
     A partially written message would be parsed as corrupt and dropped,
     which on a channel whose whole job is not losing the operator's words
@@ -210,8 +208,7 @@ class WaitClock:
 
 
 def send_message(root: Path, body: str, envelope: Envelope = Envelope()) -> RelayMessage:
-    """
-    Queue a message for the agent. Raises ValueError on bad input.
+    """Queue a message for the agent. Raises ValueError on bad input.
 
     ``envelope.max_bytes`` exists for callers that relay a whole prompt rather
     than an operator's sentence (the OpenAI-compatible gateway, #730). The
@@ -270,8 +267,7 @@ def list_messages(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
 
 
 def claim_next(root: Path) -> RelayMessage | None:
-    """
-    Take the oldest message exactly once. None when the inbox is empty.
+    """Take the oldest message exactly once. None when the inbox is empty.
 
     v4.166.0: this used `os.rename`, and the whole Windows matrix went red
     with `lost -29 message(s)` -- a NEGATIVE count, meaning messages were
@@ -353,8 +349,7 @@ def claim_next(root: Path) -> RelayMessage | None:
 def wait_for_message(root: Path, *, timeout: float = 25.0,
                      now: Any = time.monotonic,
                      sleep: Any = time.sleep) -> RelayMessage | None:
-    """
-    Long-poll for the next message.
+    """Long-poll for the next message.
 
     `now`/`sleep` are injectable so tests drive the clock instead of
     racing it -- the metrics staleness gate had to be rewritten for
@@ -384,8 +379,7 @@ def _checked_reply_target(in_reply_to: str, body: str) -> str:
 
 
 def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Envelope(sender="agent")) -> RelayMessage:
-    """
-    Answer a message. The operator picks this up with `read_replies`.
+    """Answer a message. The operator picks this up with `read_replies`.
 
     ``envelope.meta`` carries optional reply attributes (for example ``format``);
     ``in_reply_to`` always wins over a caller-supplied key of that name.
@@ -430,8 +424,7 @@ def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Env
 
 def read_replies(root: Path, *, in_reply_to: str = "",
                  consume: bool = True) -> list[RelayMessage]:
-    """
-    Collect replies, optionally filtered to one conversation.
+    """Collect replies, optionally filtered to one conversation.
 
     v4.166.2 (bug #73): the consuming path had exactly the defect
     `claim_next` was hardened against in v4.166.0, and it survived
@@ -516,8 +509,7 @@ def read_replies(root: Path, *, in_reply_to: str = "",
 
 def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
           keep_recent: int = 200) -> dict[str, int]:
-    """
-    Delete claimed messages the operator will never look at again.
+    """Delete claimed messages the operator will never look at again.
 
     v4.166.0: nothing removed anything. Measured before adding this --
     500 messages read and answered left **1000 files** in `claimed/`

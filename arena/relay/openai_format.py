@@ -1,5 +1,4 @@
-"""
-OpenAI wire formats for the relay gateway (#730). Pure functions only.
+"""OpenAI wire formats for the relay gateway (#730). Pure functions only.
 
 Two directions:
 
@@ -59,8 +58,7 @@ class Refusal:
 
 
 class RequestError(ValueError):
-    """
-    A request the gateway refuses, with the HTTP status to refuse it with.
+    """A request the gateway refuses, with the HTTP status to refuse it with.
 
     `received` carries the JSON type the body had when the refusal is about
     the body's shape (#259). It is a word out of the five the shared helper
@@ -93,8 +91,7 @@ class Rendered:
 def error_payload(
     message: str, *, kind: str = "invalid_request_error", refusal: Refusal | None = None
 ) -> dict[str, Any]:
-    """
-    The error envelope every OpenAI SDK knows how to read.
+    """The error envelope every OpenAI SDK knows how to read.
 
     ``ok: false`` rides along for the bridge's own clients, which test that
     field on every response; OpenAI SDKs ignore keys they do not know.
@@ -197,8 +194,7 @@ def _tool_names(tools: Any) -> tuple[str, ...]:
 
 
 def _require_object(data: Any) -> dict[str, Any]:
-    """
-    Refuse a body that is JSON but not an object, naming its type (#259).
+    """Refuse a body that is JSON but not an object, naming its type (#259).
 
     The sentence and the type word come from ``JsonBodyError``, the helper
     every other endpoint uses: a second hand-written message would be a
@@ -299,8 +295,7 @@ def transcript(rendered: Rendered, *, request_path: str = "") -> str:
 
 
 def strip_image_data(value: Any) -> Any:
-    """
-    Copy of a request with inline image bytes replaced by a marker.
+    """Copy of a request with inline image bytes replaced by a marker.
 
     The saved request is for reading tool schemas and parameters; the
     decoded images already sit next to it as files.

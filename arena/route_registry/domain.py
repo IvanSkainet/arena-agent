@@ -6,8 +6,8 @@ from collections.abc import Callable, Mapping
 from aiohttp import web
 
 
-def register_domain_routes(app: web.Application, h: Mapping[str, Callable]) -> None:
-    """Register the cognitive-domain routes on the app."""
+def _cognitive_and_relay_routes(app: web.Application, h: Mapping[str, Callable]) -> None:
+    """Cognitive, relay and OpenAI-gateway routes."""
     app.router.add_get("/v1/recall", h["handle_v1_recall"])
     app.router.add_get("/v1/recall/digest", h["handle_v1_recall_digest"])
     app.router.add_post("/v1/plan", h["handle_v1_plan"])
@@ -26,6 +26,10 @@ def register_domain_routes(app: web.Application, h: Mapping[str, Callable]) -> N
     app.router.add_post("/openai/v1/chat/completions", h["handle_v1_openai_chat_completions"])
     app.router.add_post("/openai/v1/responses", h["handle_v1_openai_responses"])
     app.router.add_post("/openai/v1/embeddings", h["handle_v1_openai_embeddings"])
+
+
+def _game_watch_and_skill_routes(app: web.Application, h: Mapping[str, Callable]) -> None:
+    """Game, file-watch and skill routes."""
     app.router.add_get("/v1/game/boe/status", h["handle_v1_boe_status"])
     app.router.add_post("/v1/game/boe/wait_inbox", h["handle_v1_boe_wait_inbox"])
     app.router.add_get("/v1/game/boe/read_turn", h["handle_v1_boe_read_turn"])
@@ -40,6 +44,10 @@ def register_domain_routes(app: web.Application, h: Mapping[str, Callable]) -> N
     app.router.add_post("/v1/skills/install", h["handle_v1_skills_install"])
     app.router.add_post("/v1/skills/uninstall", h["handle_v1_skills_uninstall"])
     app.router.add_post("/v1/skills/run", h["handle_v1_skills_run"])
+
+
+def _mission_and_hook_routes(app: web.Application, h: Mapping[str, Callable]) -> None:
+    """Hook, agent and mission routes."""
     app.router.add_get("/v1/hooks", h["handle_v1_hooks"])
     app.router.add_get("/v1/agents", h["handle_v1_agents"])
     app.router.add_get("/v1/subagents", h["handle_v1_subagents"])
@@ -65,6 +73,10 @@ def register_domain_routes(app: web.Application, h: Mapping[str, Callable]) -> N
     app.router.add_post("/v1/mission/schedules", h["handle_v1_mission_schedules"])
     app.router.add_delete("/v1/mission/schedules", h["handle_v1_mission_schedules"])
     app.router.add_post("/v1/mission/schedules/tick", h["handle_v1_mission_schedules_tick"])
+
+
+def _extension_metrics_and_admin_routes(app: web.Application, h: Mapping[str, Callable]) -> None:
+    """Extension, metrics, admin and browser routes."""
     app.router.add_get("/v1/extension/policies", h["handle_v1_extension_policies"])
     app.router.add_get("/v1/extension/instructions", h["handle_v1_extension_instructions"])
     app.router.add_post("/v1/extension/preview", h["handle_v1_extension_preview"])
@@ -105,3 +117,11 @@ def register_domain_routes(app: web.Application, h: Mapping[str, Callable]) -> N
     app.router.add_post("/v1/sandbox", h["handle_v1_sandbox"])
     app.router.add_get("/v1/cluster", h["handle_v1_cluster"])
     app.router.add_post("/v1/cluster", h["handle_v1_cluster"])
+
+
+def register_domain_routes(app: web.Application, h: Mapping[str, Callable]) -> None:
+    """Register the cognitive-domain routes on the app."""
+    _cognitive_and_relay_routes(app, h)
+    _game_watch_and_skill_routes(app, h)
+    _mission_and_hook_routes(app, h)
+    _extension_metrics_and_admin_routes(app, h)

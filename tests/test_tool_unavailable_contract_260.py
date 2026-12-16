@@ -1,5 +1,4 @@
-"""
-A tool the machine does not have is a 503, not a 500 (#260).
+"""A tool the machine does not have is a 503, not a 500 (#260).
 
 `POST /v1/desktop/click_text` on a box without tesseract answered
 `500 {"error": "tesseract is not installed"}`. Three things were wrong with
@@ -110,8 +109,7 @@ def _needs_a_tool_here(path: str) -> bool:
 
 
 def _headless_enough_for(path: str, needs: list[str]) -> bool:
-    """
-    Whether the screenshot row's expected list holds on this host.
+    """Whether the screenshot row's expected list holds on this host.
 
     The capture filters its list by the session: under X11 it drops grim,
     under Wayland it drops scrot, and only with no session at all does it
@@ -128,8 +126,7 @@ def _headless_enough_for(path: str, needs: list[str]) -> bool:
 
 
 def _nothing_installed(needs: list[str]) -> bool:
-    """
-    Whether this host really is missing every tool for a row.
+    """Whether this host really is missing every tool for a row.
 
     The CI runners have none of them, which is what makes the sweep worth
     running, but a developer with xdotool on their desktop would otherwise
@@ -189,8 +186,7 @@ def test_the_key_builder_names_them_too_despite_its_extra_return_value():
 
 
 def test_the_message_is_the_one_it_always_was():
-    """
-    A marker, not a rewrite.
+    """A marker, not a rewrite.
 
     The sentence is the part a human reads and it was never the problem;
     changing it would break anyone matching on it for no gain.
@@ -200,8 +196,7 @@ def test_the_message_is_the_one_it_always_was():
 
 
 def test_a_missing_tool_is_still_a_string_everywhere_it_used_to_be():
-    """
-    `MissingTool` subclasses `str` so no existing call site changes.
+    """`MissingTool` subclasses `str` so no existing call site changes.
 
     Producers returned a plain message and consumers formatted, logged and
     compared one. Introducing a new type would have meant touching all of
@@ -224,8 +219,7 @@ def test_the_screenshot_producer_marks_it_too():
 
 
 def test_refusing_a_screenshot_leaves_no_temporary_directory_behind():
-    """
-    The capture makes its private directory before it picks a tool.
+    """The capture makes its private directory before it picks a tool.
 
     Three reviewers caught the first version of this returning from between
     those two points, so every screenshot request on a headless host left an
@@ -250,8 +244,7 @@ def test_refusing_a_screenshot_leaves_no_temporary_directory_behind():
     ({}, ["spectacle", "grim", "scrot"]),
 ])
 def test_the_screenshot_list_only_names_tools_that_would_work_here(session, expected):
-    """
-    Grim is Wayland-only and scrot is X11-only, and the capture knows it.
+    """Grim is Wayland-only and scrot is X11-only, and the capture knows it.
 
     The branches above the refusal check the session as well as the binary,
     so telling an X11 user to install grim would have them install it and
@@ -283,8 +276,7 @@ def test_a_missing_tool_from_a_builder_is_a_503_with_the_list():
 
 
 def test_a_caller_mistake_from_a_builder_is_a_400_and_not_a_503():
-    """
-    `build_key_command` is the one builder with two kinds of error.
+    """`build_key_command` is the one builder with two kinds of error.
 
     "unknown key 'zzz'" is the caller naming a key that does not exist --
     nothing to install, nothing to retry. It answered 500 before #260, which
@@ -301,8 +293,7 @@ def test_a_caller_mistake_from_a_builder_is_a_400_and_not_a_503():
 
 
 def test_a_result_without_the_marker_stays_a_500():
-    """
-    The default has to be the pessimistic one.
+    """The default has to be the pessimistic one.
 
     A tool that is installed and then fails -- ydotool without permission on
     /dev/uinput, tesseract on a corrupt image -- is a real failure. Calling
@@ -312,8 +303,7 @@ def test_a_result_without_the_marker_stays_a_500():
 
 
 def test_an_empty_marker_is_not_an_unavailability():
-    """
-    `unavailable: []` says "nothing is missing", which is a 500.
+    """`unavailable: []` says "nothing is missing", which is a 500.
 
     Written as a test because the natural implementation -- `if
     UNAVAILABLE in result` -- gets this wrong, and the difference only shows
@@ -339,8 +329,7 @@ def test_the_body_keeps_the_sentence_and_adds_the_list():
 # 3. the document and the handlers agree, in both directions
 # ---------------------------------------------------------------------
 def test_exactly_the_tool_dependent_operations_document_503():
-    """
-    Both directions, because either one alone is a lie waiting to happen.
+    """Both directions, because either one alone is a lie waiting to happen.
 
     Missing a 503 makes a generated client treat a documented, expected
     answer as a protocol violation; claiming one on an endpoint that cannot
@@ -380,8 +369,7 @@ def test_exactly_the_tool_dependent_operations_document_503():
 
 
 def test_the_documented_503_names_the_tools_the_endpoint_actually_wants():
-    """
-    The prose in the document and the list on the wire are one fact.
+    """The prose in the document and the list on the wire are one fact.
 
     Again read off the live call table rather than the source dict, so that
     renaming a tool in the code without touching the document is a failure
@@ -398,8 +386,7 @@ def test_the_documented_503_names_the_tools_the_endpoint_actually_wants():
 
 
 def test_what_a_call_reports_is_part_of_what_the_document_promised():
-    """
-    The wire list must be a subset of the documented one, never news.
+    """The wire list must be a subset of the documented one, never news.
 
     An operation built in layers -- OCR needs a screenshot before it needs
     tesseract -- can only report the layer it hit, so the two lists are not
@@ -422,8 +409,7 @@ def test_what_a_call_reports_is_part_of_what_the_document_promised():
 
 
 def test_the_503_schema_requires_the_unavailable_list():
-    """
-    Required here, unlike `received` on the 400.
+    """Required here, unlike `received` on the 400.
 
     This response exists only because something is missing, so the field
     that says what is missing is always there -- and a client that switches
@@ -437,8 +423,7 @@ def test_the_503_schema_requires_the_unavailable_list():
 
 
 def test_the_desktop_input_endpoints_are_not_in_the_document_at_all():
-    """
-    Why /v1/desktop/click and friends carry no 503 here.
+    """Why /v1/desktop/click and friends carry no 503 here.
 
     They answer one now, but the document does not describe them -- they are
     among the 296 registered routes the OpenAPI file leaves out (#257). This
@@ -504,8 +489,7 @@ def test_a_tesseract_outside_path_counts_as_installed(monkeypatch):
 
 @pytest.mark.skipif(_installed("tesseract"), reason="tesseract is installed here: the call would read the real screen")
 def test_resolve_text_target_no_longer_calls_a_missing_tool_a_success():
-    """
-    The worst of the nine: it answered 200 with `ok: false`.
+    """The worst of the nine: it answered 200 with `ok: false`.
 
     Worse than the 500s, because a client checking the status code -- which
     is what status codes are for -- read "no tesseract" as a completed
@@ -531,8 +515,7 @@ def test_resolve_text_target_no_longer_calls_a_missing_tool_a_success():
 
 
 def test_an_unavailable_tool_does_not_make_the_bridge_look_unhealthy():
-    """
-    The counter behind `arena_bridge_errors_total` must not move.
+    """The counter behind `arena_bridge_errors_total` must not move.
 
     A headless box with no desktop tools is behaving as configured. If every
     such refusal counted as a bridge error, the operator's error rate would
@@ -556,8 +539,7 @@ def test_an_unavailable_tool_does_not_make_the_bridge_look_unhealthy():
 
 
 def test_a_genuine_failure_still_counts_as_one():
-    """
-    The other half of the claim above, or the first one proves nothing.
+    """The other half of the claim above, or the first one proves nothing.
 
     A test that only checks "503 does not count" passes just as well against
     a bridge that stopped counting errors altogether. This sends a refusal
@@ -584,8 +566,7 @@ def test_a_genuine_failure_still_counts_as_one():
     reason="drives real mouse and keyboard input; CI runners only")
 @pytest.mark.parametrize("path", sorted(WINDOWS_SERVES_THESE_ITSELF))
 def test_the_windows_branch_still_answers_without_any_of_these_tools(path):
-    """
-    The other side of the skip above, so it cannot hide a regression.
+    """The other side of the skip above, so it cannot hide a regression.
 
     Skipping five rows on Windows is only honest if something asserts *why*
     they are skipped. These endpoints have a second implementation there --

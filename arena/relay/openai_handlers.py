@@ -1,5 +1,4 @@
-"""
-OpenAI-compatible endpoints answered by a live agent session (#730).
+"""OpenAI-compatible endpoints answered by a live agent session (#730).
 
     GET  /openai/v1/models
     POST /openai/v1/chat/completions
@@ -179,6 +178,7 @@ class _ResponsesWire:
 
     @staticmethod
     def body(job: _Job, answer: answers.Answer) -> dict[str, Any]:
+        """The whole Responses object for a finished answer."""
         return fmt.response_object(
             job.stamp,
             status="completed",
@@ -187,11 +187,13 @@ class _ResponsesWire:
 
     @staticmethod
     def opening(job: _Job) -> list[bytes]:
+        """The events that open the response, before any text exists."""
         events = fmt.response_start_events(job.stamp)
         return [_sse_event(event) for event in fmt.number_events(events)]
 
     @staticmethod
     def closing(job: _Job, answer: answers.Answer) -> list[bytes]:
+        """The events that carry the answer and close the response."""
         events = fmt.response_finish_events(
             answer, job.stamp
         )
@@ -199,6 +201,7 @@ class _ResponsesWire:
 
     @staticmethod
     def failing(job: _Job, failure: _Failure) -> list[bytes]:
+        """One response.failed event in place of the rest of the stream."""
         event = fmt.response_failed_event(failure.message, failure.code, job.stamp)
         return [_sse_event(fmt.number_events([event], start=2)[0])]
 
@@ -239,8 +242,18 @@ def _declined(answer: answers.Answer) -> _Failure | None:
     return _Failure(answer.error_status, answer.error_message, "server_error", "agent_declined", dict(NO_RETRY))
 
 
-def _queue(root: Path, channel: str, data: Any, wire: Any) -> _Job:
+@dataclass(frozen=True)
+class _Intake:
+    """Where an accepted request is queued, under which channel name, and in which wire format."""
+
+    root: Path
+    channel: str
+    wire: Any
+
+
+def _queue(intake: _Intake, data: Any) -> _Job:
     """Blocking part of accepting a request: files, then the mailbox."""
+    root, channel, wire = intake.root, intake.channel, intake.wire
     token = uuid.uuid4().hex[:12]
     folder = exchange.new_attachment_dir(root, token)
     counter = iter(range(1, 10_000))
@@ -406,7 +419,7 @@ class _Gateway:
         channel = channels.slug_channel(data.get("model"))
         root = channels.channel_root(self.ctx.relay_root(), channel)
         try:
-            job = await self._run(lambda: _queue(root, channel, data, wire))
+            job = await self._run(lambda: _queue(_Intake(root, channel, wire), data))
         except fmt.RequestError as exc:
             return self._error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received))
         await self._maybe_prune(root)
