@@ -381,6 +381,10 @@ def test_responses_stream_events_in_protocol_order():
         "response.completed",
     ]
     assert [e.get("output_index") for e in events[:-1]] == [0] * 6 + [1] * 4 + [2] * 4
+
+
+def test_responses_stream_items_carry_the_protocol_payloads():
+    events = fmt.response_finish_events(Answer(content="hi", tool_calls=CALLS), fmt.Stamp("m", "r1", 7))
     assert events[0]["item"] == {
         "id": "msg_r1",
         "type": "message",

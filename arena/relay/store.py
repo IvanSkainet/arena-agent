@@ -75,6 +75,7 @@ def _required_float(value: Any, *, field_name: str) -> float:
 @dataclass
 class RelayMessage:
     """One message in a relay mailbox: inbox, claimed, or reply."""
+
     id: str
     body: str
     sender: str
@@ -122,6 +123,7 @@ class RelayMessage:
 
 
 def mailbox_dirs(root: Path) -> tuple[Path, Path, Path]:
+    """Create and return the inbox, claimed and replies directories of a mailbox."""
     inbox = root / "inbox"
     claimed = root / "claimed"
     replies = root / "replies"
@@ -247,7 +249,7 @@ def send_message(root: Path, body: str, envelope: Envelope = Envelope()) -> Rela
 
 def inbox_depth(root: Path) -> int:
     """Return how many messages wait in the inbox."""
-    inbox, _c, _r = mailbox_dirs(root)
+    inbox = mailbox_dirs(root)[0]
     return len(list(inbox.glob("*.json")))
 
 
@@ -368,6 +370,19 @@ def wait_for_message(root: Path, *, timeout: float = 25.0,
         sleep(POLL_INTERVAL_S)
 
 
+def _checked_reply_target(in_reply_to: str, body: str) -> str:
+    """Return the validated message id a reply answers, or raise ValueError."""
+    if not isinstance(in_reply_to, str) or not in_reply_to.strip():
+        raise ValueError("in_reply_to is required")
+    target_id = validate_message_id(in_reply_to)
+    if not isinstance(body, str) or not body.strip():
+        raise ValueError("reply body is required")
+    size = len(body.encode("utf-8"))
+    if size > MAX_BODY_BYTES:
+        raise ValueError(f"reply is {size} bytes; cap is {MAX_BODY_BYTES}")
+    return target_id
+
+
 def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Envelope(sender="agent")) -> RelayMessage:
     """
     Answer a message. The operator picks this up with `read_replies`.
@@ -377,15 +392,8 @@ def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Env
     """
     sender = envelope.sender or "agent"
     meta = envelope.meta
-    if not isinstance(in_reply_to, str) or not in_reply_to.strip():
-        raise ValueError("in_reply_to is required")
-    target_id = validate_message_id(in_reply_to)
-    if not isinstance(body, str) or not body.strip():
-        raise ValueError("reply body is required")
-    encoded = body.encode("utf-8")
-    if len(encoded) > MAX_BODY_BYTES:
-        raise ValueError(f"reply is {len(encoded)} bytes; cap is {MAX_BODY_BYTES}")
-    _inbox, _claimed, replies = mailbox_dirs(root)
+    target_id = _checked_reply_target(in_reply_to, body)
+    replies = mailbox_dirs(root)[2]
     # read_replies sorts these names too, so replies need the same ordering
     # guarantee as inbox messages -- two answers in one tick must not swap.
     replied_ns = time.time_ns()

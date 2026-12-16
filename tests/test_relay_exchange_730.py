@@ -35,7 +35,7 @@ def _hooks(clk, **extra):
     return exchange.Hooks(run=_run, clock=clk.clock, sleep=clk.sleep, **extra)
 
 
-def _wait(root, message_id, clk, policy=None, **extra):
+def _wait(root, message_id, clk, *, policy=None, **extra):
     policy = policy or exchange.WaitPolicy(timeout_s=10.0, absent_grace_s=2.0, interval_s=0.5)
     return asyncio.run(exchange.await_reply(root, message_id, policy, _hooks(clk, **extra)))
 
@@ -92,7 +92,7 @@ def test_a_deadline_shorter_than_the_grace_still_says_nobody_was_there(tmp_path)
     """
     msg = store.send_message(tmp_path, "q")
     clk = _Clock()
-    out = _wait(tmp_path, msg.id, clk, exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    out = _wait(tmp_path, msg.id, clk, policy=exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
     assert out.status == exchange.NO_AGENT
     assert out.waited_s == pytest.approx(1.0)
     assert store.inbox_depth(tmp_path) == 0
@@ -103,7 +103,7 @@ def test_a_deadline_on_a_listening_channel_is_still_a_timeout(tmp_path):
     msg = store.send_message(tmp_path, "q")
     store.record_agent_poll(tmp_path)
     clk = _Clock()
-    out = _wait(tmp_path, msg.id, clk, exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    out = _wait(tmp_path, msg.id, clk, policy=exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
     assert out.status == exchange.TIMEOUT
     assert store.inbox_depth(tmp_path) == 0
 
@@ -131,7 +131,7 @@ def test_a_reply_that_lands_while_the_deadline_is_read_is_still_delivered(tmp_pa
         return value
 
     clk.clock = clock
-    out = _wait(tmp_path, msg.id, clk, exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    out = _wait(tmp_path, msg.id, clk, policy=exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
     assert landed == [1.0]
     assert out.status == exchange.REPLIED
     assert out.reply.body == "at the bell"

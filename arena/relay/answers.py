@@ -39,6 +39,7 @@ class ToolCall:
 @dataclass(frozen=True)
 class Answer:
     """The text and tool calls one agent reply carries."""
+
     content: str = ""
     tool_calls: tuple[ToolCall, ...] = field(default_factory=tuple)
     error_message: str = ""

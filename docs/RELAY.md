@@ -105,9 +105,11 @@ print(answer.choices[0].message.content)
 | Route | What it does |
 | --- | --- |
 | `GET /openai/v1/models` | one entry per channel that exists on disk |
-| `POST /openai/v1/chat/completions` | the request is queued, the agent's answer comes back |
+| `POST /openai/v1/chat/completions` | queued; the agent answers |
 | `POST /openai/v1/responses` | the same exchange in the Responses API shapes |
-| `POST /openai/v1/embeddings` | always `501 embeddings_unsupported`: a session is not a vector model |
+| `POST /openai/v1/embeddings` | always `501 embeddings_unsupported` |
+
+Embeddings are refused on purpose: a session is not a vector model.
 
 `model` is not validated against a list: it is slugged into a channel name,
 which is how one bridge serves several programs at once. A label that already
@@ -120,31 +122,31 @@ before inventing a name.
 
 What the agent receives is a transcript, not a JSON blob: each message becomes
 a `## <role>` section, images arrive as files under
-`<relay>/channels/<name>/requests/<id>/` referenced from that text, and the raw body is kept
-beside them in `request.json` with the base64 stripped. A reply whose
+`<relay>/channels/<name>/requests/<id>/` referenced from that text, and the raw
+body is kept beside them in `request.json` with the base64 stripped. A reply whose
 `format` is `json` and which carries `tool_calls` is returned as OpenAI tool
 calls with `finish_reason: "tool_calls"`, so a client that offered functions
 gets them back in the shape it asked for.
 
 Timing and errors, which is where an SDK needs the truth:
 
-* `X-Relay-Timeout` sets how long the bridge waits for the answer: 1–900
+- `X-Relay-Timeout` sets how long the bridge waits for the answer: 1–900
     seconds, default 300.
-* Nobody is polling that channel: `503 agent_unavailable` with
+- Nobody is polling that channel: `503 agent_unavailable` with
     `Retry-After: 15`. "Nobody" is the same measurement `send` reports as
     `agent_polling`: no poll of that channel in the last 60 seconds
     (`store.POLL_FRESH_S`). An agent that has polled recently is given 20
     seconds to claim the message; a channel with no recent poll is refused
     after 2, because holding the connection buys nothing there and most clients
     give up on their read timeout before the 503 would arrive.
-* An agent claimed it and did not answer in time: `504 agent_timeout` with
+- An agent claimed it and did not answer in time: `504 agent_timeout` with
     `x-should-retry: false` — resending the same prompt to the same busy
     session only queues a duplicate.
-* A prompt over 1 MiB: `413 context_length_exceeded`, before anything is
+- A prompt over 1 MiB: `413 context_length_exceeded`, before anything is
     written to the mailbox.
-* A body that is not a JSON object: `400` naming the JSON type it got in
+- A body that is not a JSON object: `400` naming the JSON type it got in
     top-level `received`, the same rule every other documented endpoint follows.
-* `stream: true` sends the OpenAI SSE events, with a `: keepalive` comment
+- `stream: true` sends the OpenAI SSE events, with a `: keepalive` comment
     every 10 seconds while the agent works. Failures arrive inside the stream
     (a chat `error` event, a `response.failed`), because the status line was
     already sent.

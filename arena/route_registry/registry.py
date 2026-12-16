@@ -423,9 +423,7 @@ _CDP_EXPANDED = _cdp_routes()
 
 
 def all_routes() -> list[Route]:
-    """
-    The full effective route table: hand-declared + imported
-    legacy + CDP expansion."""
+    """The full effective route table: hand-declared, imported legacy, and CDP."""
     return list(ROUTES) + _CDP_EXPANDED
 
 

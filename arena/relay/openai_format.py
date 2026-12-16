@@ -90,7 +90,9 @@ class Rendered:
     include_usage: bool = False
 
 
-def error_payload(message: str, *, kind: str = "invalid_request_error", refusal: Refusal | None = None) -> dict[str, Any]:
+def error_payload(
+    message: str, *, kind: str = "invalid_request_error", refusal: Refusal | None = None
+) -> dict[str, Any]:
     """
     The error envelope every OpenAI SDK knows how to read.
 
@@ -248,10 +250,10 @@ def _item_section(item: Any, save_image: SaveImage, images: list[str]) -> str:
         return ""
     if kind == "function_call":
         return "## assistant\n" + _call_line(item.get("call_id"), item.get("name"), item.get("arguments"))
-    field = _ITEM_TEXT_FIELDS.get(kind)
-    if field is None:
+    text_field = _ITEM_TEXT_FIELDS.get(kind)
+    if text_field is None:
         return f"## item\n[{kind} item omitted]"
-    return _item_head(kind, item) + "\n" + _content_text(item.get(field), save_image, images)
+    return _item_head(kind, item) + "\n" + _content_text(item.get(text_field), save_image, images)
 
 
 def _input_items(body: dict[str, Any]) -> list[Any]:

@@ -72,6 +72,7 @@ SSE_HEADERS = {
 @dataclass(frozen=True)
 class OpenAIHandlers:
     """The three OpenAI-compatible route handlers."""
+
     models: Callable[..., Any]
     chat_completions: Callable[..., Any]
     responses: Callable[..., Any]
@@ -143,16 +144,19 @@ class _ChatWire:
 
     @staticmethod
     def body(job: _Job, answer: answers.Answer) -> dict[str, Any]:
+        """The whole Chat Completions body for a finished answer."""
         return fmt.chat_completion(answer, job.stamp)
 
     @staticmethod
     def opening(job: _Job) -> list[bytes]:
+        """The first chunk, which names the role before any text."""
         return [
             _sse_data(fmt.chat_first_chunk(job.stamp))
         ]
 
     @staticmethod
     def closing(job: _Job, answer: answers.Answer) -> list[bytes]:
+        """The text chunks, the usage chunk when asked for, then [DONE]."""
         chunks = fmt.chat_chunks(
             answer,
             job.stamp,
@@ -162,8 +166,10 @@ class _ChatWire:
 
     @staticmethod
     def failing(job: _Job, failure: _Failure) -> list[bytes]:
+        """One error event in place of the rest of the stream."""
         del job
-        return [_sse_data(fmt.error_payload(failure.message, kind=failure.kind, refusal=fmt.Refusal(code=failure.code)))]
+        payload = fmt.error_payload(failure.message, kind=failure.kind, refusal=fmt.Refusal(code=failure.code))
+        return [_sse_data(payload)]
 
 
 class _ResponsesWire:
@@ -287,8 +293,6 @@ class _Gateway:
             embeddings=self.handle_v1_openai_embeddings,
         )
 
-    """Build the gateway endpoints on the relay's handler context."""
-
     def _error(self, failure: _Failure) -> web.Response:
         resp = self.ctx.cors_json_response(
             fmt.error_payload(
@@ -376,7 +380,8 @@ class _Gateway:
 
         with contextlib.suppress(ConnectionError):
             await write(turn.wire.opening(turn.job))
-            outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, self._hooks(request, keepalive))
+            hooks = self._hooks(request, keepalive)
+            outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, hooks)
             answer = _answer_of(outcome)
             failure = _failure_for(outcome, turn.job.channel, turn.policy.timeout_s) or _declined(answer)
             self._audit(turn.job, failure.code if failure else outcome.status, outcome.waited_s)
@@ -426,7 +431,7 @@ class _Gateway:
             return refused
         try:
             return await self._serve(request, wire)
-        except Exception as exc:  # noqa: BLE001 -- the caller must get an OpenAI-shaped 500
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001 -- the caller must get an OpenAI-shaped 500
             self.ctx.record_request(is_error=True, count_request=False)
             return self._error(_Failure(500, f"{type(exc).__name__}: {exc}", "server_error", "bridge_error", {}))
 
