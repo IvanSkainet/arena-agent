@@ -382,10 +382,14 @@ def _without_image_bytes(value: Any) -> Any:
         return [_without_image_bytes(item) for item in value]
     if not isinstance(value, dict):
         return value
-    copy = {key: _without_image_bytes(item) for key, item in value.items()}
-    if str(value.get("type") or "") in _IMAGE_PART_TYPES and "image_url" in value:
-        copy["image_url"] = _image_marker(value["image_url"])
-    return copy
+    # In an image part the `image_url` field is the image; everywhere else the walk goes on.
+    image_field = _image_marker if _is_image_part(value) else _without_image_bytes
+    return {key: image_field(item) if key == "image_url" else _without_image_bytes(item) for key, item in value.items()}
+
+
+def _is_image_part(part: dict[str, Any]) -> bool:
+    """Is this a part the renderer saves as a file? The question `_part_text` asks."""
+    return str(part.get("type") or "") in _IMAGE_PART_TYPES
 
 
 def _image_marker(ref: Any) -> Any:
