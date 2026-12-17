@@ -91,13 +91,60 @@ NO_SESSION_OPERATIONS: tuple[tuple[str, str], ...] = (
 )
 
 
+_RETRY_AFTER = {
+    "Retry-After": {
+        "description": "Seconds to wait before retrying.",
+        "required": True,
+        "schema": {"type": "string"},
+    }
+}
+
+
+def _rate_limited() -> dict:
+    """The 429 of every gateway route: too many failed authentications from one address.
+
+    Declared here, with the gateway's envelope, because the pass that adds a
+    429 to every authenticated operation (`_attach_authentication_responses`
+    in `openapi.py`) adds the bridge's envelope, whose ``error`` is a string.
+    The gateway answers with an ``error`` object, so that entry described a
+    response these routes never send (#856). That pass never overwrites an
+    entry an operation already has.
+    """
+    return {
+        **_error(
+            "Too many failed authentication attempts from this address "
+            "(ten within sixty seconds); code rate_limit_exceeded. Retry-After is set."
+        ),
+        "headers": _RETRY_AFTER,
+    }
+
+
+def _bridge_error() -> dict:
+    """The 500 of a gateway route, in the gateway's envelope for the same reason as `_rate_limited`."""
+    return _error(
+        "The bridge failed while handling the request (code bridge_error). Once a stream has "
+        "started the status is already 200, and the same error arrives as the last event instead."
+    )
+
+
 def _exchange_responses(success: str) -> dict:
     return {
         "200": {"description": success},
-        "400": _body_error("Malformed request: the body is not a JSON object, and the answer names the type received"),
+        "400": _body_error(
+            "Malformed request: the body is not a JSON object (the answer names the type received), "
+            "or a field of it has the wrong shape (the answer names the field in `param`)"
+        ),
         "401": _error(_UNAUTHORIZED_WHY),
-        "413": _error("Prompt larger than the relay accepts (code context_length_exceeded)"),
-        "503": _error("No agent session is polling the channel (code agent_unavailable)"),
+        "413": _error(
+            "The request is larger than the bridge reads (code request_too_large), "
+            "or its prompt is larger than the relay queues (code context_length_exceeded)"
+        ),
+        "429": _rate_limited(),
+        "500": _bridge_error(),
+        "503": {
+            **_error("No agent session is polling the channel (code agent_unavailable). Retry-After is set."),
+            "headers": _RETRY_AFTER,
+        },
         "504": _error("The agent did not answer in time (code agent_timeout)"),
     }
 
@@ -125,8 +172,10 @@ def _models_item() -> dict:
         "get",
         "List relay channels as OpenAI models",
         {
-            "200": {"description": "OpenAI model list"},
+            "200": {"description": "OpenAI model list: every channel that exists, and always `agent`"},
             "401": _error(_UNAUTHORIZED_WHY),
+            "429": _rate_limited(),
+            "500": _bridge_error(),
         },
     )
 
@@ -179,6 +228,7 @@ def _embeddings_item() -> dict:
         "Always refused: an agent session cannot produce vectors",
         {
             "401": _error(_UNAUTHORIZED_WHY),
+            "429": _rate_limited(),
             "501": _error("Embeddings are not available (code embeddings_unsupported)"),
         },
     )

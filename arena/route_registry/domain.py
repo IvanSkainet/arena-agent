@@ -5,6 +5,12 @@ from collections.abc import Callable, Mapping
 
 from aiohttp import web
 
+# One path, three methods, one handler: named once so the three registrations
+# cannot drift apart.
+_WATCH_FILES = "/v1/watch/files"
+_MISSION_SCHEDULES = "/v1/mission/schedules"
+_USERS = "/v1/users"
+
 
 def _cognitive_and_relay_routes(app: web.Application, handlers: Mapping[str, Callable]) -> None:
     """Cognitive, relay and OpenAI-gateway routes."""
@@ -37,9 +43,9 @@ def _game_watch_and_skill_routes(app: web.Application, handlers: Mapping[str, Ca
     app.router.add_post("/v1/game/boe/complete_turn", handlers["handle_v1_boe_complete_turn"])
     app.router.add_post("/v1/game/boe/fail_turn", handlers["handle_v1_boe_fail_turn"])
     app.router.add_post("/v1/game/boe/repair_turn", handlers["handle_v1_boe_repair_turn"])
-    app.router.add_get("/v1/watch/files", handlers["handle_v1_watch_files"])
-    app.router.add_post("/v1/watch/files", handlers["handle_v1_watch_files"])
-    app.router.add_delete("/v1/watch/files", handlers["handle_v1_watch_files"])
+    app.router.add_get(_WATCH_FILES, handlers["handle_v1_watch_files"])
+    app.router.add_post(_WATCH_FILES, handlers["handle_v1_watch_files"])
+    app.router.add_delete(_WATCH_FILES, handlers["handle_v1_watch_files"])
     app.router.add_get("/v1/skills", handlers["handle_v1_skills"])
     app.router.add_post("/v1/skills/install", handlers["handle_v1_skills_install"])
     app.router.add_post("/v1/skills/uninstall", handlers["handle_v1_skills_uninstall"])
@@ -59,7 +65,7 @@ def _mission_and_hook_routes(app: web.Application, handlers: Mapping[str, Callab
     app.router.add_get("/v1/mission/lineage", handlers["handle_v1_mission_lineage"])
     app.router.add_get("/v1/mission/family", handlers["handle_v1_mission_family"])
     app.router.add_get("/v1/mission/catalog", handlers["handle_v1_mission_catalog"])
-    app.router.add_get("/v1/mission/schedules", handlers["handle_v1_mission_schedules"])
+    app.router.add_get(_MISSION_SCHEDULES, handlers["handle_v1_mission_schedules"])
     app.router.add_get("/v1/mission/schedules/state", handlers["handle_v1_mission_schedules_state"])
     app.router.add_get("/v1/mission/templates", handlers["handle_v1_mission_templates"])
     app.router.add_post("/v1/mission/compose", handlers["handle_v1_mission_compose"])
@@ -70,8 +76,8 @@ def _mission_and_hook_routes(app: web.Application, handlers: Mapping[str, Callab
     app.router.add_post("/v1/mission/recover", handlers["handle_v1_mission_recover"])
     app.router.add_post("/v1/mission/followup", handlers["handle_v1_mission_followup"])
     app.router.add_post("/v1/mission/iterate", handlers["handle_v1_mission_iterate"])
-    app.router.add_post("/v1/mission/schedules", handlers["handle_v1_mission_schedules"])
-    app.router.add_delete("/v1/mission/schedules", handlers["handle_v1_mission_schedules"])
+    app.router.add_post(_MISSION_SCHEDULES, handlers["handle_v1_mission_schedules"])
+    app.router.add_delete(_MISSION_SCHEDULES, handlers["handle_v1_mission_schedules"])
     app.router.add_post("/v1/mission/schedules/tick", handlers["handle_v1_mission_schedules_tick"])
 
 
@@ -97,9 +103,9 @@ def _extension_metrics_and_admin_routes(app: web.Application, handlers: Mapping[
     app.router.add_get("/v1/audit/log", handlers["handle_v1_audit_log"])
     app.router.add_get("/v1/watchdog", handlers["handle_v1_watchdog"])
     app.router.add_post("/v1/watchdog", handlers["handle_v1_watchdog"])
-    app.router.add_get("/v1/users", handlers["handle_v1_users"])
-    app.router.add_post("/v1/users", handlers["handle_v1_users"])
-    app.router.add_delete("/v1/users", handlers["handle_v1_users"])
+    app.router.add_get(_USERS, handlers["handle_v1_users"])
+    app.router.add_post(_USERS, handlers["handle_v1_users"])
+    app.router.add_delete(_USERS, handlers["handle_v1_users"])
     app.router.add_post("/v1/batch", handlers["handle_v1_batch"])
     app.router.add_get("/v1/profiles", handlers["handle_v1_profiles"])
     app.router.add_post("/v1/profiles", handlers["handle_v1_profiles"])
