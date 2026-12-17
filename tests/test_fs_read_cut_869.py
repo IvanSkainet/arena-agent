@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import types
 
 import pytest
@@ -138,3 +139,56 @@ def test_a_file_that_reports_no_size_is_still_said_to_be_longer(tmp_path, monkey
     assert text == "" and "first 0 bytes" in notice, "a size of 0 is not taken for an empty file"
     assert _texts(fs_read.read_answer(str(target), 10)) == ["0123456789"]
     assert _texts(fs_read.read_answer(str(target), 50)) == ["0123456789"]
+
+
+def _fed_pipe(path, sent, keep_open):
+    """A named pipe with a writer that sends `sent` and then closes, or stays open until told."""
+    os.mkfifo(path)
+    release = threading.Event()
+
+    def feed():
+        with open(path, "wb") as out:
+            out.write(sent)
+            out.flush()
+            if keep_open:
+                release.wait(30)
+
+    feeder = threading.Thread(target=feed, daemon=True)
+    feeder.start()
+    return feeder, release
+
+
+def _answer_within(seconds, read, args):
+    """The answer of `read(args)`, or None when it did not come in time."""
+    answers = []
+    reader = threading.Thread(target=lambda: answers.append(read(args)), daemon=True)
+    reader.start()
+    reader.join(seconds)
+    return (answers[0] if answers else None), reader
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a pipe with a path is POSIX")
+def test_a_pipe_that_gave_exactly_the_limit_is_answered_while_its_writer_stays_open(read, tmp_path):
+    """Looking one byte past the limit waits for the writer; before #869 nothing looked."""
+    pipe = tmp_path / "feed"
+    feeder, release = _fed_pipe(pipe, b"abcd", keep_open=True)
+
+    answer, reader = _answer_within(10, read, {"path": str(pipe), "max_bytes": 4})
+    release.set()
+    feeder.join(10)
+    reader.join(10)
+
+    assert answer is not None, "fs.read waited for a writer that had sent all that was asked for"
+    text, notice = _texts(answer)
+    assert text == "abcd"
+    assert "first 4 bytes of a pipe or a device" in notice and "not looked" in notice
+    assert "longer" not in notice and "max_bytes=" not in notice, "nothing is claimed that was not seen"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a pipe with a path is POSIX")
+def test_a_pipe_that_ended_before_the_limit_is_whole(read, tmp_path):
+    pipe = tmp_path / "feed"
+    feeder, _release = _fed_pipe(pipe, b"abcd", keep_open=False)
+    answer, _reader = _answer_within(10, read, {"path": str(pipe), "max_bytes": 10})
+    feeder.join(10)
+    assert _texts(answer) == ["abcd"]

@@ -101,7 +101,9 @@
     second text item follows it: `[fs.read] Cut short: this is the first
     200000 of 216436 bytes; 16436 bytes are missing. Call again with
     max_bytes=216436 to read the whole file.` A file that reports no size (a
-    `/proc` file) gets the notice without the numbers.
+    `/proc` file) gets the notice without the numbers. A pipe or a device
+    that filled the limit is not looked at any further, because the look
+    would wait for its writer; the notice says that it was not looked at.
 - A character that the limit cut in two is left out of the text and counted
     as missing; it used to be shown as U+FFFD.
 - `"max_bytes": null` now means the default limit. It used to read the whole
