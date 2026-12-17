@@ -185,8 +185,11 @@ def take_withdrawal_lock(lock: Path) -> bool:
     # the same is noticed below. A lock that could not be marked is given up
     # again: nothing was done under it, so releasing the name loses nothing
     # and delivers nothing twice.
+    # O_BINARY: without it Windows opens the file as text and writes the
+    # line end of the mark as two bytes, and `prune` does not know the mark.
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:
-        handle = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        handle = os.open(str(lock), flags, 0o600)
     except OSError:
         return False
     try:
