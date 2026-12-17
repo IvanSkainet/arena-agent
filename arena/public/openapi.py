@@ -10,6 +10,7 @@ from arena.public.error_envelopes import (
     _QUERY_PARAM_ERROR_ENVELOPE,
     _UNAVAILABLE_ENVELOPE,
 )
+from arena.public.openapi_gateway import gateway_path_items
 from arena.public.openapi_sequence import sequence_path_item
 from arena.public.openapi_wait import wait_path_item
 
@@ -466,23 +467,21 @@ def _with_desktop_wait(spec: dict) -> dict:
     return spec
 
 
-def build_openapi_spec(ctx) -> dict:
+def _with_openai_gateway(spec: dict) -> dict:
+    """Add the OpenAI-compatible relay gateway (#730); entries live in `openapi_gateway.py`."""
+    spec["paths"].update(gateway_path_items())
+    return spec
+
+
+def _with_core_paths(spec: dict) -> dict:
+    """Add the bridge, file, memory, planner, desktop, browser and task paths.
+
+    The entries of `build_openapi_spec` moved here as they were, line for
+    line, when the builder outgrew the size a function is allowed (#856).
+    """
     plan_schema, react_schema, reflect_schema = _cognitive_request_schemas()
-    spec: dict = {
-        "openapi": "3.0.3",
-        "info": {
-            "title": "Arena Unified Bridge API",
-            "version": ctx.version,
-            "description": "Unified bridge for AI agent orchestration: exec, files, memory, planner, desktop, browser, tasks, and observability.",
-        },
-        "servers": [{"url": f"http://{ctx.hostname()}:{ctx.bridge_port()}"}],
-        "security": [{"BearerAuth": []}],
-        "components": {
-            "securitySchemes": {
-                "BearerAuth": {"type": "http", "scheme": "bearer"}
-            }
-        },
-        "paths": {
+    spec["paths"].update(
+        {
             "/health": {"get": {"summary": "Health check", "tags": ["Bridge"], "responses": {"200": {"description": "OK"}}}},
             "/v1/version": {"get": {"summary": "Bridge version", "tags": ["Bridge"], "responses": {"200": {"description": "Version info"}}}},
             "/v1/status": {"get": {"summary": "Bridge status", "tags": ["Bridge"], "responses": {"200": {"description": "Status info"}}}},
@@ -519,6 +518,15 @@ def build_openapi_spec(ctx) -> dict:
             "/v1/desktop/click_text": {"post": {"summary": "Find text on the current desktop and click the best match", "tags": ["Desktop"], "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"require_active_title": {"type": "string", "description": _ACTIVE_TITLE_GUARD}, "query": {"type": "string"}, "display": {"type": "string"}, "scale": {"type": "number"}, "max_width": {"type": "integer"}, "quality": {"type": "integer", "default": 80}, "min_confidence": {"type": "integer", "default": 40}, "psm": {"type": "integer", "default": 11}, "max_results": {"type": "integer", "default": 20}, "prefer_active_window": {"type": "boolean", "default": True}, "within_active_window": {"type": "boolean", "default": False}, "target_position": {"type": "string", "enum": ["center", "left", "right", "top", "bottom"], "default": "center"}, "offset_x": {"type": "integer", "default": 0}, "offset_y": {"type": "integer", "default": 0}, "button": {"type": "string", "default": "left"}, "double": {"type": "boolean", "default": False}, "activate": {"type": "boolean", "default": True}, "dry_run": {"type": "boolean", "default": False}}, "required": ["query"]}}}}, "responses": {"409": _error_response(_ACTIVE_TITLE_CONFLICT), "200": {"description": "Click result"}, "404": {"description": "No match found"}}}},
             "/v1/browser/head": {"get": {"summary": "HTTP HEAD request", "tags": ["Browser"], "parameters": [{"name": "url", "in": "query", "required": True, "schema": {"type": "string"}}], "responses": {"200": {"description": "HEAD result"}, "400": {"description": "Missing or unusable url parameter"}}}},
             "/v1/tasks": {"get": {"summary": "List tasks", "tags": ["Tasks"], "responses": {"200": {"description": "Task list"}}}, "post": {"summary": "Create task", "tags": ["Tasks"], "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"cmd": {"type": "string"}, "title": {"type": "string"}}}}}}, "responses": {"200": {"description": "Task created"}}}},
+        }
+    )
+    return spec
+
+
+def _with_mission_and_service_paths(spec: dict) -> dict:
+    """Add the mission, extension, script, token, event and documentation paths."""
+    spec["paths"].update(
+        {
             "/v1/mission/status": {"get": {"summary": "Get structured mission status", "tags": ["Planner"], "parameters": [{"name": "name", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Mission name or id. Either this or mission_id is required; a short scenario name resolves to its stored mission."}, {"name": "mission_id", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Alias of name (#130)."}], "responses": {"200": {"description": "Mission status"}, "404": {"description": "Mission not found"}, "400": {"description": "Missing or unusable mission id"}}}},
             "/v1/mission/report": {"get": {"summary": "Read a mission report", "tags": ["Planner"], "parameters": [{"name": "name", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Mission name or id. Either this or mission_id is required; a short scenario name resolves to its stored mission."}, {"name": "mission_id", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Alias of name (#130)."}], "responses": {"200": {"description": "Mission report"}, "404": {"description": "Mission report not found"}, "400": {"description": "Missing or unusable mission id"}}}},
             "/v1/mission/history": {"get": {"summary": "Inspect mission run history and step log summaries", "tags": ["Planner"], "parameters": [{"name": "name", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Mission name or id. Either this or mission_id is required; a short scenario name resolves to its stored mission."}, {"name": "mission_id", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Alias of name (#130)."}], "responses": {"200": {"description": "Mission history"}, "404": {"description": "Mission not found"}, "400": {"description": "Missing or unusable mission id"}}}},
@@ -547,20 +555,50 @@ def build_openapi_spec(ctx) -> dict:
             "/gui": {"get": {"summary": "Web dashboard", "tags": ["Bridge"], "responses": {"200": {"description": "HTML dashboard"}}}},
             "/api-docs": {"get": {"summary": "OpenAPI specification", "tags": ["Bridge"], "responses": {"200": {"description": "OpenAPI JSON"}}}},
             "/openapi.json": {"get": {"summary": "OpenAPI specification alias", "tags": ["Bridge"], "responses": {"200": {"description": "OpenAPI JSON"}}}},
+        }
+    )
+    return spec
+
+
+def _tags() -> list[dict]:
+    """The tags of the document, in the order a reader sees them."""
+    return [
+        {"name": "Bridge", "description": "Core bridge operations"},
+        {"name": "System", "description": "System information and diagnostics"},
+        {"name": "Exec", "description": "Command execution"},
+        {"name": "Files", "description": "File upload, download, safe editing, and surgical editing"},
+        {"name": "Memory", "description": "Memory and recall"},
+        {"name": "Planner", "description": "Structured task planning"},
+        {"name": "Agentic", "description": "Bounded ReAct loops and reflection"},
+        {"name": "Watchers", "description": "Realtime file watchers and file-change events"},
+        {"name": "Desktop", "description": "Desktop screenshot, OCR, text targeting, input, focus, and control lease"},
+        {"name": "Browser", "description": "Browser and web helpers"},
+        {"name": "Tasks", "description": "Task management"},
+        {"name": "Events", "description": "Real-time WebSocket event stream"},
+    ]
+
+
+def build_openapi_spec(ctx) -> dict:
+    spec: dict = {
+        "openapi": "3.0.3",
+        "info": {
+            "title": "Arena Unified Bridge API",
+            "version": ctx.version,
+            "description": (
+                "Unified bridge for AI agent orchestration: exec, files, memory, planner, "
+                "desktop, browser, tasks, and observability."
+            ),
         },
-        "tags": [
-            {"name": "Bridge", "description": "Core bridge operations"},
-            {"name": "System", "description": "System information and diagnostics"},
-            {"name": "Exec", "description": "Command execution"},
-            {"name": "Files", "description": "File upload, download, safe editing, and surgical editing"},
-            {"name": "Memory", "description": "Memory and recall"},
-            {"name": "Planner", "description": "Structured task planning"},
-            {"name": "Agentic", "description": "Bounded ReAct loops and reflection"},
-            {"name": "Watchers", "description": "Realtime file watchers and file-change events"},
-            {"name": "Desktop", "description": "Desktop screenshot, OCR, text targeting, input, focus, and control lease"},
-            {"name": "Browser", "description": "Browser and web helpers"},
-            {"name": "Tasks", "description": "Task management"},
-            {"name": "Events", "description": "Real-time WebSocket event stream"},
-        ],
+        "servers": [{"url": f"http://{ctx.hostname()}:{ctx.bridge_port()}"}],
+        "security": [{"BearerAuth": []}],
+        "components": {
+            "securitySchemes": {
+                "BearerAuth": {"type": "http", "scheme": "bearer"}
+            }
+        },
+        "paths": {},
+        "tags": _tags(),
     }
-    return _apply_success_schemas(_apply_universal_responses(_with_desktop_wait(_with_input_sequence(spec))))
+    spec = _with_mission_and_service_paths(_with_core_paths(spec))
+    spec = _with_openai_gateway(_with_desktop_wait(_with_input_sequence(spec)))
+    return _apply_success_schemas(_apply_universal_responses(spec))

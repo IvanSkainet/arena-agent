@@ -1,3 +1,95 @@
+## v4.174.0 — unreleased
+
+### Relay: an OpenAI client can ask the live agent a question (#730, #856)
+
+- Four routes under `/openai/v1` speak OpenAI's wire, so any program written
+    for that API can reach the agent session that is already running on the
+    bridge. `GET /models` lists the relay channels; `POST /chat/completions`
+    and `POST /responses` queue the request, hold the HTTP connection open
+    while a session polls that channel, and answer with what it says;
+    `POST /embeddings` answers `501 embeddings_unsupported`, because a session
+    is not a vector model and nothing the caller changes will make it one.
+    Pointing an SDK at `base_url="http://127.0.0.1:8765/openai/v1"` with the
+    bridge token as the API key is the whole setup. The bridge generates no
+    text, knows no model names and starts no session.
+- The `model` field is a mailbox, not a model: a label that already is a
+    channel name keeps it (`gpt-4o`), a label that has to be folded gets a
+    suffix of eight hex digits of the whole label, so that two different ids
+    are unlikely to land in one mailbox (`gateway/Andy.v2` becomes
+    `andy-v2-26d9513a`, not `andy-v2`, which `tool/Andy.v2` used to share it
+    with), and an unusable label becomes `agent`. The suffix is 32 bits, so
+    it does not rule a collision out; a label that is literally
+    `andy-v2-26d9513a` is that channel too; and every unusable label shares
+    `agent`. Several programs -- a game bot, a build watcher, the operator --
+    get answers from one bridge, each from a queue of its own. Channels
+    separate queues, not access: all of them use the one bridge token, and
+    whoever holds it can poll any channel. A channel is a directory under the
+    relay root with the layout the root mailbox already had, so there is
+    nothing to register; the empty name is still the original mailbox and
+    every existing caller works without passing anything.
+- A channel name that Windows keeps for a device (`con`, `nul`, `com1`...) is
+    a 400 on every platform, and a `model` with such a name is folded like any
+    other (`con` becomes `con-d1d8ab24`). A channel whose directory is a
+    symbolic link or a Windows junction is refused. `GET /v1/relay/status` and
+    `GET /v1/relay/replies` no longer create the mailbox they look at, so a
+    probe for a name does not turn it into a channel and a model.
+- What the agent sees is a transcript: each message becomes a `## <role>`
+    section, `data:` images are written to
+    `<relay>/channels/<name>/requests/<id>/` and named in the text, and the
+    body is kept beside them in `request.json` with the bytes of those
+    images left out; a `data:` URL anywhere else in the body stays as sent.
+    A reply sent back with `format=json` and `tool_calls` comes out as OpenAI
+    tool calls with `finish_reason: "tool_calls"`, so a client that offered
+    functions gets them in the shape it asked for.
+- The refusals are the useful ones. `X-Relay-Timeout` (1-900 s, default 300)
+    sets the patience; nobody polls the channel gives `503 agent_unavailable`
+    with `Retry-After: 15`; an agent that claimed the request and did not
+    answer gives `504 agent_timeout` with `x-should-retry: false`, because
+    resending a prompt to the same busy session only queues a duplicate; a
+    prompt over 1 MiB is refused with `413 context_length_exceeded` and a body
+    over the bridge's own 50 MiB with `413 request_too_large`; a body that is
+    valid JSON but not an object is a 400 naming the type it received, and a
+    field of the wrong shape is a 400 naming the field in `error.param`.
+    `stream: true` sends SSE with a `: keepalive` comment every 10 s, and its
+    failures arrive inside the stream, a failure of the bridge included.
+- A refused request leaves nothing behind: the images it had already saved
+    are removed, and no channel is created for it. A caller that hangs up, or
+    whose request fails inside the bridge, takes its question out of the
+    queue unless an agent already holds it. "Nobody is polling" is said only
+    about a request the bridge took back itself; one that an agent claimed in
+    that same moment is a timeout instead. A question whose file could not be
+    deleted (Windows, with another process reading it) stays unclaimable, and
+    the cleanup of `claimed/`, which used to free it, now removes it instead.
+    That cleanup leaves every entry younger than a minute alone, whatever age
+    limit it is called with.
+- An answer may be as long as a prompt: the gateway marks each request with
+    `reply_max_bytes` of 1 MiB in its `meta`, and `POST /v1/relay/reply`
+    honours that mark (never above 1 MiB) instead of its usual 64 KiB. Before
+    this, an answer over 64 KiB was refused and the caller waited for a reply
+    the relay would never take. Of two replies to one request the caller gets
+    the first; the second stays readable instead of being deleted unseen.
+- A file in `replies/` that holds JSON other than an object (a list, a
+    number) no longer makes `GET /v1/relay/replies` answer 500 and hide every
+    reply after it. It is passed over like any other unreadable file and its
+    bytes stay where they are.
+- An unpolled channel is refused after 2 s: the plain wire cannot send a byte
+    before it knows the status, so a client with a shorter read timeout would
+    see a socket error instead of the 503 that tells it what to do. A channel
+    that was polled recently is held for at least 20 s and for as long as its
+    last poll is less than 60 s old.
+- `GET /openai/v1/models` always lists `agent`, the channel a request without
+    a usable `model` goes to, and answers 500 when the channels cannot be read
+    rather than an empty list. Old `claimed/` files and request folders are
+    pruned per channel; before, the first channel to be used was the only one
+    cleaned.
+- `docs/RELAY.md` has the routes, the timing table and a worked example. The
+    gateway is documented in OpenAPI as its own tag, with the envelope it
+    actually returns rather than the bridge's `{"ok": false, "error": ...}`,
+    for its 429 (with `Retry-After`) and its 500 as well.
+- Not yet: `arena-relay` has no `--channel` flag, the channels cannot be
+    renamed or cleaned up by a command, and a caller cannot ask for an answer
+    in a format other than the two it is given. Tracked in #855.
+
 ## v4.173.0 — 2026-12-15
 
 ### MCP: `/mcp?tools=` gives a short catalogue for a model (#828, #832)

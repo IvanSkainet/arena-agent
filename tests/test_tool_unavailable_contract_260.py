@@ -244,7 +244,7 @@ def test_refusing_a_screenshot_leaves_no_temporary_directory_behind():
     ({}, ["spectacle", "grim", "scrot"]),
 ])
 def test_the_screenshot_list_only_names_tools_that_would_work_here(session, expected):
-    """grim is Wayland-only and scrot is X11-only, and the capture knows it.
+    """Grim is Wayland-only and scrot is X11-only, and the capture knows it.
 
     The branches above the refusal check the session as well as the binary,
     so telling an X11 user to install grim would have them install it and
@@ -348,6 +348,15 @@ def test_exactly_the_tool_dependent_operations_document_503():
         for method, operation in item.items()
         if isinstance(operation, dict) and "503" in operation.get("responses", {})
     }
+    # Two causes, both read off the document's own tables rather than
+    # restated here. #730 added the second: the OpenAI gateway answers 503
+    # when no agent session is polling the channel, which is not a missing
+    # local tool -- the body carries `error.code: agent_unavailable` and a
+    # `Retry-After`, not `unavailable[]` -- so it belongs beside this table,
+    # never inside it. Its behaviour is pinned through the real stack by
+    # tests/test_relay_openai_http_730.py.
+    from arena.public.openapi_gateway import NO_SESSION_OPERATIONS
+
     # Four of the twelve endpoints that answer 503 are absent from the
     # document entirely -- see the test at the end of this section.
     expected = {
@@ -355,6 +364,7 @@ def test_exactly_the_tool_dependent_operations_document_503():
         for method, path, _body, _needs in TOOL_DEPENDENT_CALLS
         if path in spec["paths"]
     }
+    expected |= set(NO_SESSION_OPERATIONS)
     assert documented == expected
 
 

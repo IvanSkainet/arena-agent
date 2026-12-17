@@ -79,19 +79,31 @@ def _operations_allowed_a_503(config: dict) -> set[str]:
     return _operations_allowed(config, 503)
 
 
-def test_the_503_exceptions_are_exactly_the_operations_that_need_a_tool():
-    """One list of tool-dependent operations, not two that drift.
+def test_the_503_exceptions_are_exactly_the_operations_that_document_one():
+    """One list of 503-answering operations per cause, not copies that drift.
 
     A 503 is allowed per operation rather than globally, because globally it
     would hide a real outage. That only holds while this list matches the
-    one the document is built from -- an operation added to `_NEEDS_LOCAL_TOOL`
-    and forgotten here turns the gate red for a documented answer, and one
-    left here after its tool dependency goes away lets a genuine 503 pass.
+    ones the document is built from -- an operation added to
+    `_NEEDS_LOCAL_TOOL` and forgotten here turns the gate red for a
+    documented answer, and one left here after its tool dependency goes away
+    lets a genuine 503 pass.
+
+    Since #730 there are two causes, and the allow-list covers both because
+    a CI runner has neither the tools nor a live agent session:
+
+    * a local tool is missing (#260) -- `_NEEDS_LOCAL_TOOL`;
+    * no agent session is polling the channel (#730) --
+        `NO_SESSION_OPERATIONS`, which is not a tool problem and must not be
+        folded into `_NEEDS_LOCAL_TOOL`, whose 503 body carries the
+        `unavailable` list these endpoints do not send.
     """
     from arena.public.openapi import _NEEDS_LOCAL_TOOL
+    from arena.public.openapi_gateway import NO_SESSION_OPERATIONS
 
     config = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     expected = {f"{method.upper()} {path}" for method, path in _NEEDS_LOCAL_TOOL}
+    expected |= {f"{method.upper()} {path}" for method, path in NO_SESSION_OPERATIONS}
     assert _operations_allowed_a_503(config) == expected
 
 
@@ -114,7 +126,14 @@ def test_a_501_is_allowed_only_where_the_document_declares_one(config):
         for method, operation in item.items()
         if isinstance(operation, dict) and "501" in operation.get("responses", {})
     }
-    assert _operations_allowed(config, 501) == documented == {"POST /v1/desktop/sequence"}
+    # `POST /openai/v1/embeddings` joins from #730: the gateway answers 501
+    # because an agent session is not a vector model, and no agent starting
+    # up changes that -- the same reason the sequence endpoint gets a 501
+    # rather than a 503, and nothing an install can fix.
+    assert _operations_allowed(config, 501) == documented == {
+        "POST /v1/desktop/sequence",
+        "POST /openai/v1/embeddings",
+    }
 
 
 def test_no_other_server_error_has_an_exception(config):

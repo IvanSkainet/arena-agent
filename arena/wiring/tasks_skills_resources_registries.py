@@ -6,17 +6,15 @@ from typing import Any
 
 from arena import home as arena_home
 from arena.app_keys import APP_CFG
+from arena.relay.openai_handlers import make_openai_handlers
 from arena.wiring.env import RuntimeEnv
 from arena.wiring.extension_bridge_wiring import build_extension_bridge_registry
 from arena.wiring.mission_lifecycle_wiring import build_mission_lifecycle_registry
 from arena.wiring.mission_resource_wiring import build_resource_registry
 
 
-def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict[str, Any]:
-    """Build task queue, skill and resource compatibility globals/handlers."""
-    env = RuntimeEnv(g)
-    registry: dict[str, Any] = {}
-
+def _task_registry(env: RuntimeEnv, registry: dict[str, Any]) -> None:
+    """Task queue, task handlers: the operator's /v1/tasks surface."""
     task_queue_runtime_ctx = env.TaskQueueRuntimeContext(
         inbox=env.INBOX,
         running=env.RUNNING,
@@ -48,6 +46,9 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     env.export_handler_attrs(registry, task_handlers, {"handle_v1_tasks_get": "tasks_get", "handle_v1_tasks_post": "tasks_post", "handle_v1_tasks_clean": "tasks_clean"})
     registry.update({"_task_handler_ctx": task_handler_ctx, "_task_handlers": task_handlers})
 
+
+def _relay_registry(env: RuntimeEnv, registry: dict[str, Any], module_globals: MutableMapping[str, Any]) -> None:
+    """The relay mailbox and the OpenAI-compatible gateway on top of it."""
     # v4.166.0: the operator <-> agent mailbox. Deliberately separate from
     # the task queue above -- that one EXECUTES what it is given, which is
     # wrong for prose (verified on a live bridge: a plain sentence posted
@@ -57,7 +58,7 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
         record_request=env.record_request,
         cors_json_response=env._cors_json_response,
         executor=env._EXECUTOR,
-        relay_root=lambda: g["ROOT_AGENT"] / "relay",
+        relay_root=lambda: module_globals["ROOT_AGENT"] / "relay",
         audit=env.audit,
     )
     relay_handlers = env.make_relay_handlers(relay_handler_ctx)
@@ -70,7 +71,19 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     })
     registry.update({"_relay_handler_ctx": relay_handler_ctx,
                      "_relay_handlers": relay_handlers})
+    # #730: OpenAI-compatible gateway; same mailbox, same context.
+    openai_handlers = make_openai_handlers(relay_handler_ctx)
+    env.export_handler_attrs(registry, openai_handlers, {
+        "handle_v1_openai_models": "models",
+        "handle_v1_openai_chat_completions": "chat_completions",
+        "handle_v1_openai_responses": "responses",
+        "handle_v1_openai_embeddings": "embeddings",
+    })
+    registry.update({"_openai_handlers": openai_handlers})
 
+
+def _boe_registry(env: RuntimeEnv, registry: dict[str, Any]) -> None:
+    """Game handlers that are exposed through the same registry."""
     from arena.game.boe_handlers import make_boe_handlers
 
     boe_handler_ctx = env.BoeHandlerContext(
@@ -93,10 +106,13 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     registry.update({"_boe_handler_ctx": boe_handler_ctx,
                      "_boe_handlers": boe_handlers_map})
 
+
+def _skill_registry(env: RuntimeEnv, registry: dict[str, Any], module_globals: MutableMapping[str, Any]) -> None:
+    """Skill runtime and skill handlers."""
     skill_runtime_ctx = env.SkillRuntimeContext(
-        skills_dir=lambda: g["SKILLS_DIR"],
-        root_agent=lambda: g["ROOT_AGENT"],
-        bin_dir=lambda: g["BIN"],
+        skills_dir=lambda: module_globals["SKILLS_DIR"],
+        root_agent=lambda: module_globals["ROOT_AGENT"],
+        bin_dir=lambda: module_globals["BIN"],
         subprocess_kwargs=env._subprocess_kwargs,
     )
     skill_runtime = env.make_skill_runtime(skill_runtime_ctx)
@@ -130,17 +146,20 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     env.export_handler_attrs(registry, skill_handlers, {"handle_v1_skills": "skills", "handle_v1_skills_install": "install", "handle_v1_skills_uninstall": "uninstall", "handle_v1_skills_run": "run", "handle_v1_skills_reload": "reload"})
     registry.update({"_skill_handler_ctx": skill_handler_ctx, "_skill_handlers": skill_handlers})
 
+
+def _agentic_registry(env: RuntimeEnv, registry: dict[str, Any], module_globals: MutableMapping[str, Any]) -> None:
+    """Planner, agentic (react/reflect) runtime and handlers."""
     def _agentic_app_config() -> dict[str, Any]:
-        app_ref = g.get("_app_ref")
+        app_ref = module_globals.get("_app_ref")
         return app_ref.get(APP_CFG, {}) if app_ref else {}
 
     agentic_runtime_ctx = env.AgenticRuntimeContext(
         build_plan=env.build_plan,
         recall_sync=env._recall_sync,
-        common_status=g["common_status"],
+        common_status=module_globals["common_status"],
         app_config=_agentic_app_config,
-        doctor_sync=g["_doctor_sync"],
-        sysinfo_sync=g["_sysinfo_sync"],
+        doctor_sync=module_globals["_doctor_sync"],
+        sysinfo_sync=module_globals["_sysinfo_sync"],
         tasks_list_sync=registry["_tasks_list_sync"],
         file_watch_list_sync=env._file_watch_list_sync,
         browser_head_sync=env._browser_head_sync,
@@ -177,6 +196,9 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     env.export_handler_attrs(registry, agentic_handlers, {"handle_v1_react": "react", "handle_v1_reflect": "reflect"})
     registry.update({"_agentic_handler_ctx": agentic_handler_ctx, "_agentic_handlers": agentic_handlers})
 
+
+def _file_watch_registry(env: RuntimeEnv, registry: dict[str, Any]) -> None:
+    """File-watch handlers."""
     file_watch_handler_ctx = env.FileWatchHandlerContext(
         require_auth=env.require_auth,
         record_request=env._record_request,
@@ -192,9 +214,18 @@ def build_tasks_skills_resources_registries(g: MutableMapping[str, Any]) -> dict
     env.export_handler_attrs(registry, file_watch_handlers, {"handle_v1_watch_files": "watch_files"})
     registry.update({"_file_watch_handler_ctx": file_watch_handler_ctx, "_file_watch_handlers": file_watch_handlers})
 
+
+def build_tasks_skills_resources_registries(module_globals: MutableMapping[str, Any]) -> dict[str, Any]:
+    """Build task queue, skill and resource compatibility globals/handlers."""
+    env = RuntimeEnv(module_globals)
+    registry: dict[str, Any] = {}
+    _task_registry(env, registry)
+    _relay_registry(env, registry, module_globals)
+    _boe_registry(env, registry)
+    _skill_registry(env, registry, module_globals)
+    _agentic_registry(env, registry, module_globals)
+    _file_watch_registry(env, registry)
     build_resource_registry(env, registry)
     build_mission_lifecycle_registry(env, registry)
     build_extension_bridge_registry(env, registry)
     return registry
-
-__all__ = ["build_tasks_skills_resources_registries"]

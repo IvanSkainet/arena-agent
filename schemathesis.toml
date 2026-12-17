@@ -77,6 +77,34 @@ checks.not_a_server_error.expected-statuses = ["2xx", "3xx", "4xx", 503]
 include-name = "POST /v1/desktop/sequence"
 checks.not_a_server_error.expected-statuses = ["2xx", "3xx", "4xx", 501]
 
+# The OpenAI gateway (#730), the second cause of a 503. Both exchange
+# operations are answered by a live agent session polling the channel, and a
+# CI runner has none, so a well-formed request gets 503 `agent_unavailable`
+# with `Retry-After` every time. Not folded into the eight above: those need
+# a local tool and say which one in `unavailable`, while these need a session
+# and answer in OpenAI's envelope. `NO_SESSION_OPERATIONS` in
+# arena/public/openapi_gateway.py is the list both this file and
+# tests/test_api_fuzz_gate_258.py read.
+#
+# 504 is deliberately absent: reaching it needs an agent that is present and
+# slow, which no runner here can produce, so allowing it would wave through a
+# 504 the gate has never earned the right to ignore.
+[[operations]]
+include-name = "POST /openai/v1/chat/completions"
+checks.not_a_server_error.expected-statuses = ["2xx", "3xx", "4xx", 503]
+
+[[operations]]
+include-name = "POST /openai/v1/responses"
+checks.not_a_server_error.expected-statuses = ["2xx", "3xx", "4xx", 503]
+
+# And its 501 (#616's rule, not #260's): embeddings is answered by an agent
+# session, which cannot produce vectors, so the refusal is permanent rather
+# than something to install or wait for. Declared in the document, allowed
+# here, and `tests/test_api_fuzz_gate_258.py` fails if the two ever differ.
+[[operations]]
+include-name = "POST /openai/v1/embeddings"
+checks.not_a_server_error.expected-statuses = ["2xx", "3xx", "4xx", 501]
+
 # Not fuzzed, because fuzzing it ends the run rather than testing it: the
 # operation issues a new bridge token, so the header every later request
 # carries stops working and the remaining operations report 401 instead of

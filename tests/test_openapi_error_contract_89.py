@@ -81,6 +81,11 @@ def test_error_responses_carry_a_schema_not_just_prose(spec):
             assert "error" in schema["properties"], f"{m.upper()} {p} {code} lacks error"
 
 
+# The two routes a live agent answers. It may decline with a status of its
+# choice, 429 included (tests/test_relay_second_review_856.py shows the wire).
+AN_AGENT_MAY_ANSWER_429 = {("post", "/openai/v1/chat/completions"), ("post", "/openai/v1/responses")}
+
+
 def test_the_429_documents_retry_after_as_required(spec):
     """The throttle always sets Retry-After, so the document must not call it optional.
 
@@ -91,6 +96,13 @@ def test_the_429_documents_retry_after_as_required(spec):
     for p, m, o in _authenticated(spec):
         header = o["responses"]["429"].get("headers", {}).get("Retry-After")
         assert header, f"{m.upper()} {p} does not document Retry-After on 429"
+        if (m, p) in AN_AGENT_MAY_ANSWER_429:
+            # Not always sent here: the 429 can be the agent's own refusal,
+            # which has no Retry-After. The document says which is which.
+            assert header.get("required") is False, f"{m.upper()} {p}: an agent's 429 carries no Retry-After"
+            assert "agent_declined" in o["responses"]["429"]["description"]
+            assert "absent when the agent declined" in header["description"]
+            continue
         assert header.get("required") is True, \
             f"{m.upper()} {p} documents Retry-After as optional, but it is always sent"
 
