@@ -286,9 +286,9 @@ class _Attachments:
         path.write_bytes(raw)
         return str(path)
 
-    def save_request(self, data: Any) -> None:
-        """Write the request body, without the image bytes, next to the images."""
-        text = json.dumps(fmt.strip_image_data(data), ensure_ascii=False, indent=1)
+    def save_request(self, data: Any, kind: str) -> None:
+        """Write the request body next to the images, without the bytes that are in those files."""
+        text = json.dumps(fmt.strip_image_data(data, kind), ensure_ascii=False, indent=1)
         (self._folder() / self.request_path.name).write_text(text, encoding="utf-8")
 
     def discard(self) -> None:
@@ -315,7 +315,7 @@ def _queue_request(intake: _Intake, data: Any, files: _Attachments) -> _Job:
     root, channel = intake.root, intake.channel
     rendered = intake.wire.render(data, files.save_image)
     body = _checked_transcript(rendered, files.request_path)
-    files.save_request(data)
+    files.save_request(data, rendered.kind)
     meta = {
         "kind": rendered.kind,
         "model": rendered.model,

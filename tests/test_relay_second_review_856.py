@@ -74,7 +74,18 @@ def test_a_child_that_lookup_calls_a_link_is_not_listed(tmp_path, monkeypatch):
 # --- the saved request keeps every value that was not a saved image ----------------
 
 
-def test_only_image_parts_lose_their_bytes_in_the_saved_request():
+OTHER_URL = "data:image/png;base64,Qg=="
+
+
+def _marker(url):
+    return f"[inline image, {len(url)} characters, saved as a file]"
+
+
+def _save(_raw, ext):
+    return f"image.{ext}"
+
+
+def test_only_the_images_that_were_saved_lose_their_bytes_in_the_saved_request():
     schema = {"type": "object", "properties": {"icon": {"type": "string", "const": DATA_URL}}}
     body = {
         "model": "andy",
@@ -88,25 +99,63 @@ def test_only_image_parts_lose_their_bytes_in_the_saved_request():
                     {"type": "image_url", "image_url": {"url": DATA_URL, "detail": "low"}},
                     {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
                 ],
+                # Shaped like an image part, in a field the renderer does not read: nothing was saved from it.
+                "metadata": {"type": "image_url", "image_url": DATA_URL},
             },
             {"role": "tool", "tool_call_id": "c1", "content": DATA_URL},
         ],
-        "input": [{"role": "user", "content": [{"type": "input_image", "image_url": DATA_URL}]}],
+        # A chat request is rendered from `messages`; this is not looked at, so nothing was saved from it.
+        "input": [{"role": "user", "content": [{"type": "input_image", "image_url": OTHER_URL}]}],
     }
     before = json.dumps(body)
-    saved = fmt.strip_image_data(body)
-    marker = f"[inline image, {len(DATA_URL)} characters, saved as a file]"
+    rendered = fmt.render_chat(body, save_image=_save)
+    assert rendered.images == ("image.png",), "one image was saved, and one marker below stands for it"
+    saved = fmt.strip_image_data(body, rendered.kind)
 
     assert json.dumps(body) == before, "the request itself is not changed"
     assert saved["tools"] == body["tools"], "a data URL in a tool schema is a value, not an image"
     assert saved["metadata"] == body["metadata"]
     parts = saved["messages"][0]["content"]
     assert parts[0] == {"type": "text", "text": DATA_URL}
-    assert parts[1] == {"type": "image_url", "image_url": {"url": marker, "detail": "low"}}
+    assert parts[1] == {"type": "image_url", "image_url": {"url": _marker(DATA_URL), "detail": "low"}}
     assert parts[2] == body["messages"][0]["content"][2]
+    assert saved["messages"][0]["metadata"] == body["messages"][0]["metadata"]
     assert saved["messages"][1] == body["messages"][1]
-    assert saved["input"][0]["content"] == [{"type": "input_image", "image_url": marker}]
-    assert fmt.strip_image_data([DATA_URL]) == [DATA_URL], "a body that is not an object is returned as it came"
+    assert saved["input"] == body["input"]
+    assert fmt.strip_image_data([DATA_URL], rendered.kind) == [DATA_URL], "not an object: as it came"
+    assert fmt.strip_image_data(body, "some.other.wire") == body, "a wire nobody rendered saved nothing"
+
+
+def test_a_responses_request_loses_the_bytes_of_its_input_images():
+    body = {
+        "model": "andy",
+        "input": [{"role": "user", "content": [{"type": "input_image", "image_url": DATA_URL}]}],
+        "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": OTHER_URL}}]}],
+    }
+    rendered = fmt.render_responses(body, save_image=_save)
+    assert rendered.images == ("image.png",)
+    saved = fmt.strip_image_data(body, rendered.kind)
+    assert saved["input"][0]["content"] == [{"type": "input_image", "image_url": _marker(DATA_URL)}]
+    assert saved["messages"] == body["messages"], "a Responses request is rendered from `input`"
+
+
+def test_an_input_item_that_is_not_rendered_keeps_what_it_holds():
+    """A reasoning item is omitted from the prompt whole; a tool output is read from `output`, not `content`."""
+    image = {"type": "input_image", "image_url": DATA_URL}
+    body = {
+        "model": "andy",
+        "input": [
+            "plain text",
+            {"type": "reasoning", "content": [image]},
+            {"type": "function_call_output", "call_id": "c1", "output": [image], "content": [image]},
+        ],
+    }
+    rendered = fmt.render_responses(body, save_image=_save)
+    assert rendered.images == ("image.png",)
+    saved = fmt.strip_image_data(body, rendered.kind)
+    assert saved["input"][:2] == body["input"][:2]
+    assert saved["input"][2]["output"] == [{"type": "input_image", "image_url": _marker(DATA_URL)}]
+    assert saved["input"][2]["content"] == [image]
 
 
 @pytest.mark.parametrize("image_url", [{"detail": "low"}, {}, None, 7, "https://example.com/a.png"])
@@ -117,17 +166,17 @@ def test_an_image_part_without_inline_bytes_is_saved_as_it_came(image_url):
             {"role": "user", "content": [{"type": "image_url", "image_url": image_url}, {"type": "input_image"}]}
         ]
     }
-    assert fmt.strip_image_data(body) == body
+    assert fmt.strip_image_data(body, fmt.KIND_CHAT) == body
 
 
-def test_a_part_that_was_not_rendered_as_an_image_keeps_its_bytes(tmp_path):
+def test_a_part_that_was_not_rendered_as_an_image_keeps_its_bytes():
     """The marker says "saved as a file". A part without an image type is omitted from the prompt and saves nothing."""
     untyped = {"image_url": {"url": DATA_URL}}
     body = {"model": "andy", "messages": [{"role": "user", "content": [untyped]}]}
     saved_files = []
     rendered = fmt.render_chat(body, save_image=lambda raw, ext: saved_files.append(ext) or "x")
     assert saved_files == [] and "omitted" in "".join(rendered.sections)
-    assert fmt.strip_image_data(body)["messages"][0]["content"] == [untyped]
+    assert fmt.strip_image_data(body, rendered.kind)["messages"][0]["content"] == [untyped]
 
 
 # --- a string UTF-8 cannot carry does not fail the stream --------------------------

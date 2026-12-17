@@ -280,7 +280,7 @@ def test_strip_image_data_keeps_everything_but_the_bytes():
     url = f"data:image/png;base64,{PIXEL}"
     part = {"type": "image_url", "image_url": {"url": url}}
     data = {"model": "m", "messages": [{"content": [part, {"text": "keep"}]}], "n": 1}
-    out = fmt.strip_image_data(data)
+    out = fmt.strip_image_data(data, fmt.KIND_CHAT)
     assert out["messages"][0]["content"][0]["image_url"]["url"] == (
         f"[inline image, {len(url)} characters, saved as a file]"
     )

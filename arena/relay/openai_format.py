@@ -292,6 +292,10 @@ def render_chat(data: Any, save_image: SaveImage) -> Rendered:
 _ITEM_TEXT_FIELDS = {"function_call_output": "output", "message": "content"}
 
 
+def _item_kind(item: dict[str, Any]) -> str:
+    return str(item.get("type") or "message")
+
+
 def _item_head(kind: str, item: dict[str, Any]) -> str:
     if kind == "function_call_output":
         return f"## tool {item.get('call_id') or '?'}"
@@ -303,7 +307,7 @@ def _item_section(item: Any, files: _Files) -> str:
         return f"## user\n{item}"
     if not isinstance(item, dict):
         raise files.refuse("each input item must be an object or a string")
-    kind = str(item.get("type") or "message")
+    kind = _item_kind(item)
     if kind == "function_call":
         return "## assistant\n" + _call_line(item.get("call_id"), item.get("name"), item.get("arguments"))
     text_field = _ITEM_TEXT_FIELDS.get(kind)
@@ -358,38 +362,75 @@ def transcript(rendered: Rendered, *, request_path: str = "") -> str:
     return "\n".join(head) + "\n\n" + "\n\n".join(rendered.sections) + "\n"
 
 
-def strip_image_data(value: Any) -> Any:
-    """Copy of a request with inline image bytes replaced by a marker.
+def strip_image_data(value: Any, kind: str) -> Any:
+    """Copy of a request with the inline images that were saved as files replaced by a marker.
 
     The saved request is for reading tool schemas and parameters; the
-    decoded images already sit next to it as files.
+    decoded images already sit next to it as files. ``kind`` is
+    ``Rendered.kind``, the wire the request was read as.
 
-    Only the image parts of the conversation (``messages`` and ``input``)
-    are touched, because those are the ones that were saved. A data URL
+    Only what that renderer reads as an image is touched: the image parts
+    in the ``content`` of each chat message, or in the text field of each
+    Responses input item. Those are the ones that were saved, so the
+    marker's "saved as a file" is true wherever it stands. A data URL
     anywhere else is a value the caller sent on purpose - a ``const`` in a
-    tool schema, a parameter - and it stays as it is (#856).
+    tool schema, a parameter, an image-shaped object in a field the
+    renderer never looks at - and it stays as it is (#856).
     """
     if not isinstance(value, dict):
         return value
-    return {key: _without_image_bytes(item) if key in _CONVERSATION_KEYS else item for key, item in value.items()}
+    key = _TURNS_KEY.get(kind)
+    text_field_of = _TEXT_FIELD_OF.get(kind, _no_text_field)
+    return {name: _turns_without_bytes(item, text_field_of) if name == key else item for name, item in value.items()}
 
 
-_CONVERSATION_KEYS = ("messages", "input")
+def _chat_text_field(_message: dict[str, Any]) -> str:
+    return "content"
 
 
-def _without_image_bytes(value: Any) -> Any:
-    if isinstance(value, list):
-        return [_without_image_bytes(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    # In an image part the `image_url` field is the image; everywhere else the walk goes on.
-    image_field = _image_marker if _is_image_part(value) else _without_image_bytes
-    return {key: image_field(item) if key == "image_url" else _without_image_bytes(item) for key, item in value.items()}
+def _item_text_field(item: dict[str, Any]) -> str | None:
+    return _ITEM_TEXT_FIELDS.get(_item_kind(item))
 
 
-def _is_image_part(part: dict[str, Any]) -> bool:
+def _no_text_field(_turn: dict[str, Any]) -> None:
+    return None
+
+
+# Per wire: the request field that holds the turns, and the field of one turn
+# that `_content_text` is given. `_chat_section` and `_item_section` read the same.
+_TURNS_KEY = {KIND_CHAT: "messages", KIND_RESPONSES: "input"}
+_TEXT_FIELD_OF: dict[str, Callable[[dict[str, Any]], str | None]] = {
+    KIND_CHAT: _chat_text_field,
+    KIND_RESPONSES: _item_text_field,
+}
+
+
+def _turns_without_bytes(turns: Any, text_field_of: Callable[[dict[str, Any]], str | None]) -> Any:
+    if not isinstance(turns, list):
+        return turns
+    return [_turn_without_bytes(turn, text_field_of(turn)) if isinstance(turn, dict) else turn for turn in turns]
+
+
+def _turn_without_bytes(turn: dict[str, Any], text_field: str | None) -> dict[str, Any]:
+    return {name: _content_without_bytes(item) if name == text_field else item for name, item in turn.items()}
+
+
+def _content_without_bytes(content: Any) -> Any:
+    """What `_content_text` reads: a list of parts, or one part."""
+    if isinstance(content, list):
+        return [_part_without_bytes(part) for part in content]
+    return _part_without_bytes(content)
+
+
+def _part_without_bytes(part: Any) -> Any:
+    if not _is_image_part(part):
+        return part
+    return {name: _image_marker(item) if name == "image_url" else item for name, item in part.items()}
+
+
+def _is_image_part(part: Any) -> bool:
     """Is this a part the renderer saves as a file? The question `_part_text` asks."""
-    return str(part.get("type") or "") in _IMAGE_PART_TYPES
+    return isinstance(part, dict) and str(part.get("type") or "") in _IMAGE_PART_TYPES
 
 
 def _image_marker(ref: Any) -> Any:
