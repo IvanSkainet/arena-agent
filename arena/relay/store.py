@@ -181,7 +181,8 @@ def take_withdrawal_lock(lock: Path) -> bool:
     # created the lock, so "taken back" is never said about a lock that
     # cannot keep that promise. Between the creation and the write the lock
     # is empty for a moment; `prune` does not touch an entry that young
-    # (``MIN_PRUNE_AGE_S``). A lock that could not be marked is given up
+    # (``MIN_PRUNE_AGE_S``), and a lock that was removed in that moment all
+    # the same is noticed below. A lock that could not be marked is given up
     # again: nothing was done under it, so releasing the name loses nothing
     # and delivers nothing twice.
     try:
@@ -192,12 +193,25 @@ def take_withdrawal_lock(lock: Path) -> bool:
         marked = os.write(handle, WITHDRAWN_MARK) == len(WITHDRAWN_MARK)
     except OSError:
         marked = False
-    finally:
-        os.close(handle)
+    on_disk = _still_linked(handle)
+    os.close(handle)
+    if not on_disk:
+        # Removed while it was empty. POSIX lets the write above succeed all
+        # the same, into a file no claimer can see. The name is free, or is
+        # another claimer's lock by now: it is not ours to keep or to remove.
+        return False
     if not marked:
         with contextlib.suppress(OSError):
             lock.unlink()
     return marked
+
+
+def _still_linked(handle: int) -> bool:
+    """Does the open file still have a name? True when that cannot be told."""
+    try:
+        return os.fstat(handle).st_nlink > 0
+    except OSError:
+        return True
 
 
 def _prune_entry(inbox: Path, path: Path) -> None:

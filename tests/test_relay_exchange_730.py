@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import os
 import time
@@ -547,6 +548,70 @@ def test_a_prune_between_the_lock_and_its_mark_does_not_free_the_message(tmp_pat
     assert pruned == [0]
     assert store.claim_lock_path(tmp_path, path.name).read_bytes() == store.WITHDRAWN_MARK
     assert store.claim_next(tmp_path) is None
+
+
+def _prune_before_the_mark(monkeypatch, root, lock, then=None):
+    """Age the new, still empty lock and prune everything at the moment its mark is about to be written."""
+    real_write = os.write
+
+    def prune_first(handle, data):
+        if data != store.WITHDRAWN_MARK:
+            return real_write(handle, data)
+        with contextlib.suppress(OSError):  # Windows does not change the times of a file that is open
+            os.utime(lock, (1, 1))
+        store.prune(root, older_than_seconds=0, keep_recent=0)
+        if then is not None:
+            then()
+        return real_write(handle, data)
+
+    monkeypatch.setattr(store.os, "write", prune_first)
+
+
+def test_taken_back_and_claimable_are_never_both_true_when_the_empty_lock_was_pruned(tmp_path, monkeypatch):
+    """A process that stalls between creating the lock and marking it, for longer than the floor of `prune`."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    _undeletable(monkeypatch, path)
+    _prune_before_the_mark(monkeypatch, tmp_path, store.claim_lock_path(tmp_path, path.name))
+
+    taken = exchange.withdraw(tmp_path, msg.id, pause=None)
+    monkeypatch.undo()
+
+    assert taken is (store.claim_next(tmp_path) is None)
+
+
+posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows does not delete a lock that is open")
+
+
+@posix_only
+def test_a_withdrawal_whose_empty_lock_was_pruned_is_not_reported(tmp_path, monkeypatch):
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    _undeletable(monkeypatch, path)
+    _prune_before_the_mark(monkeypatch, tmp_path, store.claim_lock_path(tmp_path, path.name))
+
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is False
+    monkeypatch.undo()
+    assert store.claim_next(tmp_path).id == msg.id
+
+
+@posix_only
+def test_a_withdrawal_that_lost_its_lock_leaves_the_lock_of_the_claimer_alone(tmp_path, monkeypatch):
+    """The empty lock is pruned, an agent claims the message, and then the mark cannot be written."""
+    msg = store.send_message(tmp_path, "q")
+    lock = store.claim_lock_path(tmp_path, _queued_file(tmp_path, msg.id).name)
+    claimed = []
+
+    def claim_then_fail():
+        claimed.append(store.claim_next(tmp_path).id)
+        raise OSError(28, "no space left on device")
+
+    _prune_before_the_mark(monkeypatch, tmp_path, lock, then=claim_then_fail)
+
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is False
+    monkeypatch.undo()
+    assert claimed == [msg.id]
+    assert lock.exists(), "the lock that is there now belongs to the agent that claimed the message"
 
 
 def test_a_withdrawal_lock_in_a_directory_that_does_not_exist_is_not_ours(tmp_path):
