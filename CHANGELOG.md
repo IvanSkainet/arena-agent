@@ -36,7 +36,8 @@
 - What the agent sees is a transcript: each message becomes a `## <role>`
     section, `data:` images are written to
     `<relay>/channels/<name>/requests/<id>/` and named in the text, and the
-    body is kept beside them in `request.json` with the base64 stripped.
+    body is kept beside them in `request.json` with the bytes of those
+    images left out; a `data:` URL anywhere else in the body stays as sent.
     A reply sent back with `format=json` and `tool_calls` comes out as OpenAI
     tool calls with `finish_reason: "tool_calls"`, so a client that offered
     functions gets them in the shape it asked for.

@@ -148,7 +148,8 @@ uses.
 What the agent receives is a transcript, not a JSON blob: each message becomes
 a `## <role>` section, images arrive as files under
 `<relay>/channels/<name>/requests/<id>/` referenced from that text, and the raw
-body is kept beside them in `request.json` with the base64 stripped. A reply
+body is kept beside them in `request.json` with the bytes of those images left
+out; a `data:` URL anywhere else in the body stays as it was sent. A reply
 whose `format` is `json` and which carries `tool_calls` is returned as OpenAI
 tool calls with `finish_reason: "tool_calls"`, so a client that offered
 functions gets them back in the shape it asked for.
