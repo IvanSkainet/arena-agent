@@ -8,6 +8,7 @@ from typing import Any
 
 from arena.files.safe_edit import apply_preview, create_preview, rollback_change
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
+from arena.mcp.fs_read import read_answer
 from arena.mcp.fs_write import WriteRefused, store, wanted_bytes
 from arena.mcp.tool_utils import text_content
 
@@ -76,9 +77,7 @@ def handle_fs_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | 
 
     try:
         if name == "fs.read":
-            with open(path, "rb") as f:
-                data = f.read(args.get("max_bytes", 200000))
-            return text_content(data.decode("utf-8", "replace"))
+            return read_answer(path, args.get("max_bytes"))
         if name in {"fs.write", "fs.write_base64"}:
             return store(path, wanted_bytes(name, args))
         if name == "fs.list":
