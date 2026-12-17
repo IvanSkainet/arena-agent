@@ -9,6 +9,7 @@ from arena.exec.request_shape import unusable_shell_command
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES as _BLOCKED_BASENAMES, _sensitivity_error
 from arena.home import agent_home
 from arena.mcp.exec_answer import exec_answer
+from arena.mcp.fs_read import read_answer
 from arena.mcp.fs_write import store, wanted_bytes
 from arena.mcp.standalone_common import (
     BIN,
@@ -129,9 +130,7 @@ def _tool_exec_exec(args: dict) -> dict:
 
 def _tool_fs_read(args: dict) -> dict:
     p = _jail(args["path"])
-    with open(p, "rb") as f:
-        data = f.read(args.get("max_bytes", 200000))
-    return text_content(data.decode("utf-8", "replace"))
+    return read_answer(p, args.get("max_bytes"))
 
 
 def _tool_fs_write(args: dict) -> dict:

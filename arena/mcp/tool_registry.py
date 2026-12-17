@@ -58,9 +58,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
              "likelier of the ANSI and OEM code pages; elsewhere: the locale's encoding. The answer's `decoding` "
              "names the page, says when it was a guess, and says when bytes had to be replaced.")}},
          "required": ["cmd"], "additionalProperties": False}},
-    {"name": "fs.read", "description": "Read file contents (utf-8)",
+    {"name": "fs.read", "description": (
+        "Read file contents (utf-8). The answer holds at most max_bytes bytes of the file. When the file is "
+        "longer, a second text item follows the text and gives the number of bytes that are missing and the "
+        "max_bytes that reads the whole file."),
      "inputSchema": {"type": "object", "properties": {
-         "path": {"type": "string"}, "max_bytes": {"type": "integer", "default": 200000}},
+         "path": {"type": "string"}, "max_bytes": {"type": "integer", "minimum": 0, "default": 200000}},
          "required": ["path"], "additionalProperties": False}},
     {"name": "fs.write", "description": "Write file (utf-8). Creates directories.",
      "inputSchema": {"type": "object", "properties": {

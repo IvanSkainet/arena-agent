@@ -675,7 +675,7 @@ source. The full catalogue is in `arena/mcp/tool_registry.py`.
 | `code_matrix` | `code_matrix.run` — Run up to 8 Code Workbench jobs sequentially under the current operator posture |
 | `code_session` | `code_session.exec` / `code_session.artifacts` — Execute stateful Python sessions and persist session files/artifacts |
 | `code_artifact` | `code_artifact.read` — Read a persisted Code Workbench artifact by run_id and path |
-| `fs` | `fs.read` — Read file contents (utf-8) |
+| `fs` | `fs.read` — Read file contents (utf-8); says so when the file is longer than the answer |
 | `git` | `git.status` — Show git status for a repository. |
 | `hooks` | `hooks.list` — List configured hooks per event |
 | `image` | `image.preprocess_for_ocr` — Preprocess an image file for OCR |
