@@ -68,7 +68,9 @@ still processing it.
 ## Channels
 
 A channel is a mailbox of its own, so two programs that both want an answer
-from the live agent session do not read each other's messages. It is only a
+from the live agent session do not get each other's messages by accident.
+Channels separate queues, not access: every caller holds the same bridge token,
+and whoever holds it can poll any channel, the operator's included. It is only a
 sub-directory, `channels/<name>` under the relay root, with the same layout as
 the root mailbox: a channel exists as soon as something is sent to it, and
 there is no registry or config file to keep in step. The empty name is the
@@ -76,13 +78,27 @@ original mailbox, so every caller that says nothing about channels is
 unaffected.
 
 Names are 1–32 characters of `a-z`, `0-9`, `_` or `-`, starting with a letter or
-digit; anything else is a 400 rather than a directory name. Surrounding
+digit; anything else is a 400 rather than a directory name. The names Windows
+keeps for devices (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`) are
+a 400 on every platform, so that a name works the same wherever the bridge
+runs. A channel whose directory is a link leading somewhere else is refused as
+well. Surrounding
 whitespace and capital letters are normalized away first (`"  Andy "` is
 `andy`), because the intent of a name is case-free; text that is *only*
 whitespace is a 400 rather than the root mailbox, so a client that loses its
 channel name cannot land in the operator's queue. Every endpoint
 above takes `channel` — in the body for `send` and `reply`, in the query for
 `poll`, `replies` and `status`.
+
+Reading does not create: `status` and `replies` for a channel nobody has used
+answer with zeros and leave no directory behind. A channel starts to exist
+when something is sent to it or an agent polls it.
+
+A reply may be 64 KiB. A message can grant its answer more room by carrying
+`reply_max_bytes` in its `meta` (at most 1 MiB); the gateway below sets it on
+every request, so an answer to a long prompt is not refused for being as long
+as the question was allowed to be. A reply that is too large is a 400 that
+names both numbers, while the agent can still shorten it.
 
 ## The OpenAI-compatible gateway
 
@@ -104,7 +120,7 @@ print(answer.choices[0].message.content)
 
 | Route | What it does |
 | --- | --- |
-| `GET /openai/v1/models` | one entry per channel that exists on disk |
+| `GET /openai/v1/models` | one entry per channel that exists on disk, and always `agent` |
 | `POST /openai/v1/chat/completions` | queued; the agent answers |
 | `POST /openai/v1/responses` | the same exchange in the Responses API shapes |
 | `POST /openai/v1/embeddings` | always `501 embeddings_unsupported` |
@@ -115,10 +131,18 @@ Embeddings are refused on purpose: a session is not a vector model.
 which is how one bridge serves several programs at once. A label that already
 is a channel name is used as it stands (`gpt-4o` → `gpt-4o`); a label that has
 to be folded gets a suffix of eight hex digits of the whole label
-(`gateway/Andy.v2` → `andy-v2-4c1a2b7d`), so that `foo.bar` and `foo-bar`, or
-`gateway/h` and `tool/h`, do not end up sharing one mailbox. An unusable
-label → `agent`. `GET /openai/v1/models` is the way to see what is there
-before inventing a name.
+(`gateway/Andy.v2` → `andy-v2-26d9513a`), so that `foo.bar` and `foo-bar`, or
+`gateway/h` and `tool/h`, do not end up sharing one mailbox. A device name is
+folded the same way (`con` → `con-d1d8ab24`). An unusable label → `agent`.
+`GET /openai/v1/models` is the way to see what is there before inventing a
+name; `agent` is always in it.
+
+The suffix makes a shared mailbox unlikely, it does not rule one out: it is 32
+bits, so two folded labels can collide; a label that is literally
+`andy-v2-26d9513a` is that channel too; and every unusable label shares
+`agent` with whoever names it outright. A program that must have a mailbox to
+itself should pick a name that is already a channel name and that nobody else
+uses.
 
 What the agent receives is a transcript, not a JSON blob: each message becomes
 a `## <role>` section, images arrive as files under
@@ -135,21 +159,38 @@ Timing and errors, which is where an SDK needs the truth:
 - Nobody is polling that channel: `503 agent_unavailable` with
     `Retry-After: 15`. "Nobody" is the same measurement `send` reports as
     `agent_polling`: no poll of that channel in the last 60 seconds
-    (`store.POLL_FRESH_S`). An agent that has polled recently is given 20
-    seconds to claim the message; a channel with no recent poll is refused
-    after 2, because holding the connection buys nothing there and most clients
-    give up on their read timeout before the 503 would arrive.
+    (`store.POLL_FRESH_S`). A channel with no recent poll is refused after 2
+    seconds, because holding the connection buys nothing there and most clients
+    give up on their read timeout before the 503 would arrive. A channel that
+    was polled recently is held for at least 20 seconds, and then for as long
+    as its last poll is still inside those 60 seconds: an unclaimed request
+    sent right after a poll gets its 503 about 60 seconds later, not 20. The
+    request is taken out of the queue before the 503 is sent, so an agent that
+    arrives afterwards does not answer a caller that was told nobody is there.
 - An agent claimed it and did not answer in time: `504 agent_timeout` with
     `x-should-retry: false` — resending the same prompt to the same busy
     session only queues a duplicate.
-- A prompt over 1 MiB: `413 context_length_exceeded`, before anything is
-    written to the mailbox.
+- A prompt over 1 MiB: `413 context_length_exceeded`. A body larger than the
+    bridge reads at all (50 MiB): `413 request_too_large`. Neither leaves
+    anything on disk: a refused request removes the images it had already
+    saved, and makes no channel.
+- A field of the wrong shape (`messages` that is not a list, a content part
+    that is a number, image data that is not base64): `400` with the field in
+    `error.param`.
 - A body that is not a JSON object: `400` naming the JSON type it got in
     top-level `received`, the same rule every other documented endpoint follows.
 - `stream: true` sends the OpenAI SSE events, with a `: keepalive` comment
     every 10 seconds while the agent works. Failures arrive inside the stream
     (a chat `error` event, a `response.failed`), because the status line was
-    already sent.
+    already sent; that includes a failure of the bridge itself, which is a
+    `500 bridge_error` only while nothing has been sent yet. The stream carries
+    the same CORS headers as the plain answer.
+- A caller that hangs up takes its question with it: a request no agent has
+    claimed is removed from the queue, so nobody spends a turn answering a
+    closed connection. One an agent already holds stays with that agent.
+- An answer may be as long as a prompt, 1 MiB. If the agent posts two replies
+    to one request, the caller gets the first and the second stays readable
+    through `GET /v1/relay/replies`.
 
 Errors use OpenAI's envelope (`error.message`, `error.type`, `error.code`)
 with `ok: false` alongside it, so the bridge's own clients can test the field
@@ -247,10 +288,19 @@ Enter завершает пакет. Исходный console mode всегда 
 
 Шлюз OpenAI (`/openai/v1/*`) принимает Chat Completions и Responses от любого
 SDK: `model` становится именем канала, запрос кладётся в очередь, HTTP-соединение
-держится открытой, а отвечает агент. Сам шлюз текст не генерирует и сессию не
-запускает. Никто не опрашивает канал — `503 agent_unavailable` с `Retry-After: 15`
-(20 секунд ожидания для канала, который недавно опрашивали, и 2 секунды для
-пустого); агент не успел — `504 agent_timeout` с `x-should-retry: false`; промпт
-больше 1 MiB — `413`; тело не JSON-объект — `400` с типом в `received`.
+держится открытым, а отвечает агент. Сам шлюз текст не генерирует и сессию не
+запускает. Никто не опрашивает канал — `503 agent_unavailable` с `Retry-After: 15`:
+через 2 секунды для канала, который давно не опрашивали; канал, который
+опрашивали недавно, ждёт не меньше 20 секунд и до тех пор, пока последнему
+опросу не исполнится 60 секунд. Агент не успел — `504 agent_timeout` с
+`x-should-retry: false`; промпт больше 1 MiB — `413 context_length_exceeded`,
+тело больше 50 MiB — `413 request_too_large`; тело не JSON-объект — `400` с
+типом в `received`. Отказ не оставляет на диске ни файлов, ни канала.
 `stream: true` отдаёт SSE и раз в 10 секунд пишет `: keepalive`, поэтому ошибки
-приходят внутри потока. Ошибки — в конверте OpenAI плюс `ok: false`.
+приходят внутри потока. Ошибки — в конверте OpenAI плюс `ok: false`. Клиент,
+который разорвал соединение, забирает свой вопрос из очереди, если агент его
+ещё не взял. Ответ агента может быть до 1 MiB.
+
+Каналы разделяют очереди, а не доступ: токен моста один, и тот, у кого он есть,
+может опрашивать любой канал. `GET /openai/v1/models` всегда содержит `agent`.
+Имена устройств Windows (`con`, `nul`, `com1` и другие) каналом быть не могут.

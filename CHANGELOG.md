@@ -14,14 +14,25 @@
     text, knows no model names and starts no session.
 - The `model` field is a mailbox, not a model: a label that already is a
     channel name keeps it (`gpt-4o`), a label that has to be folded gets a
-    suffix so that two different ids cannot land in one mailbox
-    (`gateway/Andy.v2` becomes `andy-v2-4c1a2b7d`, not `andy-v2`, which
-    `tool/Andy.v2` used to share it with), and an unusable label becomes
+    suffix of eight hex digits of the whole label, so that two different ids
+    are unlikely to land in one mailbox (`gateway/Andy.v2` becomes
+    `andy-v2-26d9513a`, not `andy-v2`, which `tool/Andy.v2` used to share it
+    with), and an unusable label becomes `agent`. The suffix is 32 bits, so
+    it does not rule a collision out; a label that is literally
+    `andy-v2-26d9513a` is that channel too; and every unusable label shares
     `agent`. Several programs -- a game bot, a build watcher, the operator --
-    get answers from one bridge without reading each other's prompts. A channel is a directory under the
+    get answers from one bridge, each from a queue of its own. Channels
+    separate queues, not access: all of them use the one bridge token, and
+    whoever holds it can poll any channel. A channel is a directory under the
     relay root with the layout the root mailbox already had, so there is
     nothing to register; the empty name is still the original mailbox and
     every existing caller works without passing anything.
+- A channel name that Windows keeps for a device (`con`, `nul`, `com1`...) is
+    a 400 on every platform, and a `model` with such a name is folded like any
+    other (`con` becomes `con-d1d8ab24`). A channel whose directory is a link
+    that leads somewhere else is refused. `GET /v1/relay/status` and
+    `GET /v1/relay/replies` no longer create the mailbox they look at, so a
+    probe for a name does not turn it into a channel and a model.
 - What the agent sees is a transcript: each message becomes a `## <role>`
     section, `data:` images are written to
     `<relay>/channels/<name>/requests/<id>/` and named in the text, and the
@@ -34,17 +45,38 @@
     with `Retry-After: 15`; an agent that claimed the request and did not
     answer gives `504 agent_timeout` with `x-should-retry: false`, because
     resending a prompt to the same busy session only queues a duplicate; a
-    prompt over 1 MiB is refused with `413 context_length_exceeded` before
-    anything is written; a body that is valid JSON but not an object is a 400
-    naming the type it received. `stream: true` sends SSE with a `: keepalive`
-    comment every 10 s, and its failures arrive inside the stream.
-- An unpolled channel is refused after 2 s rather than after the 20 s given to
-    a listener: the plain wire cannot send a byte before it knows the status,
-    so a client with a shorter read timeout would see a socket error instead
-    of the 503 that tells it what to do.
+    prompt over 1 MiB is refused with `413 context_length_exceeded` and a body
+    over the bridge's own 50 MiB with `413 request_too_large`; a body that is
+    valid JSON but not an object is a 400 naming the type it received, and a
+    field of the wrong shape is a 400 naming the field in `error.param`.
+    `stream: true` sends SSE with a `: keepalive` comment every 10 s, and its
+    failures arrive inside the stream, a failure of the bridge included.
+- A refused request leaves nothing behind: the images it had already saved
+    are removed, and no channel is created for it. A caller that hangs up, or
+    whose request fails inside the bridge, takes its question out of the
+    queue unless an agent already holds it. "Nobody is polling" is said only
+    about a request the bridge took back itself; one that an agent claimed in
+    that same moment is a timeout instead.
+- An answer may be as long as a prompt: the gateway marks each request with
+    `reply_max_bytes` of 1 MiB in its `meta`, and `POST /v1/relay/reply`
+    honours that mark (never above 1 MiB) instead of its usual 64 KiB. Before
+    this, an answer over 64 KiB was refused and the caller waited for a reply
+    the relay would never take. Of two replies to one request the caller gets
+    the first; the second stays readable instead of being deleted unseen.
+- An unpolled channel is refused after 2 s: the plain wire cannot send a byte
+    before it knows the status, so a client with a shorter read timeout would
+    see a socket error instead of the 503 that tells it what to do. A channel
+    that was polled recently is held for at least 20 s and for as long as its
+    last poll is less than 60 s old.
+- `GET /openai/v1/models` always lists `agent`, the channel a request without
+    a usable `model` goes to, and answers 500 when the channels cannot be read
+    rather than an empty list. Old `claimed/` files and request folders are
+    pruned per channel; before, the first channel to be used was the only one
+    cleaned.
 - `docs/RELAY.md` has the routes, the timing table and a worked example. The
     gateway is documented in OpenAPI as its own tag, with the envelope it
-    actually returns rather than the bridge's `{"ok": false, "error": ...}`.
+    actually returns rather than the bridge's `{"ok": false, "error": ...}`,
+    for its 429 (with `Retry-After`) and its 500 as well.
 - Not yet: `arena-relay` has no `--channel` flag, the channels cannot be
     renamed or cleaned up by a command, and a caller cannot ask for an answer
     in a format other than the two it is given. Tracked in #855.
