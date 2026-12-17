@@ -511,6 +511,44 @@ def test_prune_reads_the_mark_only_in_claim_locks(tmp_path):
     assert path.exists()
 
 
+def test_prune_leaves_an_entry_younger_than_a_minute_whatever_it_is_asked_for(tmp_path):
+    """A lock that young may belong to a claim or a withdrawal that is still under way."""
+    store.send_message(tmp_path, "q")
+    assert store.claim_next(tmp_path) is not None
+    everything = {"older_than_seconds": 0, "keep_recent": 0}
+    assert store.prune(tmp_path, **everything)["removed"] == 0
+
+    now = time.time()
+    for entry in (tmp_path / "claimed").iterdir():
+        os.utime(entry, (now - 30, now - 30))
+    assert store.prune(tmp_path, **everything)["removed"] == 0
+    for entry in (tmp_path / "claimed").iterdir():
+        os.utime(entry, (now - 90, now - 90))
+    assert store.prune(tmp_path, **everything) == {"removed": 2, "failed": 0, "remaining": 0}
+
+
+def test_a_prune_between_the_lock_and_its_mark_does_not_free_the_message(tmp_path, monkeypatch):
+    """The lock is empty for a moment after it is created; a prune of everything runs in that moment."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    _undeletable(monkeypatch, path)
+    real_write = os.write
+    pruned = []
+
+    def prune_first(handle, data):
+        if data == store.WITHDRAWN_MARK:
+            pruned.append(store.prune(tmp_path, older_than_seconds=0, keep_recent=0)["removed"])
+        return real_write(handle, data)
+
+    monkeypatch.setattr(store.os, "write", prune_first)
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
+    monkeypatch.undo()
+
+    assert pruned == [0]
+    assert store.claim_lock_path(tmp_path, path.name).read_bytes() == store.WITHDRAWN_MARK
+    assert store.claim_next(tmp_path) is None
+
+
 def test_a_withdrawal_lock_in_a_directory_that_does_not_exist_is_not_ours(tmp_path):
     assert store.take_withdrawal_lock(tmp_path / "no-such-directory" / "x.lock") is False
     assert list(tmp_path.iterdir()) == []

@@ -48,6 +48,11 @@ MAX_GRANTED_REPLY_BYTES = 1024 * 1024
 # its message was withdrawn by its sender (`take_withdrawal_lock`).
 LOCK_SUFFIX = ".lock"
 WITHDRAWN_MARK = b"withdrawn\n"
+# `prune` removes nothing younger than this, whatever it is asked for. An
+# entry that young may be the lock of a claim or of a withdrawal that is
+# still between two of its steps, and a lock removed there frees a message
+# that is being handed out or taken back (#856).
+MIN_PRUNE_AGE_S = 60.0
 
 POLL_INTERVAL_S = 0.2
 POLL_FRESH_S = 60.0
@@ -174,7 +179,9 @@ def take_withdrawal_lock(lock: Path) -> bool:
     # file with it, where an unmarked lock ages out and frees its message for
     # the next claimer (#856). The mark is written through the handle that
     # created the lock, so "taken back" is never said about a lock that
-    # cannot keep that promise. A lock that could not be marked is given up
+    # cannot keep that promise. Between the creation and the write the lock
+    # is empty for a moment; `prune` does not touch an entry that young
+    # (``MIN_PRUNE_AGE_S``). A lock that could not be marked is given up
     # again: nothing was done under it, so releasing the name loses nothing
     # and delivers nothing twice.
     try:
@@ -670,11 +677,13 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
     cannot age everything out at once and leave nothing to inspect after
     an incident.
 
+    Whatever the age limit, nothing younger than ``MIN_PRUNE_AGE_S`` goes.
+
     Creates nothing: a mailbox with no ``claimed/`` has nothing to prune.
     """
     inbox, claimed, _replies = mailbox_paths(root)
     entries = sorted(claimed.glob("*"), key=lambda p: p.name)
-    cutoff = time.time() - max(0.0, older_than_seconds)
+    cutoff = time.time() - max(MIN_PRUNE_AGE_S, older_than_seconds)
     protected = {p.name for p in entries[-keep_recent:]} if keep_recent > 0 else set()
 
     removed = 0
