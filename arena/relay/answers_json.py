@@ -14,12 +14,31 @@ from typing import Any
 DEFAULT_ERROR_STATUS = 503
 
 
+def _refuse_constant(token: str) -> Any:
+    """``NaN`` and ``Infinity``: Python's decoder takes them, JSON does not have them."""
+    raise ValueError(f"{token} is not a JSON value")
+
+
+def decode(text: str, what: str) -> Any:
+    """Decode strict JSON, or raise ``ValueError`` that starts with ``what``.
+
+    Two things the standard decoder lets through are refused here, because
+    the text goes on to a program that parses it with a decoder that does
+    not: the constants ``NaN`` and ``Infinity``, and nesting so deep that
+    the decoder gives up with ``RecursionError``, which is not a
+    ``ValueError`` and would otherwise leave as a 500 (#856).
+    """
+    try:
+        return json.loads(text, parse_constant=_refuse_constant)
+    except RecursionError as exc:
+        raise ValueError(f"{what}: it is nested too deeply") from exc
+    except ValueError as exc:
+        raise ValueError(f"{what}: {exc}") from exc
+
+
 def reply_object(body: str) -> dict[str, Any]:
     """Decode the body; it must be a JSON object."""
-    try:
-        raw = json.loads(body)
-    except ValueError as exc:
-        raise ValueError(f"a json reply must be valid JSON: {exc}") from exc
+    raw = decode(body, "a json reply must be valid JSON")
     if not isinstance(raw, dict):
         raise ValueError("a json reply must be a JSON object")
     return raw
@@ -28,14 +47,23 @@ def reply_object(body: str) -> dict[str, Any]:
 def content_text(raw: dict[str, Any]) -> str:
     """The ``content`` field: text, or empty when absent."""
     content = raw.get("content")
-    if content is not None and not isinstance(content, str):
+    if content is None:
+        return ""
+    if not isinstance(content, str):
         raise ValueError("'content' must be a string")
-    return content or ""
+    return content
 
 
 def call_items(raw: dict[str, Any]) -> list[Any]:
-    """The ``tool_calls`` field as a list; absent or empty means no calls."""
-    calls = raw.get("tool_calls") or []
+    """The ``tool_calls`` field as a list; absent or ``null`` means no calls.
+
+    Only those two mean "none". ``false``, ``0`` and ``""`` are a mistake in
+    the reply, and reading them as an empty list would drop the calls the
+    agent meant to make without telling it (#856).
+    """
+    calls = raw.get("tool_calls")
+    if calls is None:
+        return []
     if not isinstance(calls, list):
         raise ValueError("'tool_calls' must be a list")
     return calls
@@ -45,31 +73,54 @@ def call_fields(raw: Any) -> tuple[str, str, str]:
     """One tool call as ``(call_id, name, arguments_json_text)``."""
     if not isinstance(raw, dict):
         raise ValueError("each tool call must be an object")
+    return call_id(raw), call_name(raw), arguments_text(raw.get("arguments"))
+
+
+def call_name(raw: dict[str, Any]) -> str:
+    """The function a call names, without surrounding whitespace."""
     name = raw.get("name")
-    if not isinstance(name, str) or not name.strip():
+    text = name.strip() if isinstance(name, str) else ""
+    if not text:
         raise ValueError("each tool call needs a non-empty 'name'")
-    call_id = str(raw.get("id") or raw.get("call_id") or f"call_{uuid.uuid4().hex[:16]}")
-    return call_id, name.strip(), arguments_text(raw.get("arguments"))
+    return text
+
+
+def call_id(raw: dict[str, Any]) -> str:
+    """The id the agent gave the call, or a fresh one."""
+    given = raw.get("id") or raw.get("call_id")
+    return str(given) if given else f"call_{uuid.uuid4().hex[:16]}"
 
 
 def arguments_text(raw: Any) -> str:
-    """Tool-call arguments as JSON text: an object is dumped, a string must already be JSON."""
+    """Tool-call arguments as the text of a JSON object.
+
+    An object is dumped, a string must already be one. Every OpenAI wire
+    carries the arguments as text and the calling program parses it as the
+    object its function takes, so an array, a number or ``NaN`` is refused
+    here, where the agent can still correct it (#856).
+    """
     if raw is None:
         return "{}"
-    if isinstance(raw, dict):
-        return json.dumps(raw, ensure_ascii=False)
-    if not isinstance(raw, str):
+    if isinstance(raw, str):
+        require_object_text(raw)
+        return raw
+    if not isinstance(raw, dict):
         raise ValueError("tool call arguments must be an object or a JSON string")
-    require_json_text(raw)
-    return raw
+    return dump_object(raw)
 
 
-def require_json_text(text: str) -> None:
-    """Raise ``ValueError`` unless ``text`` decodes as JSON."""
+def dump_object(raw: dict[str, Any]) -> str:
+    """Dump an arguments object; a float JSON cannot carry is a ``ValueError``."""
     try:
-        json.loads(text)
-    except ValueError as exc:
+        return json.dumps(raw, ensure_ascii=False, allow_nan=False)
+    except (ValueError, TypeError, RecursionError) as exc:
         raise ValueError(f"tool call arguments are not valid JSON: {exc}") from exc
+
+
+def require_object_text(text: str) -> None:
+    """Raise ``ValueError`` unless ``text`` is the JSON text of an object."""
+    if not isinstance(decode(text, "tool call arguments are not valid JSON"), dict):
+        raise ValueError("tool call arguments must be a JSON object")
 
 
 def error_fields(raw: Any) -> tuple[str, int]:
@@ -80,8 +131,12 @@ def error_fields(raw: Any) -> tuple[str, int]:
         return raw, DEFAULT_ERROR_STATUS
     if not isinstance(raw, dict):
         raise ValueError("'error' must be a string or an object")
-    status = checked_status(raw.get("status", DEFAULT_ERROR_STATUS))
-    return str(raw.get("message") or "the agent declined the request"), status
+    return error_message(raw), checked_status(raw.get("status", DEFAULT_ERROR_STATUS))
+
+
+def error_message(raw: dict[str, Any]) -> str:
+    """What an error object says, or the standing sentence when it says nothing."""
+    return str(raw.get("message") or "the agent declined the request")
 
 
 def checked_status(status: Any) -> int:

@@ -127,7 +127,8 @@ def test_chat_round_trip(tmp_path):
     assert message["meta"]["kind"] == "openai.chat"
     assert message["meta"]["channel"] == "andy"
     assert message["meta"]["stream"] is False
-    assert message["meta"]["tools"] == [] and message["meta"]["images"] == []
+    assert message["meta"]["tools"] == []
+    assert message["meta"]["images"] == []
     assert "## system\nbe brief\n\n## user\nпривет" in message["body"]
     saved = json.loads(Path(message["meta"]["request_path"]).read_text(encoding="utf-8"))
     assert saved == CHAT
@@ -175,7 +176,8 @@ def test_image_is_written_next_to_the_request(tmp_path):
     assert image.read_bytes() == b"\xff\xd8\xff\xe0\x00\x10"
     assert f"[image: {image}]" in message["body"]
     saved = Path(message["meta"]["request_path"]).read_text(encoding="utf-8")
-    assert PIXEL not in saved and "inline image" in saved
+    assert PIXEL not in saved
+    assert "inline image" in saved
 
 
 def test_chat_stream(tmp_path):
@@ -236,7 +238,8 @@ def test_responses_stream_with_tool_call(tmp_path):
     assert json.loads(call["arguments"]) == {"x": 1}
     output = events[-1]["response"]["output"]
     assert [item["type"] for item in output] == ["message", "function_call"]
-    assert output[1]["call_id"] == "c1" and output[1]["name"] == "go_to"
+    assert output[1]["call_id"] == "c1"
+    assert output[1]["name"] == "go_to"
 
 
 def test_responses_without_stream_returns_the_object(tmp_path):
@@ -248,7 +251,8 @@ def test_responses_without_stream_returns_the_object(tmp_path):
 
     status, body = _run(tmp_path, scenario)
     assert status == 200
-    assert body["object"] == "response" and body["status"] == "completed"
+    assert body["object"] == "response"
+    assert body["status"] == "completed"
     assert body["output"][0]["content"][0]["text"] == "text only"
 
 
@@ -427,7 +431,8 @@ def test_stream_failure_is_reported_inside_the_stream(tmp_path, monkeypatch):
         return chat.status, _sse(await chat.text()), resp.status, _sse(await resp.text())
 
     chat_status, chat_events, resp_status, resp_events = _run(tmp_path, scenario)
-    assert chat_status == 200 and resp_status == 200, "headers were sent before the outcome was known"
+    assert chat_status == 200, "headers were sent before the outcome was known"
+    assert resp_status == 200, "headers were sent before the outcome was known"
     assert chat_events[-1]["error"]["code"] == "agent_unavailable"
     assert "[DONE]" not in chat_events
     assert resp_events[-1]["type"] == "response.failed"
@@ -467,7 +472,8 @@ def test_malformed_structured_reply_is_refused_to_the_agent(tmp_path):
         return bad.status, await bad.json(), unknown.status, good.status, replies
 
     bad_status, bad_body, unknown_status, good_status, replies = _run(tmp_path, scenario)
-    assert bad_status == 400 and "non-empty 'name'" in bad_body["error"]
+    assert bad_status == 400
+    assert "non-empty 'name'" in bad_body["error"]
     assert unknown_status == 400
     assert good_status == 200
     assert len(replies) == 1
@@ -498,9 +504,11 @@ def test_bad_requests_get_openai_shaped_400(tmp_path, path, payload, code):
         return resp.status, await resp.json(), raw.status, await raw.json()
 
     status, body, raw_status, raw_body = _run(tmp_path, scenario)
-    assert status == 400 and body["error"]["code"] == code
+    assert status == 400
+    assert body["error"]["code"] == code
     assert body["error"]["type"] == "invalid_request_error"
-    assert raw_status == 400 and raw_body["error"]["code"] == "invalid_json"
+    assert raw_status == 400
+    assert raw_body["error"]["code"] == "invalid_json"
     assert store.inbox_depth(tmp_path / "channels" / "x") == 0
 
 
@@ -517,6 +525,7 @@ def test_oversized_prompt_is_413_context_length(tmp_path, monkeypatch):
     assert status == 413
     assert body["error"]["code"] == "context_length_exceeded"
     assert store.inbox_depth(tmp_path / "channels" / "big") == 0
+    assert not (tmp_path / "channels").exists(), "a refused request leaves no file and makes no channel (#856)"
 
 
 def test_embeddings_are_refused_honestly(tmp_path):
@@ -529,19 +538,6 @@ def test_embeddings_are_refused_honestly(tmp_path):
     assert headers["x-should-retry"] == "false"
     assert body["error"]["code"] == "embeddings_unsupported"
     assert "cannot produce vectors" in body["error"]["message"]
-
-
-def test_models_lists_channels_or_a_default(tmp_path):
-    async def scenario(client, ctx):
-        empty = await (await client.get("/openai/v1/models")).json()
-        store.send_message(tmp_path / "channels" / "zeta", "x")
-        store.send_message(tmp_path / "channels" / "alpha", "x")
-        filled = await (await client.get("/openai/v1/models")).json()
-        return empty, filled
-
-    empty, filled = _run(tmp_path, scenario)
-    assert [m["id"] for m in empty["data"]] == ["agent"]
-    assert [m["id"] for m in filled["data"]] == ["alpha", "zeta"]
 
 
 @pytest.mark.parametrize(
@@ -599,38 +595,6 @@ def test_model_label_picks_the_channel_and_missing_model_uses_agent(tmp_path):
         ]["content"]
 
     assert _run(tmp_path, scenario) == ("one", "two")
-
-
-def test_relay_channel_parameter_on_the_native_endpoints(tmp_path):
-    async def scenario(client, ctx):
-        sent = await client.post("/v1/relay/send", json={"channel": "side", "body": "note"})
-        sent_id = (await sent.json())["id"]
-        root_poll = await (await client.get("/v1/relay/poll", params={"wait": "0"})).json()
-        side_poll = await (await client.get("/v1/relay/poll", params={"wait": "0", "channel": "side"})).json()
-        await client.post("/v1/relay/reply", json={"channel": "side", "in_reply_to": sent_id, "body": "ack"})
-        root_replies = await (await client.get("/v1/relay/replies", params={"in_reply_to": sent_id})).json()
-        side_replies = await (
-            await client.get("/v1/relay/replies", params={"in_reply_to": sent_id, "channel": "side"})
-        ).json()
-        status = await (await client.get("/v1/relay/status", params={"channel": "side"})).json()
-        bad = [
-            await client.get("/v1/relay/poll", params={"channel": "../x", "wait": "0"}),
-            await client.get("/v1/relay/replies", params={"channel": "../x"}),
-            await client.get("/v1/relay/status", params={"channel": "a/b"}),
-            await client.post("/v1/relay/send", json={"channel": "..", "body": "x"}),
-            await client.post("/v1/relay/reply", json={"channel": "A B", "in_reply_to": sent_id, "body": "x"}),
-        ]
-        return root_poll, side_poll, root_replies, side_replies, status, [r.status for r in bad]
-
-    root_poll, side_poll, root_replies, side_replies, status, bad = _run(tmp_path, scenario)
-    assert root_poll["message"] is None
-    assert side_poll["message"]["body"] == "note"
-    assert root_replies["replies"] == []
-    assert [r["body"] for r in side_replies["replies"]] == ["ack"]
-    assert status["channels"] == ["side"]
-    assert status["agent_polling"] is True
-    assert bad == [400, 400, 400, 400, 400]
-    assert not (tmp_path.parent / "x").exists()
 
 
 @pytest.mark.parametrize(

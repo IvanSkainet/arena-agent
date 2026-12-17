@@ -137,3 +137,116 @@ def test_nothing_still_reaches_the_root_by_accident(tmp_path):
     assert channels.channel_root(tmp_path, "") == tmp_path
     assert channels.channel_root(tmp_path, None) == tmp_path
     assert channels.channel_root(tmp_path, "probe") == tmp_path / "channels" / "probe"
+
+
+DEVICE_NAMES = ["con", "prn", "aux", "nul", "com0", "com1", "com9", "lpt0", "lpt1", "lpt9"]
+
+
+@pytest.mark.parametrize("name", DEVICE_NAMES + ["CON", " Nul "])
+def test_a_windows_device_name_is_refused_as_a_channel(name, tmp_path):
+    """`con` passes the character rule and cannot be a directory on Windows (#856)."""
+    with pytest.raises(ValueError, match="device name on Windows"):
+        channels.normalize_channel(name)
+    with pytest.raises(ValueError, match="device name on Windows"):
+        channels.channel_root(tmp_path, name)
+
+
+@pytest.mark.parametrize("name", ["cons", "con1", "com10", "lpt", "null", "aux-1", "com", "console"])
+def test_a_name_that_only_resembles_a_device_is_a_channel(name):
+    assert channels.normalize_channel(name) == name
+    assert channels.slug_channel(name) == name
+
+
+@pytest.mark.parametrize("label", DEVICE_NAMES + ["NUL", "Com1"])
+def test_a_model_called_like_a_device_gets_a_channel_it_can_have(label):
+    got = channels.slug_channel(label)
+    assert got.startswith(label.lower() + "-")
+    assert channels.normalize_channel(got) == got
+    assert channels.slug_channel(label) == got
+
+
+@pytest.mark.parametrize("label", ["team_", "team-", "a-", "x_", "0-_-", "ab__"])
+def test_a_channel_name_that_ends_in_a_separator_is_still_that_channel(label):
+    """`team_` is a valid channel; folding it sent the gateway to another mailbox than the agent polled (#856)."""
+    assert channels.normalize_channel(label) == label
+    assert channels.slug_channel(label) == label
+
+
+def test_the_documented_folding_example_is_what_the_code_returns():
+    """docs/RELAY.md and CHANGELOG.md quote this value; a made-up digest selects another mailbox (#856)."""
+    assert channels.slug_channel("gateway/Andy.v2") == "andy-v2-26d9513a"
+    assert channels.slug_channel("andy-v2-26d9513a") == "andy-v2-26d9513a"
+
+
+def _symlink_or_skip(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:  # Windows without the privilege
+        pytest.skip(f"cannot create a symlink here: {exc}")
+
+
+def test_a_channel_directory_that_is_a_link_out_of_the_relay_is_refused(tmp_path):
+    root = tmp_path / "relay"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / channels.CHANNELS_DIR).mkdir(parents=True)
+    _symlink_or_skip(root / channels.CHANNELS_DIR / "bot", outside)
+    with pytest.raises(ValueError, match="channel 'bot' is refused"):
+        channels.channel_root(root, "bot")
+    assert list(outside.iterdir()) == []
+    assert channels.list_channels(root) == []
+
+
+def test_a_channel_directory_that_is_a_link_to_another_channel_is_refused(tmp_path):
+    """Two names, one mailbox: the cross-talk channels exist to prevent."""
+    real = channels.channel_root(tmp_path, "real")
+    real.mkdir(parents=True)
+    _symlink_or_skip(tmp_path / channels.CHANNELS_DIR / "alias", real)
+    with pytest.raises(ValueError, match="channel 'alias' is refused"):
+        channels.channel_root(tmp_path, "alias")
+    assert channels.channel_root(tmp_path, "real") == real
+    assert channels.list_channels(tmp_path) == ["real"]
+
+
+def test_a_channels_directory_that_is_itself_a_link_is_refused(tmp_path):
+    root = tmp_path / "relay"
+    root.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _symlink_or_skip(root / channels.CHANNELS_DIR, elsewhere)
+    with pytest.raises(ValueError, match="channel 'bot' is refused"):
+        channels.channel_root(root, "bot")
+
+
+def test_a_relay_root_reached_through_a_link_still_works(tmp_path):
+    """Only the channel's own place is checked; where the root lives is the operator's business."""
+    real_root = tmp_path / "real"
+    real_root.mkdir()
+    link_root = tmp_path / "link"
+    _symlink_or_skip(link_root, real_root)
+    got = channels.channel_root(link_root, "bot")
+    assert got == link_root / channels.CHANNELS_DIR / "bot"
+    store.send_message(got, "hello")
+    assert channels.list_channels(link_root) == ["bot"]
+    assert (real_root / channels.CHANNELS_DIR / "bot" / "inbox").is_dir()
+
+
+def test_a_channel_that_does_not_exist_yet_is_not_created_by_asking_for_its_root(tmp_path):
+    got = channels.channel_root(tmp_path, "later")
+    assert not got.exists()
+    assert channels.list_channels(tmp_path) == []
+
+
+def test_list_channels_reports_a_directory_it_cannot_read(tmp_path):
+    """An empty list would say "nothing exists" when the truth is "could not look" (#856)."""
+    (tmp_path / channels.CHANNELS_DIR).write_text("a file where the directory should be", encoding="utf-8")
+    with pytest.raises(OSError):
+        channels.list_channels(tmp_path)
+
+
+def test_list_channels_leaves_out_names_no_caller_could_use(tmp_path):
+    base = tmp_path / channels.CHANNELS_DIR
+    for name in ("ok", "UPPER", "con-1", "x" * 33, ".hidden"):
+        (base / name).mkdir(parents=True)
+    (base / "note.txt").write_text("stray", encoding="utf-8")
+    assert channels.list_channels(tmp_path) == ["con-1", "ok"]

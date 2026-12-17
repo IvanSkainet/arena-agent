@@ -64,7 +64,17 @@ def test_non_ascii_arguments_survive():
         ("{}", "needs 'content'"),
         ('{"content": ""}', "needs 'content'"),
         ('{"content": 5}', "'content' must be a string"),
-        ('{"tool_calls": {}}', "needs 'content'"),
+        ('{"tool_calls": {}}', "'tool_calls' must be a list"),
+        ('{"tool_calls": null}', "needs 'content'"),
+        ('{"content": "ok", "tool_calls": false}', "'tool_calls' must be a list"),
+        ('{"content": "ok", "tool_calls": 0}', "'tool_calls' must be a list"),
+        ('{"content": "ok", "tool_calls": ""}', "'tool_calls' must be a list"),
+        ('{"content": NaN}', "NaN is not a JSON value"),
+        ('{"tool_calls": [{"name": "x", "arguments": {"v": Infinity}}]}', "Infinity is not a JSON value"),
+        ('{"tool_calls": [{"name": "x", "arguments": "{\\"v\\": NaN}"}]}', "NaN is not a JSON value"),
+        ('{"tool_calls": [{"name": "x", "arguments": "[1, 2]"}]}', "must be a JSON object"),
+        ('{"tool_calls": [{"name": "x", "arguments": "5"}]}', "must be a JSON object"),
+        ('{"tool_calls": [{"name": "x", "arguments": ""}]}', "not valid JSON"),
         ('{"tool_calls": "x"}', "'tool_calls' must be a list"),
         ('{"tool_calls": ["x"]}', "must be an object"),
         ('{"tool_calls": [{}]}', "non-empty 'name'"),
@@ -110,6 +120,46 @@ def test_broken_json_reply_degrades_to_text_when_read():
 )
 def test_format_names(raw, expected):
     assert answers.normalize_format(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [0, False, True, 1, [], {}, ["json"], "  ", 0.0])
+def test_a_format_that_is_not_a_name_is_refused_rather_than_read_as_text(raw):
+    """`format: 0` used to be accepted as `text` and answered with `ok` (#856)."""
+    with pytest.raises(ValueError, match="format must be one of text, json"):
+        answers.normalize_format(raw)
+
+
+def test_null_tool_calls_means_no_calls():
+    got = answers.parse_structured('{"content": "ok", "tool_calls": null}')
+    assert got == answers.Answer(content="ok")
+
+
+def test_arguments_given_as_an_object_with_a_non_finite_float_are_refused():
+    """A caller inside the process can hand over a float the HTTP path would never decode."""
+    not_a_number, infinity = float("nan"), float("inf")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        answers.answers_json.arguments_text({"v": not_a_number})
+    with pytest.raises(ValueError, match="not valid JSON"):
+        answers.answers_json.arguments_text({"v": infinity})
+
+
+def _nested(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+def test_a_reply_nested_too_deeply_is_a_reason_not_a_crash():
+    """`json.loads` raises RecursionError here, which is not a ValueError (#856)."""
+    body = '{"content": "ok", "ignored": ' + _nested(200_000) + "}"
+    with pytest.raises(ValueError, match="valid JSON: it is nested too deeply"):
+        answers.parse_structured(body)
+    # A stored reply of that shape still degrades to its text when it is read.
+    assert answers.parse_reply(body, "json") == answers.Answer(content=body)
+
+
+def test_arguments_text_nested_too_deeply_is_a_reason_not_a_crash():
+    body = json.dumps({"tool_calls": [{"name": "x", "arguments": '{"v": ' + _nested(200_000) + "}"}]})
+    with pytest.raises(ValueError, match="not valid JSON: it is nested too deeply"):
+        answers.parse_structured(body)
 
 
 def test_unknown_format_is_refused():

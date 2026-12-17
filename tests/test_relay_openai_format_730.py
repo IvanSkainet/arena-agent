@@ -133,6 +133,48 @@ def test_tool_names_from_both_api_shapes():
         ({"messages": []}, "'messages' must be a non-empty list", "messages", "invalid_request_error"),
         ({"messages": "hi"}, "'messages' must be a non-empty list", "messages", "invalid_request_error"),
         ({"messages": ["hi"]}, "each message must be an object", "messages", "invalid_request_error"),
+        (
+            {"messages": [{"role": "user", "content": ["ok", 5]}]},
+            "each content part must be a string or an object",
+            "messages",
+            "invalid_request_error",
+        ),
+        (
+            {"messages": [{"role": "user", "content": [None]}]},
+            "each content part must be a string or an object",
+            "messages",
+            "invalid_request_error",
+        ),
+        (
+            {"messages": [{"role": "assistant", "tool_calls": [{"function": "bad"}]}]},
+            "a tool call's 'function' must be an object",
+            "messages",
+            "invalid_request_error",
+        ),
+        (
+            {"messages": [{"role": "assistant", "tool_calls": [{"function": ["look"]}]}]},
+            "a tool call's 'function' must be an object",
+            "messages",
+            "invalid_request_error",
+        ),
+        (
+            {"messages": [{"role": "assistant", "tool_calls": ["look"]}]},
+            "each tool call must be an object",
+            "messages",
+            "invalid_request_error",
+        ),
+        (
+            {"messages": [{"role": "assistant", "tool_calls": {"function": {"name": "look"}}}]},
+            "'tool_calls' must be a list",
+            "messages",
+            "invalid_request_error",
+        ),
+        (
+            {"messages": [{"role": "assistant", "tool_calls": False}]},
+            "'tool_calls' must be a list",
+            "messages",
+            "invalid_request_error",
+        ),
     ],
 )
 def test_bad_chat_requests_are_refused(data, needle, param, code):
@@ -175,6 +217,7 @@ def test_responses_request_with_history_and_tools():
     assert got.sections == (
         "## system\nsys",
         "## user\nobs\n[image: /att/image-1.webp]",
+        "## item\n[reasoning item omitted]",
         '## assistant\n[tool_call c7] go_to {"x": 1}',
         "## tool c7\narrived",
         "## assistant\ndone",
@@ -203,18 +246,17 @@ def test_responses_item_of_wrong_type_is_refused():
 
 
 def test_broken_base64_is_the_callers_error():
-    with pytest.raises(fmt.RequestError, match="not valid base64") as caught:
-        fmt.render_chat(
+    saver = _Saver()
+    request = {
+        "messages": [
             {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,A"}}],
-                    }
-                ]
-            },
-            _Saver(),
-        )
+                "role": "user",
+                "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,A"}}],
+            }
+        ]
+    }
+    with pytest.raises(fmt.RequestError, match="not valid base64") as caught:
+        fmt.render_chat(request, saver)
     assert caught.value.param == "messages"
 
 
@@ -242,7 +284,8 @@ def test_strip_image_data_keeps_everything_but_the_bytes():
         f"[inline image, {len(url)} characters, saved as a file]"
     )
     assert out["messages"][0]["content"][1] == {"text": "keep"}
-    assert out["model"] == "m" and out["n"] == 1
+    assert out["model"] == "m"
+    assert out["n"] == 1
     assert data["messages"][0]["content"][0]["image_url"]["url"] == url, "the original is not modified"
 
 
@@ -350,12 +393,17 @@ def test_response_object_and_items():
     ]
     assert fmt.response_items(Answer(tool_calls=CALLS[:1]), "r1")[0]["type"] == "function_call"
     done = fmt.response_object(fmt.Stamp("m", "r1", 7), status="completed", output=items)
-    assert done["id"] == "resp_r1" and done["object"] == "response" and done["created_at"] == 7
-    assert done["status"] == "completed" and done["model"] == "m" and done["output"] == items
+    assert done["id"] == "resp_r1"
+    assert done["object"] == "response"
+    assert done["created_at"] == 7
+    assert done["status"] == "completed"
+    assert done["model"] == "m"
+    assert done["output"] == items
     assert done["error"] is None
     assert done["usage"] == {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     pending = fmt.response_object(fmt.Stamp("m", "r1", 7), status="in_progress")
-    assert pending["output"] == [] and "usage" not in pending
+    assert pending["output"] == []
+    assert "usage" not in pending
 
 
 def test_responses_stream_events_in_protocol_order():
@@ -393,8 +441,13 @@ def test_responses_stream_items_carry_the_protocol_payloads():
         "content": [],
     }
     assert events[1]["part"] == {"type": "output_text", "text": "", "annotations": []}
-    assert events[1]["content_index"] == 0 and events[1]["item_id"] == "msg_r1"
-    assert events[2]["delta"] == "hi" and events[3]["text"] == "hi"
+    assert events[1]["content_index"] == 0
+    assert events[1]["item_id"] == "msg_r1"
+    assert events[2]["delta"] == "hi"
+    assert events[3]["text"] == "hi"
+    # Required arrays on both text events; a typed client refuses the event without them (#856).
+    assert events[2]["logprobs"] == []
+    assert events[3]["logprobs"] == []
     assert events[4]["part"]["text"] == "hi"
     assert events[5]["item"]["status"] == "completed"
     assert events[6]["item"] == {
@@ -415,7 +468,8 @@ def test_responses_stream_items_carry_the_protocol_payloads():
     assert events[9]["item"]["arguments"] == '{"x": 1}'
     assert events[10]["item"]["id"] == "fc_r1_1"
     final = events[-1]["response"]
-    assert final["status"] == "completed" and len(final["output"]) == 3
+    assert final["status"] == "completed"
+    assert len(final["output"]) == 3
 
 
 def test_responses_stream_with_only_tool_calls_starts_at_index_zero():

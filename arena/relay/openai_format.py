@@ -14,7 +14,6 @@ the published API shapes, not what one program happens to send.
 from __future__ import annotations
 
 import base64
-import binascii
 import json
 import re
 from collections.abc import Callable
@@ -31,6 +30,7 @@ ZERO_USAGE_CHAT = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0
 ZERO_USAGE_RESPONSES = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
 _DATA_URL_RE = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.IGNORECASE | re.DOTALL)
+_BASE64_SPACE_RE = re.compile(r"[ \t\r\n]+")
 _IMAGE_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 _TEXT_PART_TYPES = ("text", "input_text", "output_text")
 _IMAGE_PART_TYPES = ("image_url", "input_image")
@@ -110,43 +110,88 @@ def error_payload(
 
 # --------------------------------------------------------------------- input
 
+URL_SHOWN = 500
 
-def _image_ref(url: Any, save_image: SaveImage, images: list[str]) -> str:
+
+@dataclass
+class _Files:
+    """Where one request's images are written, and the request field a refusal names."""
+
+    save: SaveImage
+    param: str
+    paths: list[str] = field(default_factory=list)
+
+    def refuse(self, message: str) -> RequestError:
+        """A 400 that points at the field this request keeps its content in."""
+        return RequestError(message, Refusal(param=self.param))
+
+
+def _shown_url(text: str) -> str:
+    """A URL as the transcript shows it: whole when short, cut with the cut stated when long.
+
+    A cut that is not marked reads as the whole address, and an address
+    that lost its tail (a signature, a query) is a different address. The
+    uncut text stays in the saved request.
+    """
+    hidden = len(text) - URL_SHOWN
+    if hidden <= 0:
+        return text
+    return f"{text[:URL_SHOWN]}... ({hidden} more characters, in the full request)"
+
+
+def _image_bytes(data: str, files: _Files) -> bytes:
+    """Decode the base64 of a ``data:`` image, strictly.
+
+    Line breaks and spaces are dropped first, because wrapped base64 is
+    common and whitespace is not data. Everything else has to be the
+    alphabet: without ``validate=True`` the decoder skips what it does not
+    know, so ``data:image/png;base64,!!!!`` decoded to nothing and was
+    saved as an empty picture the agent was then told to look at (#856).
+    """
+    try:
+        raw = base64.b64decode(_BASE64_SPACE_RE.sub("", data), validate=True)
+    except ValueError as exc:
+        raise files.refuse(f"image data is not valid base64: {exc}") from exc
+    if not raw:
+        raise files.refuse("image data is empty")
+    return raw
+
+
+def _image_ref(url: Any, files: _Files) -> str:
     text = str(url or "")
     match = _DATA_URL_RE.match(text)
     if match is None:
-        return f"[image url: {text[:500]}]"
+        return f"[image url: {_shown_url(text)}]"
     mime = match.group(1).lower()
-    try:
-        raw = base64.b64decode(match.group(2), validate=False)
-    except (binascii.Error, ValueError) as exc:
-        raise RequestError(f"image data is not valid base64: {exc}", Refusal(param="messages")) from exc
-    path = save_image(raw, _IMAGE_EXT.get(mime, "bin"))
-    images.append(path)
+    path = files.save(_image_bytes(match.group(2), files), _IMAGE_EXT.get(mime, "bin"))
+    files.paths.append(path)
     return f"[image: {path}]"
 
 
-def _part_text(part: Any, save_image: SaveImage, images: list[str]) -> str:
+def _part_text(part: Any, files: _Files) -> str:
     if isinstance(part, str):
         return part
     if not isinstance(part, dict):
-        return ""
+        # A number, a list or null in a content list is not a part of any
+        # kind. It used to become an empty line, so the caller's input was
+        # dropped and nothing said so (#856).
+        raise files.refuse("each content part must be a string or an object")
     kind = str(part.get("type") or "")
     if kind in _TEXT_PART_TYPES:
         return str(part.get("text") or "")
     if kind in _IMAGE_PART_TYPES:
         ref = part.get("image_url")
         url = ref.get("url") if isinstance(ref, dict) else ref
-        return _image_ref(url, save_image, images)
+        return _image_ref(url, files)
     return f"[{kind or 'unknown'} part omitted]"
 
 
-def _content_text(content: Any, save_image: SaveImage, images: list[str]) -> str:
+def _content_text(content: Any, files: _Files) -> str:
     if content is None:
         return ""
     if isinstance(content, list):
-        return "\n".join(_part_text(part, save_image, images) for part in content)
-    return _part_text(content, save_image, images) if isinstance(content, dict) else str(content)
+        return "\n".join(_part_text(part, files) for part in content)
+    return _part_text(content, files) if isinstance(content, dict) else str(content)
 
 
 def _call_line(call_id: Any, name: Any, arguments: Any) -> str:
@@ -154,27 +199,44 @@ def _call_line(call_id: Any, name: Any, arguments: Any) -> str:
     return f"[tool_call {call_id or '?'}] {name or '?'} {args or '{}'}"
 
 
-def _tool_call_lines(calls: Any) -> list[str]:
-    lines = []
-    for call in calls or []:
-        entry = call if isinstance(call, dict) else {}
-        func = entry.get("function") or {}
-        lines.append(_call_line(entry.get("id"), func.get("name"), func.get("arguments")))
-    return lines
+def _tool_call_line(call: Any, files: _Files) -> str:
+    """One earlier tool call of an assistant message, as a transcript line.
+
+    A call of a kind that carries no ``function`` (a custom tool, for one)
+    is named and marked as omitted. A ``function`` that is present and is
+    not an object is the caller's mistake and is refused: reading its
+    fields raised ``AttributeError`` and left as a 500 (#856).
+    """
+    if not isinstance(call, dict):
+        raise files.refuse("each tool call must be an object")
+    func = call.get("function")
+    if func is None:
+        return f"[tool_call {call.get('id') or '?'}] [{call.get('type') or 'unknown'} call omitted]"
+    if not isinstance(func, dict):
+        raise files.refuse("a tool call's 'function' must be an object")
+    return _call_line(call.get("id"), func.get("name"), func.get("arguments"))
 
 
-def _chat_section(msg: Any, save_image: SaveImage, images: list[str]) -> str:
+def _tool_call_lines(calls: Any, files: _Files) -> list[str]:
+    if calls is None:
+        return []
+    if not isinstance(calls, list):
+        raise files.refuse("'tool_calls' must be a list")
+    return [_tool_call_line(call, files) for call in calls]
+
+
+def _chat_section(msg: Any, files: _Files) -> str:
     if not isinstance(msg, dict):
-        raise RequestError("each message must be an object", Refusal(param="messages"))
+        raise files.refuse("each message must be an object")
     role = str(msg.get("role") or "user")
     head = f"## {role}"
     if msg.get("tool_call_id"):
         head += f" {msg['tool_call_id']}"
     lines = [head]
-    text = _content_text(msg.get("content"), save_image, images)
+    text = _content_text(msg.get("content"), files)
     if text:
         lines.append(text)
-    lines.extend(_tool_call_lines(msg.get("tool_calls")))
+    lines.extend(_tool_call_lines(msg.get("tool_calls"), files))
     return "\n".join(lines)
 
 
@@ -213,8 +275,8 @@ def render_chat(data: Any, save_image: SaveImage) -> Rendered:
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RequestError("'messages' must be a non-empty list", Refusal(param="messages"))
-    images: list[str] = []
-    sections = tuple(_chat_section(msg, save_image, images) for msg in messages)
+    files = _Files(save_image, "messages")
+    sections = tuple(_chat_section(msg, files) for msg in messages)
     options = body.get("stream_options")
     return Rendered(
         kind=KIND_CHAT,
@@ -222,7 +284,7 @@ def render_chat(data: Any, save_image: SaveImage) -> Rendered:
         stream=body.get("stream") is True,
         sections=sections,
         tools=_tool_names(body.get("tools")),
-        images=tuple(images),
+        images=tuple(files.paths),
         include_usage=isinstance(options, dict) and options.get("include_usage") is True,
     )
 
@@ -236,20 +298,22 @@ def _item_head(kind: str, item: dict[str, Any]) -> str:
     return f"## {item.get('role') or 'user'}"
 
 
-def _item_section(item: Any, save_image: SaveImage, images: list[str]) -> str:
+def _item_section(item: Any, files: _Files) -> str:
     if isinstance(item, str):
         return f"## user\n{item}"
     if not isinstance(item, dict):
-        raise RequestError("each input item must be an object or a string", Refusal(param="input"))
+        raise files.refuse("each input item must be an object or a string")
     kind = str(item.get("type") or "message")
-    if kind == "reasoning":
-        return ""
     if kind == "function_call":
         return "## assistant\n" + _call_line(item.get("call_id"), item.get("name"), item.get("arguments"))
     text_field = _ITEM_TEXT_FIELDS.get(kind)
     if text_field is None:
+        # Reasoning items land here too. A client resends them with every
+        # turn and an agent has no use for them, and still each one leaves a
+        # line: an item that vanished from the transcript is input the caller
+        # sent and nobody was told was not used (#856).
         return f"## item\n[{kind} item omitted]"
-    return _item_head(kind, item) + "\n" + _content_text(item.get(text_field), save_image, images)
+    return _item_head(kind, item) + "\n" + _content_text(item.get(text_field), files)
 
 
 def _input_items(body: dict[str, Any]) -> list[Any]:
@@ -265,18 +329,18 @@ def render_responses(data: Any, save_image: SaveImage) -> Rendered:
     """Responses API request -> transcript sections."""
     body = _require_object(data)
     raw_input = _input_items(body)
-    images: list[str] = []
+    files = _Files(save_image, "input")
     sections = []
     if body.get("instructions"):
         sections.append(f"## system\n{body['instructions']}")
-    sections.extend(_item_section(item, save_image, images) for item in raw_input)
+    sections.extend(_item_section(item, files) for item in raw_input)
     return Rendered(
         kind=KIND_RESPONSES,
         model=str(body.get("model") or ""),
         stream=body.get("stream") is True,
-        sections=tuple(section for section in sections if section),
+        sections=tuple(sections),
         tools=_tool_names(body.get("tools")),
-        images=tuple(images),
+        images=tuple(files.paths),
     )
 
 
@@ -446,8 +510,11 @@ def _message_events(answer: Answer, request_id: str, index: int) -> list[dict[st
             "item": _message_item(answer, request_id, done=False),
         },
         {"type": "response.content_part.added", **where, "part": part},
-        {"type": "response.output_text.delta", **where, "delta": answer.content},
-        {"type": "response.output_text.done", **where, "text": answer.content},
+        # `logprobs` is a required array on both text events; a typed client
+        # refuses the event without it. There are none to report: no model
+        # sampled this text.
+        {"type": "response.output_text.delta", **where, "delta": answer.content, "logprobs": []},
+        {"type": "response.output_text.done", **where, "text": answer.content, "logprobs": []},
         {"type": "response.content_part.done", **where, "part": done_part},
         {
             "type": "response.output_item.done",

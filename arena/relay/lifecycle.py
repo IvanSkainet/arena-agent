@@ -43,6 +43,30 @@ def _claimed_message_path(root: Path, message_id: str) -> Path | None:
     return None
 
 
+def claimed_meta(root: Path, message_id: str) -> dict[str, Any]:
+    """The ``meta`` of a claimed message; empty when there is no such message.
+
+    Read-only and forgiving on purpose: it is asked on the way to accepting
+    a reply, and a reply to a message that was never claimed (a legacy or
+    orphan reply) is still accepted, so "not found" is an answer here and
+    not an error.
+    """
+    claimed = store.mailbox_paths(root)[1]
+    try:
+        wanted = store.validate_message_id(message_id)
+    except ValueError:
+        return {}
+    for path in sorted(claimed.glob(f"*-{glob.escape(wanted)}.json")):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        meta = raw.get("meta") if isinstance(raw, dict) else None
+        if isinstance(meta, dict) and str(raw.get("id") or "") == wanted:
+            return meta
+    return {}
+
+
 @contextmanager
 def _lifecycle_update_lock(
     root: Path,
@@ -226,8 +250,8 @@ def resume_claimed(root: Path, message_id: str = "") -> store.RelayMessage | Non
 
 
 def outstanding_depth(root: Path) -> int:
-    """Count unique claimed/busy records for the hot empty-poll path."""
-    _inbox, claimed, _replies = store.mailbox_dirs(root)
+    """Count unique claimed/busy records for the hot empty-poll path. Creates nothing."""
+    claimed = store.mailbox_paths(root)[1]
     outstanding_ids: set[str] = set()
     for path in claimed.glob("*.json"):
         try:
@@ -243,8 +267,8 @@ def outstanding_depth(root: Path) -> int:
 
 
 def relay_snapshot(root: Path, *, limit: int = 50) -> dict[str, Any]:
-    """Return exact lifecycle depths and bounded body-free metadata."""
-    inbox, claimed, replies = store.mailbox_dirs(root)
+    """Return exact lifecycle depths and bounded body-free metadata. Creates nothing."""
+    inbox, claimed, replies = store.mailbox_paths(root)
     summaries_by_id: dict[str, dict[str, Any]] = {}
     counts = {"queued": 0, "claimed": 0, "busy": 0, "replied": 0}
 

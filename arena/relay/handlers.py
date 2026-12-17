@@ -100,10 +100,14 @@ async def _maybe_prune(ctx, last_prune: dict[str, float], loop, root) -> None:
     traffic instead -- and failures here are swallowed, because a
     housekeeping error must not turn a working `send` into a 500.
     """
+    # One clock per mailbox. With a single shared one, whichever channel
+    # spoke first after each hour took the turn and the others were never
+    # pruned however much traffic they had (#856).
+    key = str(root)
     now = time.monotonic()
-    if last_prune["at"] and now - last_prune["at"] < PRUNE_EVERY_S:
+    if key in last_prune and now - last_prune[key] < PRUNE_EVERY_S:
         return
-    last_prune["at"] = now
+    last_prune[key] = now
     try:
         await loop.run_in_executor(ctx.executor, lambda: store.prune(root))
     except Exception:  # nosec B110 -- housekeeping must never fail a request
@@ -255,7 +259,7 @@ def make_relay_handlers(ctx) -> RelayHandlers:
     """
     # The listener heartbeat itself is persisted by the store so HTTP and MCP
     # calls share one truth and a bridge restart cannot create split status.
-    last_prune: dict[str, float] = {"at": 0.0}
+    last_prune: dict[str, float] = {}
 
     @authed(ctx)
     async def handle_v1_relay_send(request: web.Request) -> web.Response:

@@ -88,6 +88,8 @@ class _Failure:
     headers: dict[str, str]
     # The JSON type of a body refused for its shape (#259), None otherwise.
     received: str | None = None
+    # The request field a refusal is about (`messages`, `input`), None otherwise.
+    param: str | None = None
 
 
 @dataclass(frozen=True)
@@ -251,27 +253,62 @@ class _Intake:
     wire: Any
 
 
-def _queue(intake: _Intake, data: Any) -> _Job:
-    """Blocking part of accepting a request: files, then the mailbox."""
-    root, channel, wire = intake.root, intake.channel, intake.wire
-    token = uuid.uuid4().hex[:12]
-    folder = exchange.new_attachment_dir(root, token)
-    counter = iter(range(1, 10_000))
+class _Attachments:
+    """The folder one request's files go to. It is made when the first file is written.
 
-    def save_image(raw: bytes, ext: str) -> str:
-        path = folder / f"image-{next(counter)}.{ext}"
+    A request that is refused before it wrote anything therefore never
+    touches the disk, and does not make a channel exist by being wrong.
+    """
+
+    def __init__(self, root: Path, token: str) -> None:
+        """Remember where the folder would be; nothing is created yet."""
+        self.root = root
+        self.token = token
+        self.request_path = exchange.attachment_dir(root, token) / "request.json"
+        self._images = 0
+        self._made = False
+
+    def _folder(self) -> Path:
+        self._made = True
+        return exchange.new_attachment_dir(self.root, self.token)
+
+    def save_image(self, raw: bytes, ext: str) -> str:
+        """Write one decoded image and return its path."""
+        self._images += 1
+        path = self._folder() / f"image-{self._images}.{ext}"
         path.write_bytes(raw)
         return str(path)
 
-    rendered = wire.render(data, save_image)
-    request_path = folder / "request.json"
-    request_path.write_text(json.dumps(fmt.strip_image_data(data), ensure_ascii=False, indent=1), encoding="utf-8")
+    def save_request(self, data: Any) -> None:
+        """Write the request body, without the image bytes, next to the images."""
+        text = json.dumps(fmt.strip_image_data(data), ensure_ascii=False, indent=1)
+        (self._folder() / self.request_path.name).write_text(text, encoding="utf-8")
+
+    def discard(self) -> None:
+        """Remove what a refused request wrote, down to a channel directory nothing else is in."""
+        if not self._made:
+            return
+        exchange.discard_attachment_dir(self.root, self.token)
+        with contextlib.suppress(OSError):
+            self.root.rmdir()  # only an empty directory goes
+
+
+def _checked_transcript(rendered: fmt.Rendered, request_path: Path) -> str:
+    """The text the agent reads, or a 413 when it is over the limit."""
     body = fmt.transcript(rendered, request_path=str(request_path))
     if len(body.encode("utf-8")) > MAX_PROMPT_BYTES:
         raise fmt.RequestError(
             f"prompt is larger than {MAX_PROMPT_BYTES} bytes of text",
             fmt.Refusal(status=413, code="context_length_exceeded"),
         )
+    return body
+
+
+def _queue_request(intake: _Intake, data: Any, files: _Attachments) -> _Job:
+    root, channel = intake.root, intake.channel
+    rendered = intake.wire.render(data, files.save_image)
+    body = _checked_transcript(rendered, files.request_path)
+    files.save_request(data)
     meta = {
         "kind": rendered.kind,
         "model": rendered.model,
@@ -279,14 +316,79 @@ def _queue(intake: _Intake, data: Any) -> _Job:
         "stream": rendered.stream,
         "tools": list(rendered.tools),
         "images": list(rendered.images),
-        "request_path": str(request_path),
+        "request_path": str(files.request_path),
+        # The answer may be as long as the question was allowed to be;
+        # `store.post_reply` reads this (#856).
+        "reply_max_bytes": MAX_PROMPT_BYTES,
     }
     msg = store.send_message(
         root, body, store.Envelope(sender=f"openai:{channel}", meta=meta, max_bytes=MAX_PROMPT_BYTES)
     )
     return _Job(
-        root=root, channel=channel, message_id=msg.id, request_id=token, created=int(time.time()), rendered=rendered
+        root=root,
+        channel=channel,
+        message_id=msg.id,
+        request_id=files.token,
+        created=int(time.time()),
+        rendered=rendered,
     )
+
+
+def _queue(intake: _Intake, data: Any) -> _Job:
+    """Blocking part of accepting a request: files, then the mailbox.
+
+    Whatever stops it -- a malformed message, a bad image, a prompt over
+    the limit, a full disk -- the files it wrote on the way are removed
+    before the refusal leaves (#856).
+    """
+    files = _Attachments(intake.root, uuid.uuid4().hex[:12])
+    try:
+        return _queue_request(intake, data, files)
+    except BaseException:
+        files.discard()
+        raise
+
+
+def _bridge_failure(exc: Exception) -> _Failure:
+    """An exception nobody expected, as the 500 an OpenAI client can read."""
+    return _Failure(500, f"{type(exc).__name__}: {exc}", "server_error", "bridge_error", {})
+
+
+def _too_large(exc: web.HTTPRequestEntityTooLarge) -> _Failure:
+    """The body is over the bridge's own request limit: 413 in OpenAI's envelope, not a 500."""
+    detail = f" ({exc.text})" if exc.text else ""
+    return _Failure(
+        413,
+        f"the request body is larger than the bridge accepts{detail}",
+        "invalid_request_error",
+        "request_too_large",
+        {},
+    )
+
+
+class _Stream:
+    """An open SSE response: frames out, and a keepalive when it has been quiet."""
+
+    def __init__(self, resp: web.StreamResponse) -> None:
+        """Wrap a response that has already been prepared."""
+        self.resp = resp
+        self.last_write = time.monotonic()
+
+    async def write(self, frames: list[bytes]) -> None:
+        """Send the frames in order."""
+        for frame in frames:
+            await self.resp.write(frame)
+        self.last_write = time.monotonic()
+
+    async def keepalive(self) -> None:
+        """Send a comment line if nothing was written for ``KEEPALIVE_S``."""
+        if time.monotonic() - self.last_write >= KEEPALIVE_S:
+            await self.write([b": keepalive\n\n"])
+
+    async def finish(self, frames: list[bytes]) -> None:
+        """Send the last frames and close the stream."""
+        await self.write(frames)
+        await self.resp.write_eof()
 
 
 class _Gateway:
@@ -295,7 +397,7 @@ class _Gateway:
     def __init__(self, ctx) -> None:
         """Keep the handler context and the housekeeping clock."""
         self.ctx = ctx
-        self.last_prune = {"at": 0.0}
+        self.last_prune: dict[str, float] = {}
 
     def handlers(self) -> OpenAIHandlers:
         """Return the four gateway endpoints, ready to register."""
@@ -309,7 +411,9 @@ class _Gateway:
     def _error(self, failure: _Failure) -> web.Response:
         resp = self.ctx.cors_json_response(
             fmt.error_payload(
-                failure.message, kind=failure.kind, refusal=fmt.Refusal(code=failure.code, received=failure.received)
+                failure.message,
+                kind=failure.kind,
+                refusal=fmt.Refusal(code=failure.code, param=failure.param, received=failure.received),
             ),
             status=failure.status,
         )
@@ -340,20 +444,58 @@ class _Gateway:
         return await asyncio.get_running_loop().run_in_executor(self.ctx.executor, func)
 
     async def _maybe_prune(self, root: Path) -> None:
+        """Housekeeping for one channel, at most hourly, never failing the request.
+
+        The clock is per channel: with one shared clock the channel that
+        spoke first after each hour took the turn and the rest were never
+        pruned. And it clears ``claimed/`` as well as the attachments: a
+        gateway channel is never written to through ``/v1/relay/send``,
+        which was the only caller of ``store.prune``, so its claimed
+        messages and lock files were kept forever (#856).
+        """
+        key = str(root)
         now = time.monotonic()
-        if self.last_prune["at"] and now - self.last_prune["at"] < PRUNE_EVERY_S:
+        if key in self.last_prune and now - self.last_prune[key] < PRUNE_EVERY_S:
             return
-        self.last_prune["at"] = now
+        self.last_prune[key] = now
+
+        def sweep() -> None:
+            store.prune(root)
+            exchange.prune_attachments(root)
+
         with contextlib.suppress(Exception):  # housekeeping must never fail a request
-            await self._run(lambda: exchange.prune_attachments(root))
+            await self._run(sweep)
+
+    def _stream_headers(self) -> dict[str, str]:
+        """SSE headers, plus the CORS headers every other answer of the gateway carries.
+
+        They are read off the response the context builds for a plain
+        answer, so the two kinds of answer cannot drift apart: a browser
+        client that may read the JSON result may read the stream (#856).
+        """
+        shared = self.ctx.cors_json_response({}).headers
+        cors = {name: value for name, value in shared.items() if name.lower().startswith("access-control-")}
+        return {**cors, **SSE_HEADERS}
+
+    @staticmethod
+    def _take_back(job: _Job) -> None:
+        """Withdraw the question of a request that ended without an answer being waited for.
+
+        ``await_reply`` withdraws on its own way out. This is for the ways
+        out that do not pass through it: the caller left while the stream
+        was being opened or a keepalive was being written, the handler was
+        cancelled, something raised. Otherwise the message stays queued and
+        an agent spends a turn answering a connection that is gone (#856).
+        A message an agent already holds is left alone: `withdraw` says no.
+        """
+        with contextlib.suppress(Exception):
+            exchange.withdraw(job.root, job.message_id)
 
     def _hooks(self, request: web.Request, tick: Callable[[], Any] | None = None) -> exchange.Hooks:
-        async def is_gone() -> bool:
+        def is_gone() -> bool:
             transport = request.transport
             return transport is None or transport.is_closing()
 
-        if tick is None:
-            return exchange.Hooks(run=self._run, is_gone=is_gone)
         return exchange.Hooks(run=self._run, is_gone=is_gone, tick=tick)
 
     def _audit(self, job: _Job, status: str | None, waited: float) -> None:
@@ -368,39 +510,51 @@ class _Gateway:
             }
         )
 
-    async def _plain(self, request: web.Request, turn: _Turn) -> web.Response:
-        outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, self._hooks(request))
+    async def _settle(self, turn: _Turn, hooks: exchange.Hooks) -> tuple[_Failure | None, answers.Answer]:
+        """Wait for the agent; return the failure to report, if any, and the answer."""
+        outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, hooks)
         answer = _answer_of(outcome)
         failure = _failure_for(outcome, turn.job.channel, turn.policy.timeout_s) or _declined(answer)
         self._audit(turn.job, failure.code if failure else outcome.status, outcome.waited_s)
+        return failure, answer
+
+    async def _plain(self, request: web.Request, turn: _Turn) -> web.Response:
+        failure, answer = await self._settle(turn, self._hooks(request))
         if failure:
             return self._error(failure)
         return self.ctx.cors_json_response(turn.wire.body(turn.job, answer))
 
     async def _streamed(self, request: web.Request, turn: _Turn) -> web.StreamResponse:
-        resp = web.StreamResponse(status=200, headers=SSE_HEADERS)
+        resp = web.StreamResponse(status=200, headers=self._stream_headers())
         await resp.prepare(request)
-        last_write = {"at": time.monotonic()}
-
-        async def write(frames: list[bytes]) -> None:
-            for frame in frames:
-                await resp.write(frame)
-            last_write["at"] = time.monotonic()
-
-        async def keepalive() -> None:
-            if time.monotonic() - last_write["at"] >= KEEPALIVE_S:
-                await write([b": keepalive\n\n"])
-
-        with contextlib.suppress(ConnectionError):
-            await write(turn.wire.opening(turn.job))
-            hooks = self._hooks(request, keepalive)
-            outcome = await exchange.await_reply(turn.job.root, turn.job.message_id, turn.policy, hooks)
-            answer = _answer_of(outcome)
-            failure = _failure_for(outcome, turn.job.channel, turn.policy.timeout_s) or _declined(answer)
-            self._audit(turn.job, failure.code if failure else outcome.status, outcome.waited_s)
-            await write(turn.wire.failing(turn.job, failure) if failure else turn.wire.closing(turn.job, answer))
-            await resp.write_eof()
+        # From here on the status line is sent. Nothing may leave this
+        # method as an exception: `_guarded` would answer it with a second
+        # response on the same connection (#856).
+        stream = _Stream(resp)
+        try:
+            await stream.write(turn.wire.opening(turn.job))
+            failure, answer = await self._settle(turn, self._hooks(request, stream.keepalive))
+            frames = turn.wire.failing(turn.job, failure) if failure else turn.wire.closing(turn.job, answer)
+            await stream.finish(frames)
+        except ConnectionError:
+            # The caller left; there is nobody to tell.
+            self._take_back(turn.job)
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001 -- reported inside the stream
+            self._take_back(turn.job)
+            self.ctx.record_request(is_error=True, count_request=False)
+            with contextlib.suppress(ConnectionError):
+                await stream.finish(turn.wire.failing(turn.job, _bridge_failure(exc)))
         return resp
+
+    async def _answer(self, request: web.Request, turn: _Turn) -> web.StreamResponse:
+        """Wait and answer; a request that ends in an exception is taken back first."""
+        try:
+            if turn.job.rendered.stream:
+                return await self._streamed(request, turn)
+            return await self._plain(request, turn)
+        except BaseException:
+            self._take_back(turn.job)
+            raise
 
     async def _serve(self, request: web.Request, wire: Any) -> web.StreamResponse:
         try:
@@ -416,12 +570,19 @@ class _Gateway:
             # helper leaves it None for a body that never parsed, and the
             # document marks the field optional for exactly that reason.
             return self._error(_Failure(400, str(exc), "invalid_request_error", "invalid_json", {}, exc.received))
+        except web.HTTPRequestEntityTooLarge as exc:
+            # The shared reader lets this one through on purpose (#259): the
+            # answer to it is "send less", not "fix the syntax". Left to the
+            # catch-all below it became `500 bridge_error` (#856).
+            return self._error(_too_large(exc))
         channel = channels.slug_channel(data.get("model"))
         root = channels.channel_root(self.ctx.relay_root(), channel)
         try:
             job = await self._run(lambda: _queue(_Intake(root, channel, wire), data))
         except fmt.RequestError as exc:
-            return self._error(_Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received))
+            return self._error(
+                _Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received, exc.param)
+            )
         await self._maybe_prune(root)
         # Asked after queueing and before waiting, because it decides how
         # long this connection stays open. A channel nobody has polled is
@@ -433,10 +594,7 @@ class _Gateway:
             timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)),
             absent_grace_s=ABSENT_GRACE_S if listening else NO_LISTENER_GRACE_S,
         )
-        turn = _Turn(job, wire, policy)
-        if job.rendered.stream:
-            return await self._streamed(request, turn)
-        return await self._plain(request, turn)
+        return await self._answer(request, _Turn(job, wire, policy))
 
     async def _guarded(self, request: web.Request, wire: Any) -> web.StreamResponse:
         refused = self._denied(request)
@@ -446,15 +604,26 @@ class _Gateway:
             return await self._serve(request, wire)
         except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001 -- the caller must get an OpenAI-shaped 500
             self.ctx.record_request(is_error=True, count_request=False)
-            return self._error(_Failure(500, f"{type(exc).__name__}: {exc}", "server_error", "bridge_error", {}))
+            return self._error(_bridge_failure(exc))
 
     async def handle_v1_openai_models(self, request: web.Request) -> web.Response:
-        """GET /openai/v1/models -- one entry per relay channel."""
+        """GET /openai/v1/models -- one entry per relay channel, and the default one.
+
+        ``agent`` is always in the list, whether or not anything was sent to
+        it yet: it is where a request without a usable ``model`` is queued,
+        so it is a name that works. Listing it only when the list would
+        otherwise be empty made the answer depend on what other programs had
+        done (#856).
+        """
         refused = self._denied(request)
         if refused is not None:
             return refused
-        names = await self._run(lambda: channels.list_channels(self.ctx.relay_root()))
-        return self.ctx.cors_json_response(fmt.models_list(names or ["agent"]))
+        try:
+            names = await self._run(lambda: channels.list_channels(self.ctx.relay_root()))
+        except OSError as exc:
+            self.ctx.record_request(is_error=True, count_request=False)
+            return self._error(_bridge_failure(exc))
+        return self.ctx.cors_json_response(fmt.models_list(sorted({*names, channels.DEFAULT_CHANNEL})))
 
     async def handle_v1_openai_chat_completions(self, request: web.Request) -> web.StreamResponse:
         """POST /openai/v1/chat/completions -- answered by the live agent."""
@@ -464,7 +633,8 @@ class _Gateway:
         """POST /openai/v1/responses -- answered by the live agent."""
         return await self._guarded(request, _ResponsesWire)
 
-    async def handle_v1_openai_embeddings(self, request: web.Request) -> web.Response:
+    # No await in the body, and still a coroutine: aiohttp takes no other kind of handler.
+    async def handle_v1_openai_embeddings(self, request: web.Request) -> web.Response:  # NOSONAR
         """POST /openai/v1/embeddings -- refused: an agent is not a vector model."""
         refused = self._denied(request)
         if refused is not None:

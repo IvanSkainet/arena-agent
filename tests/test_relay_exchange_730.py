@@ -203,7 +203,7 @@ def test_caller_hanging_up_stops_the_wait_and_withdraws(tmp_path):
     store.record_agent_poll(tmp_path)
     clk = _Clock()
 
-    async def gone():
+    def gone():
         return clk.now >= 1.0
 
     out = _run_wait(
@@ -289,3 +289,183 @@ def test_prune_boundary_and_missing_dir(tmp_path):
 def test_attachment_dir_rejects_a_traversal_token(tmp_path):
     with pytest.raises(ValueError, match="12 lowercase hexadecimal"):
         exchange.new_attachment_dir(tmp_path, "../escape")
+
+
+# --- #856: the withdrawal and the claim are decided by one lock -----------------
+
+
+def _queued_file(root, message_id):
+    (path,) = (root / "inbox").glob(f"*-{message_id}.json")
+    return path
+
+
+def test_a_withdrawn_message_can_never_be_claimed(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    name = _queued_file(tmp_path, msg.id).name
+    assert exchange.withdraw(tmp_path, msg.id) is True
+    assert store.claim_lock_path(tmp_path, name).exists(), "the lock is the tombstone"
+    assert store.claim_next(tmp_path) is None
+    assert exchange.withdraw(tmp_path, msg.id) is False, "there is nothing left to take back"
+
+
+def test_a_message_whose_claim_has_begun_is_not_withdrawn(tmp_path):
+    """`claim_next` holds its lock and reads the message before it moves the file.
+
+    Deleting the inbox file in that window used to succeed and return True,
+    and the agent got the message anyway: the caller was told nobody was
+    there, retried, and the agent answered both copies.
+    """
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    assert store.take_lock(store.claim_lock_path(tmp_path, path.name)), "the agent's claim is under way"
+    assert exchange.withdraw(tmp_path, msg.id) is False
+    assert path.exists(), "the file is the claimer's to move"
+
+
+def test_withdraw_and_claim_race_has_exactly_one_winner(tmp_path):
+    """Sixteen rounds, two threads each: the message is withdrawn or delivered, never both, never neither."""
+    import threading
+
+    for _ in range(16):
+        msg = store.send_message(tmp_path, "q")
+        got = {}
+        start = threading.Barrier(2)
+
+        def claim(got=got, start=start):
+            start.wait()
+            got["claimed"] = store.claim_next(tmp_path)
+
+        def take_back(got=got, start=start, message_id=msg.id):
+            start.wait()
+            got["withdrawn"] = exchange.withdraw(tmp_path, message_id)
+
+        threads = [threading.Thread(target=claim), threading.Thread(target=take_back)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert (got["claimed"] is not None) != got["withdrawn"], got
+        assert store.inbox_depth(tmp_path) == 0
+
+
+def test_withdraw_retries_a_delete_the_filesystem_refuses_for_a_moment(tmp_path, monkeypatch):
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    real_unlink = type(path).unlink
+    calls = []
+
+    def flaky(self, *args, **kwargs):
+        calls.append(self.name)
+        if len(calls) < 3:
+            raise PermissionError(32, "the file is open in another process")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "unlink", flaky)
+    monkeypatch.setattr(exchange.time, "sleep", lambda seconds: None)
+    assert exchange.withdraw(tmp_path, msg.id) is True
+    assert len(calls) == 3
+    assert not path.exists()
+
+
+def test_a_file_that_cannot_be_deleted_is_still_out_of_reach_of_an_agent(tmp_path, monkeypatch):
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    naps = []
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError(32, "the file is open in another process")
+
+    monkeypatch.setattr(type(path), "unlink", refuse)
+    monkeypatch.setattr(exchange.time, "sleep", naps.append)
+    assert exchange.withdraw(tmp_path, msg.id) is True
+    assert naps == [exchange.WITHDRAW_RETRY_S] * (exchange.WITHDRAW_TRIES - 1), "no sleep after the last try"
+    monkeypatch.undo()
+    assert path.exists()
+    assert store.claim_next(tmp_path) is None, "the lock, not the delete, is what keeps it from an agent"
+
+
+def test_an_agent_that_claims_between_the_check_and_the_withdrawal_is_waited_for(tmp_path, monkeypatch):
+    """The grace check says nobody is there; the agent polls and claims before the withdrawal.
+
+    That used to end in NO_AGENT (a 503 with Retry-After) for a message an
+    agent was already answering.
+    """
+    msg = store.send_message(tmp_path, "q")
+    clk = _Clock()
+    real_present = exchange.agent_present
+    state = {"claimed": False}
+
+    def present_then_claim(root, message_id):
+        seen = real_present(root, message_id)
+        if not seen and not state["claimed"]:
+            state["claimed"] = True
+            store.record_agent_poll(root)
+            assert store.claim_next(root).id == message_id
+        return seen
+
+    def answer(now):
+        if state["claimed"] and now >= 4.0 and not state.get("answered"):
+            state["answered"] = True
+            store.post_reply(tmp_path, msg.id, "made it")
+
+    monkeypatch.setattr(exchange, "agent_present", present_then_claim)
+    clk.on_sleep.append(answer)
+    out = _wait(tmp_path, msg.id, clk)
+    assert state["claimed"] is True
+    assert out.status == exchange.REPLIED
+    assert out.reply.body == "made it"
+
+
+def test_a_message_claimed_at_the_deadline_is_a_timeout_not_an_absence(tmp_path, monkeypatch):
+    """At the deadline with no listener: if the withdrawal loses to a claim, an agent has the message."""
+    msg = store.send_message(tmp_path, "q")
+    clk = _Clock()
+    real_listener = exchange.has_listener
+
+    def no_listener_then_claim(root):
+        heard = real_listener(root)
+        if clk.now >= 1.0 and store.inbox_depth(root):
+            assert store.claim_next(root).id == msg.id
+        return heard
+
+    monkeypatch.setattr(exchange, "has_listener", no_listener_then_claim)
+    out = _wait(tmp_path, msg.id, clk, policy=exchange.WaitPolicy(timeout_s=1.0, absent_grace_s=20.0, interval_s=0.5))
+    assert out.status == exchange.TIMEOUT
+    assert out.waited_s == pytest.approx(1.0)
+
+
+# --- #856: one reply is taken, the rest stay ----------------------------------
+
+
+def test_a_second_reply_to_the_same_request_is_not_consumed_with_the_first(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    store.claim_next(tmp_path)
+    store.post_reply(tmp_path, msg.id, "first")
+    store.post_reply(tmp_path, msg.id, "second")
+    out = _wait(tmp_path, msg.id, _Clock())
+    assert out.status == exchange.REPLIED
+    assert out.reply.body == "first"
+    left = store.read_replies(tmp_path, in_reply_to=msg.id, consume=False)
+    assert [reply.body for reply in left] == ["second"], "the surplus reply is still on disk to be read"
+
+
+def test_read_replies_limit_stops_consuming(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    other = store.send_message(tmp_path, "q2")
+    for body in ("a", "b", "c"):
+        store.post_reply(tmp_path, msg.id, body)
+    store.post_reply(tmp_path, other.id, "x")
+    assert [r.body for r in store.read_replies(tmp_path, in_reply_to=msg.id, limit=2)] == ["a", "b"]
+    assert [r.body for r in store.read_replies(tmp_path, consume=False)] == ["c", "x"]
+    assert [r.body for r in store.read_replies(tmp_path, limit=0)] == ["c", "x"], "0 means all"
+    assert store.read_replies(tmp_path, limit=1) == []
+
+
+def test_wait_for_reply_takes_one_reply_and_leaves_the_next(tmp_path):
+    """The operator's long-poll had the same defect: `found[0]` of everything consumed."""
+    msg = store.send_message(tmp_path, "q")
+    store.post_reply(tmp_path, msg.id, "first")
+    store.post_reply(tmp_path, msg.id, "second")
+    assert store.wait_for_reply(tmp_path, msg.id, timeout=0).body == "first"
+    assert store.wait_for_reply(tmp_path, msg.id, timeout=0).body == "second"
+    assert store.wait_for_reply(tmp_path, msg.id, timeout=0) is None

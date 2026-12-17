@@ -40,6 +40,8 @@ TIMEOUT = "timeout"
 DISCONNECTED = "disconnected"
 
 POLL_INTERVAL_S = 0.25
+WITHDRAW_TRIES = 3
+WITHDRAW_RETRY_S = 0.02
 ATTACHMENTS_DIR = "requests"
 ATTACHMENT_MAX_AGE_S = 86400.0
 
@@ -69,7 +71,7 @@ class WaitPolicy:
 
 
 def _queued_path(root: Path, message_id: str) -> Path | None:
-    inbox, _claimed, _replies = store.mailbox_dirs(root)
+    inbox = store.mailbox_paths(root)[0]
     wanted = store.validate_message_id(message_id)
     matches = sorted(inbox.glob(f"*-{glob.escape(wanted)}.json"))
     return matches[0] if matches else None
@@ -80,20 +82,47 @@ def is_queued(root: Path, message_id: str) -> bool:
     return _queued_path(root, message_id) is not None
 
 
-def withdraw(root: Path, message_id: str) -> bool:
-    """Remove a message nobody claimed. False when it is already taken.
+def _remove_queued(path: Path) -> None:
+    """Delete a queued file whose claim lock is ours.
 
-    Losing the race with a claim is fine and expected: ``claim_next``
-    renames the file, the unlink here then fails, and the agent simply
-    answers a caller that has left. That reply is pruned like any other.
+    Windows refuses to delete a file another handle has open, and a status
+    call reads every inbox file for a moment. Three short tries cover that;
+    a file that still cannot be deleted stays where it is, unclaimable,
+    because the lock is never released.
+    """
+    for attempt in range(WITHDRAW_TRIES):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except OSError:
+            if attempt + 1 < WITHDRAW_TRIES:
+                time.sleep(WITHDRAW_RETRY_S)
+
+
+def withdraw(root: Path, message_id: str) -> bool:
+    """Take back a message nobody claimed. False when an agent has it.
+
+    The decision is the claim lock ``store.claim_next`` takes, not the
+    removal of the file: whoever creates ``claimed/<name>.lock`` owns the
+    message, and only one caller can create it. Deleting the inbox file
+    and looking at whether that worked is not the same thing --
+    ``claim_next`` holds its lock and reads the message before it moves the
+    file, so a delete in that window succeeds and the agent still gets the
+    message. Then the caller is told "nobody is there", retries, and the
+    agent answers both copies (#856).
+
+    True therefore means: no agent has this message and none ever will.
+    The lock stays behind as a tombstone and is cleared by ``store.prune``
+    like every other entry of ``claimed/``.
     """
     path = _queued_path(root, message_id)
     if path is None:
         return False
-    try:
-        path.unlink()
-    except OSError:
+    lock = store.claim_lock_path(root, path.name)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    if not store.take_lock(lock):
         return False
+    _remove_queued(path)
     return True
 
 
@@ -120,16 +149,19 @@ def agent_present(root: Path, message_id: str) -> bool:
 
 
 def _take_reply(root: Path, message_id: str) -> store.RelayMessage | None:
-    found = store.read_replies(root, in_reply_to=message_id, consume=True)
+    """Consume the oldest reply to ``message_id``, and only that one.
+
+    An agent that answers the same request twice has written two replies.
+    One is delivered; the other stays in ``replies/``, where
+    ``GET /v1/relay/replies`` shows it, rather than being consumed and
+    dropped because the caller wanted a single answer (#856).
+    """
+    found = store.read_replies(root, in_reply_to=message_id, consume=True, limit=1)
     return found[0] if found else None
 
 
-async def _never_gone() -> bool:
+def _never_gone() -> bool:
     return False
-
-
-async def _no_tick() -> None:
-    return None
 
 
 @dataclass(frozen=True)
@@ -137,21 +169,24 @@ class Hooks:
     """Caller-supplied behaviour for the wait loop.
 
     ``run`` executes a blocking callable off the loop. ``is_gone`` reports
-    that the caller hung up. ``tick`` runs once per loop turn and is where
-    a streaming surface sends its keepalive.
+    that the caller hung up; it is an ordinary function, because the answer
+    is a fact the caller already holds (the state of its connection) and
+    not something to wait for. ``tick`` runs once per loop turn and is where
+    a streaming surface sends its keepalive; None when there is nothing to
+    send.
     """
 
     run: Callable[[Callable[[], Any]], Awaitable[Any]]
-    is_gone: Callable[[], Awaitable[bool]] = _never_gone
-    tick: Callable[[], Awaitable[None]] = _no_tick
+    is_gone: Callable[[], bool] = _never_gone
+    tick: Callable[[], Awaitable[None]] | None = None
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
 
-async def _give_up(hooks: Hooks, root: Path, message_id: str, outcome: Outcome) -> Outcome:
-    """Withdraw the question from the mailbox, then report ``outcome``."""
+async def _left(hooks: Hooks, root: Path, message_id: str, waited: float) -> Outcome:
+    """The caller hung up: take the question back if nobody has it yet."""
     await hooks.run(lambda: withdraw(root, message_id))
-    return outcome
+    return Outcome(status=DISCONNECTED, waited_s=waited)
 
 
 async def _at_deadline(hooks: Hooks, root: Path, message_id: str, waited: float) -> Outcome:
@@ -169,9 +204,26 @@ async def _at_deadline(hooks: Hooks, root: Path, message_id: str, waited: float)
     # existed when nothing is polling. A short `X-Relay-Timeout` used
     # to reach this branch before the grace check ever ran (#856,
     # found by the fuzz gate).
-    if not await hooks.run(lambda: agent_present(root, message_id)):
-        return await _give_up(hooks, root, message_id, Outcome(status=NO_AGENT, waited_s=waited))
-    return await _give_up(hooks, root, message_id, Outcome(status=TIMEOUT, waited_s=waited))
+    listening = await hooks.run(lambda: has_listener(root))
+    # "Nobody is there" is only said about a message this call took back
+    # itself. One that could not be withdrawn is in an agent's hands, and
+    # the honest word for that is "timeout".
+    withdrawn = await hooks.run(lambda: withdraw(root, message_id))
+    status = NO_AGENT if withdrawn and not listening else TIMEOUT
+    return Outcome(status=status, waited_s=waited)
+
+
+async def _abandoned(hooks: Hooks, root: Path, message_id: str) -> bool:
+    """After the grace: True when the message was unclaimed, nobody polls, and it is now withdrawn.
+
+    False keeps the caller waiting. That covers the race the check alone
+    cannot see: an agent that polls and claims between "nobody is there"
+    and the withdrawal makes the withdrawal fail, and its answer is on the
+    way.
+    """
+    if await hooks.run(lambda: agent_present(root, message_id)):
+        return False
+    return await hooks.run(lambda: withdraw(root, message_id))
 
 
 async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Hooks) -> Outcome:
@@ -187,14 +239,20 @@ async def await_reply(root: Path, message_id: str, policy: WaitPolicy, hooks: Ho
         waited = hooks.clock() - started
         if reply is not None:
             return Outcome(status=REPLIED, reply=reply, waited_s=waited)
-        if await hooks.is_gone():
-            return await _give_up(hooks, root, message_id, Outcome(status=DISCONNECTED, waited_s=waited))
+        if hooks.is_gone():
+            return await _left(hooks, root, message_id, waited)
         if waited >= policy.timeout_s:
             return await _at_deadline(hooks, root, message_id, waited)
-        if waited >= policy.absent_grace_s and not await hooks.run(lambda: agent_present(root, message_id)):
-            return await _give_up(hooks, root, message_id, Outcome(status=NO_AGENT, waited_s=waited))
-        await hooks.tick()
+        if waited >= policy.absent_grace_s and await _abandoned(hooks, root, message_id):
+            return Outcome(status=NO_AGENT, waited_s=waited)
+        if hooks.tick is not None:
+            await hooks.tick()
         await hooks.sleep(policy.interval_s)
+
+
+def attachment_dir(root: Path, token: str) -> Path:
+    """Where the files of one request go. Creates nothing."""
+    return root / ATTACHMENTS_DIR / store.validate_message_id(token)
 
 
 def new_attachment_dir(root: Path, token: str) -> Path:
@@ -207,11 +265,24 @@ def new_attachment_dir(root: Path, token: str) -> Path:
     ``mkdir`` applies the process umask to new parents and to a directory
     that already existed.
     """
-    folder = root / ATTACHMENTS_DIR / store.validate_message_id(token)
+    folder = attachment_dir(root, token)
     folder.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):  # a filesystem that has no mode to give
         folder.chmod(0o700)
     return folder
+
+
+def discard_attachment_dir(root: Path, token: str) -> None:
+    """Remove the files of a request that was refused, and ``requests/`` if that leaves it empty.
+
+    A refusal that has already written an image (the second image was bad,
+    the prompt came out too large) must not leave the first one on disk for
+    a day (#856). ``rmdir`` only removes an empty directory, so another
+    request's folder keeps ``requests/`` where it is.
+    """
+    shutil.rmtree(attachment_dir(root, token), ignore_errors=True)
+    with contextlib.suppress(OSError):
+        (root / ATTACHMENTS_DIR).rmdir()
 
 
 def prune_attachments(

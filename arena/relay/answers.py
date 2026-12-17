@@ -47,11 +47,24 @@ class Answer:
 
 
 def normalize_format(value: Any) -> str:
-    """Return ``text`` or ``json``; raise ``ValueError`` for anything else."""
-    name = str(value or FORMAT_TEXT).strip().lower()
+    """Return ``text`` or ``json``; raise ``ValueError`` for anything else.
+
+    An absent value and the empty string mean ``text``. Nothing else is
+    read as a default: ``format: 0`` or ``format: false`` is a reply whose
+    author meant something, and answering ``ok`` after quietly choosing
+    ``text`` for it hides the mistake from the one who can fix it (#856).
+    """
+    name = _format_name(value)
     if name not in FORMATS:
         raise ValueError(f"format must be one of {', '.join(FORMATS)}")
     return name
+
+
+def _format_name(value: Any) -> str:
+    """The format a reply names, lower-cased; ``text`` when it names none, empty when it is not a name."""
+    if value is None or value == "":
+        return FORMAT_TEXT
+    return value.strip().lower() if isinstance(value, str) else ""
 
 
 def _has_payload(answer: Answer) -> bool:

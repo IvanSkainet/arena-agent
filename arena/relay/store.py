@@ -40,11 +40,16 @@ from arena.relay.ordering import ordering_prefix as _ordering_prefix, sorted_mai
 # file transfer -- there is /v1/fs for that. An unbounded field here would
 # let one message fill the operator's disk.
 MAX_BODY_BYTES = 64 * 1024
+# The most a question may grant its own answer (`meta.reply_max_bytes`). The
+# field is caller-supplied text like the rest of `meta`, so it is capped here
+# and not trusted for more.
+MAX_GRANTED_REPLY_BYTES = 1024 * 1024
 
 POLL_INTERVAL_S = 0.2
 POLL_FRESH_S = 60.0
 MESSAGE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 LOGGER = logging.getLogger(__name__)
+
 
 def validate_message_id(value: Any) -> str:
     """Return the stripped message id, or raise ValueError if it is not one."""
@@ -129,6 +134,39 @@ def mailbox_dirs(root: Path) -> tuple[Path, Path, Path]:
     for d in (inbox, claimed, replies):
         d.mkdir(parents=True, exist_ok=True)
     return inbox, claimed, replies
+
+
+def mailbox_paths(root: Path) -> tuple[Path, Path, Path]:
+    """The inbox, claimed and replies directories of a mailbox, without creating them.
+
+    For callers that only look. A status probe for a channel nobody has
+    used must not leave an empty mailbox behind: every directory under
+    ``channels/`` is a channel, and ``GET /openai/v1/models`` lists them
+    (#856). ``glob`` over a directory that does not exist finds nothing,
+    which is the right answer for a mailbox that does not exist.
+    """
+    return root / "inbox", root / "claimed", root / "replies"
+
+
+def take_lock(lock: Path) -> bool:
+    """Create ``lock`` if it does not exist; True only for the caller that created it.
+
+    ``os.open`` with ``O_CREAT | O_EXCL`` fails when the file exists on every
+    platform, which is the one guarantee the claim paths rest on (see
+    ``claim_next``). A lock that cannot be created for any other reason is
+    not ours either.
+    """
+    try:
+        handle = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        return False
+    os.close(handle)
+    return True
+
+
+def claim_lock_path(root: Path, file_name: str) -> Path:
+    """Where the claim lock of the inbox file ``file_name`` lives."""
+    return root / "claimed" / (file_name + ".lock")
 
 
 def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
@@ -245,14 +283,14 @@ def send_message(root: Path, body: str, envelope: Envelope = Envelope()) -> Rela
 
 
 def inbox_depth(root: Path) -> int:
-    """Return how many messages wait in the inbox."""
-    inbox = mailbox_dirs(root)[0]
+    """Return how many messages wait in the inbox. Creates nothing."""
+    inbox = mailbox_paths(root)[0]
     return len(list(inbox.glob("*.json")))
 
 
 def list_messages(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
     """Return up to ``limit`` messages per mailbox state, as dicts."""
-    inbox, claimed, replies = mailbox_dirs(root)
+    inbox, claimed, replies = mailbox_paths(root)
     out: list[dict[str, Any]] = []
     for state, folder in (("inbox", inbox), ("claimed", claimed), ("replies", replies)):
         for path in sorted(folder.glob("*.json"))[:limit]:
@@ -287,15 +325,10 @@ def claim_next(root: Path) -> RelayMessage | None:
     """
     inbox, claimed, _replies = mailbox_dirs(root)
     for path in _sorted_mailbox(inbox):
-        lock = claimed / (path.name + ".lock")
-        try:
-            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            # Another claimer owns this one.
+        if not take_lock(claim_lock_path(root, path.name)):
+            # Another claimer owns this one, or the caller that queued it
+            # took it back (`exchange.withdraw` takes the same lock).
             continue
-        except OSError:
-            continue
-        os.close(fd)
 
         target = claimed / path.name
         try:
@@ -372,10 +405,31 @@ def _checked_reply_target(in_reply_to: str, body: str) -> str:
     target_id = validate_message_id(in_reply_to)
     if not isinstance(body, str) or not body.strip():
         raise ValueError("reply body is required")
-    size = len(body.encode("utf-8"))
-    if size > MAX_BODY_BYTES:
-        raise ValueError(f"reply is {size} bytes; cap is {MAX_BODY_BYTES}")
     return target_id
+
+
+def _granted_reply_bytes(root: Path, target_id: str) -> int:
+    """The reply size the question itself asked for, or 0 when it asked for none.
+
+    A sender that was allowed a prompt larger than ``MAX_BODY_BYTES`` (the
+    OpenAI gateway takes 1 MiB) says so in the question's ``meta`` as
+    ``reply_max_bytes``. Without it a prompt that needs a long answer is
+    accepted, the answer is refused at 64 KiB, and the program that asked
+    waits for a reply the relay will never take (#856).
+    """
+    # Lazy import avoids a store<->lifecycle import cycle at module load.
+    from arena.relay.lifecycle import claimed_meta
+
+    granted = claimed_meta(root, target_id).get("reply_max_bytes")
+    if not isinstance(granted, int):
+        return 0
+    return min(granted, MAX_GRANTED_REPLY_BYTES)
+
+
+def _check_reply_size(body: str, cap: int) -> None:
+    size = len(body.encode("utf-8"))
+    if size > cap:
+        raise ValueError(f"reply is {size} bytes; cap is {cap}")
 
 
 def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Envelope(sender="agent")) -> RelayMessage:
@@ -383,10 +437,15 @@ def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Env
 
     ``envelope.meta`` carries optional reply attributes (for example ``format``);
     ``in_reply_to`` always wins over a caller-supplied key of that name.
+
+    The size cap is ``envelope.max_bytes`` (``MAX_BODY_BYTES`` unless the
+    caller says otherwise), or what the question granted in its own
+    ``meta.reply_max_bytes`` when that is larger; see ``_granted_reply_bytes``.
     """
     sender = envelope.sender or "agent"
     meta = envelope.meta
     target_id = _checked_reply_target(in_reply_to, body)
+    _check_reply_size(body, max(envelope.max_bytes, _granted_reply_bytes(root, target_id)))
     replies = mailbox_dirs(root)[2]
     # read_replies sorts these names too, so replies need the same ordering
     # guarantee as inbox messages -- two answers in one tick must not swap.
@@ -423,8 +482,13 @@ def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Env
 
 
 def read_replies(root: Path, *, in_reply_to: str = "",
-                 consume: bool = True) -> list[RelayMessage]:
+                 consume: bool = True, limit: int = 0) -> list[RelayMessage]:
     """Collect replies, optionally filtered to one conversation.
+
+    ``limit`` stops after that many (0: all of them). A caller that hands
+    one reply on must ask for one: every reply this returns with
+    ``consume=True`` is gone from disk, so taking all of them and using the
+    first threw the rest away without a trace (#856).
 
     v4.166.2 (bug #73): the consuming path had exactly the defect
     `claim_next` was hardened against in v4.166.0, and it survived
@@ -465,9 +529,13 @@ def read_replies(root: Path, *, in_reply_to: str = "",
     `consume=False` (used by `/v1/relay/status` for a depth count) takes
     no locks and deletes nothing, so counting can never eat a reply.
     """
-    _inbox, _claimed, replies = mailbox_dirs(root)
+    # Nothing is created for a look; `claimed/` is made only when there is
+    # a reply to put a tombstone for.
+    _inbox, _claimed, replies = mailbox_paths(root)
     found: list[RelayMessage] = []
     for path in _sorted_mailbox(replies):
+        if 0 < limit <= len(found):
+            break
         if path.name.endswith(".taken"):
             continue
         try:
@@ -489,16 +557,10 @@ def read_replies(root: Path, *, in_reply_to: str = "",
         if consume:
             # The tombstone lives in claimed/, not next to the reply, so
             # it survives the reply's removal and cannot be recycled.
-            lock = _claimed / (path.name + ".reply.lock")
-            try:
-                handle = os.open(
-                    str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            except FileExistsError:
+            _claimed.mkdir(parents=True, exist_ok=True)
+            if not take_lock(_claimed / (path.name + ".reply.lock")):
                 # Another reader already claimed this reply.
                 continue
-            except OSError:
-                continue
-            os.close(handle)
             # The bytes are in hand and the tombstone is ours, so the reply
             # is delivered exactly once even if the removal below fails.
             with contextlib.suppress(OSError):
@@ -526,8 +588,10 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
     the newest `keep_recent`. The count floor means a burst of traffic
     cannot age everything out at once and leave nothing to inspect after
     an incident.
+
+    Creates nothing: a mailbox with no ``claimed/`` has nothing to prune.
     """
-    _inbox, claimed, _replies = mailbox_dirs(root)
+    claimed = mailbox_paths(root)[1]
     entries = sorted(claimed.glob("*"), key=lambda p: p.name)
     cutoff = time.time() - max(0.0, older_than_seconds)
     protected = {p.name for p in entries[-keep_recent:]} if keep_recent > 0 else set()
@@ -570,7 +634,7 @@ def wait_for_reply(
     now, sleep = clock.now, clock.sleep
     deadline = now() + max(0.0, timeout)
     while True:
-        found = read_replies(root, in_reply_to=in_reply_to, consume=True)
+        found = read_replies(root, in_reply_to=in_reply_to, consume=True, limit=1)
         if found:
             return found[0]
         if now() >= deadline:
