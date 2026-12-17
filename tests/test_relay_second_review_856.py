@@ -344,6 +344,29 @@ def test_prune_removes_a_delivered_reply_together_with_its_tombstone(tmp_path, m
     assert store.read_replies(tmp_path, in_reply_to=msg.id) == [], "the answer is not delivered a second time"
 
 
+def test_a_reader_that_loaded_a_reply_before_prune_removed_it_does_not_deliver_it(tmp_path, monkeypatch):
+    """The reply is read, then its tombstone is taken; `prune` can clear both between those two steps."""
+    msg, reply, tombstone = _consumed_reply_whose_file_stayed(tmp_path, monkeypatch)
+    _aged(tmp_path)
+    real_take_lock = store.take_lock
+
+    def prune_then_take(lock):
+        # The reader has the bytes in hand here. A gateway request on the same channel sweeps now.
+        store.prune(tmp_path, older_than_seconds=60, keep_recent=0)
+        assert not reply.exists() and not tombstone.exists()
+        return real_take_lock(lock)
+
+    monkeypatch.setattr(store, "take_lock", prune_then_take)
+    assert store.read_replies(tmp_path, in_reply_to=msg.id) == [], "the answer was delivered a week ago"
+
+
+def test_a_reply_whose_file_cannot_be_deleted_is_still_delivered_once(tmp_path, monkeypatch):
+    """The check above looks at the file before the delete is tried, so a failing delete changes nothing."""
+    msg, reply, _tombstone = _consumed_reply_whose_file_stayed(tmp_path, monkeypatch)
+    assert reply.exists()
+    assert store.read_replies(tmp_path, in_reply_to=msg.id) == []
+
+
 def test_prune_keeps_the_tombstone_of_a_reply_it_cannot_remove(tmp_path, monkeypatch):
     msg, reply, tombstone = _consumed_reply_whose_file_stayed(tmp_path, monkeypatch)
     _aged(tmp_path)

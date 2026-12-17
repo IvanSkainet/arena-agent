@@ -695,6 +695,14 @@ def _take_reply(claimed: Path, path: Path) -> bool:
     claimed.mkdir(parents=True, exist_ok=True)
     if not take_lock(claimed / (path.name + REPLY_LOCK_SUFFIX)):
         return False
+    if not os.path.lexists(path):
+        # The bytes in hand were read before the tombstone was ours, and the
+        # file went away in between. Only something that had the reply first
+        # removes it: a reader that delivered it, or `prune` clearing a
+        # delivered reply together with its old tombstone - and then the name
+        # was free for the lock above. Delivering now would be the second
+        # time (#856).
+        return False
     # The bytes are in hand and the tombstone is ours, so the reply is
     # delivered exactly once even if the removal below fails.
     with contextlib.suppress(OSError):
