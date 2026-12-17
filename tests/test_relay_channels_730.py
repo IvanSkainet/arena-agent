@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from pathlib import Path
 
 import pytest
 
@@ -176,6 +178,14 @@ def test_the_documented_folding_example_is_what_the_code_returns():
     """docs/RELAY.md and CHANGELOG.md quote this value; a made-up digest selects another mailbox (#856)."""
     assert channels.slug_channel("gateway/Andy.v2") == "andy-v2-26d9513a"
     assert channels.slug_channel("andy-v2-26d9513a") == "andy-v2-26d9513a"
+
+
+@pytest.mark.parametrize("document", ["docs/RELAY.md", "CHANGELOG.md", "arena/relay/channels.py"])
+def test_every_place_that_quotes_the_folding_example_quotes_the_real_digest(document):
+    """The test above pins the code; this one reads the three texts that repeat the value."""
+    text = (Path(__file__).resolve().parents[1] / document).read_text(encoding="utf-8")
+    quoted = set(re.findall(r"andy-v2-[0-9a-f]{8}", text))
+    assert quoted == {channels.slug_channel("gateway/Andy.v2")}
 
 
 def _symlink_or_skip(link, target):

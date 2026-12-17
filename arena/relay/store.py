@@ -518,8 +518,10 @@ def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Env
     # Arena session never resumes completed work after the operator has already
     # consumed the reply. Legacy/orphan replies remain supported.
     try:
-        # Lazy import avoids a store<->lifecycle import cycle at module load.
-        from arena.relay.lifecycle import mark_replied
+        # lifecycle is built on this module, so the import back happens here,
+        # when a reply is posted, and not at module load. Pylint is told that
+        # this one edge of the cycle is deliberate.
+        from arena.relay.lifecycle import mark_replied  # pylint: disable=cyclic-import,import-outside-toplevel
 
         mark_replied(
             root,
@@ -585,42 +587,54 @@ def read_replies(
     """
     # Nothing is created for a look; `claimed/` is made only when there is
     # a reply to put a tombstone for.
-    _inbox, _claimed, replies = mailbox_paths(root)
+    _inbox, claimed, replies = mailbox_paths(root)
     found: list[RelayMessage] = []
     for path in _sorted_mailbox(replies):
         if 0 < limit <= len(found):
             break
-        if path.name.endswith(".taken"):
+        msg = _stored_reply(path, in_reply_to)
+        if msg is None:
             continue
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        raw_meta = raw.get("meta") if isinstance(raw, dict) else None
-        reply_target = (
-            raw_meta.get("in_reply_to") if isinstance(raw_meta, dict) else ""
-        )
-        if in_reply_to and reply_target != in_reply_to:
-            continue
-        try:
-            msg = RelayMessage.from_dict(raw)
-        except (TypeError, ValueError):
-            # Isolate malformed history without deleting its bytes or blocking
-            # healthy replies later in the directory.
-            continue
-        if consume:
-            # The tombstone lives in claimed/, not next to the reply, so
-            # it survives the reply's removal and cannot be recycled.
-            _claimed.mkdir(parents=True, exist_ok=True)
-            if not take_lock(_claimed / (path.name + ".reply.lock")):
-                # Another reader already claimed this reply.
-                continue
-            # The bytes are in hand and the tombstone is ours, so the reply
-            # is delivered exactly once even if the removal below fails.
-            with contextlib.suppress(OSError):
-                os.unlink(path)
-        found.append(msg)
+        ours = _take_reply(claimed, path) if consume else True
+        if ours:
+            found.append(msg)
     return found
+
+
+def _stored_reply(path: Path, in_reply_to: str) -> RelayMessage | None:
+    """The reply in one file of ``replies/``; None when it is not a reply the caller asked for."""
+    if path.name.endswith(".taken"):
+        return None
+    # A file that is not a JSON object is malformed history like any other:
+    # it is passed over, its bytes stay, and the replies after it are read.
+    # Read with no filter, such a file used to raise and block them all.
+    raw = _json_object(path)
+    if in_reply_to and _reply_target(raw) != in_reply_to:
+        return None
+    try:
+        return RelayMessage.from_dict(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _reply_target(raw: dict[str, Any]) -> Any:
+    """The ``meta.in_reply_to`` of a decoded reply file; empty when it has none."""
+    meta = raw.get("meta")
+    return meta.get("in_reply_to") if isinstance(meta, dict) else ""
+
+
+def _take_reply(claimed: Path, path: Path) -> bool:
+    """Claim one reply for this reader and remove its file. False when another reader has it."""
+    # The tombstone lives in claimed/, not next to the reply, so it survives
+    # the reply's removal and cannot be recycled.
+    claimed.mkdir(parents=True, exist_ok=True)
+    if not take_lock(claimed / (path.name + ".reply.lock")):
+        return False
+    # The bytes are in hand and the tombstone is ours, so the reply is
+    # delivered exactly once even if the removal below fails.
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+    return True
 
 
 def prune(root: Path, *, older_than_seconds: float = 7 * 86400,

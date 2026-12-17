@@ -118,6 +118,23 @@ def test_a_reply_to_an_id_that_is_not_an_id_is_refused_before_anything_is_looked
     assert _tree(root) == []
 
 
+def test_a_reply_file_that_is_not_an_object_does_not_block_the_replies_after_it(root):
+    """Read without a filter, a file holding a JSON list raised AttributeError and no reply could be read."""
+    message_id = _claimed(root)
+    replies = root / "replies"
+    replies.mkdir(exist_ok=True)
+    stray = replies / "00000000000000000000-aaaaaaaaaaaa.json"
+    stray.write_text('["not", "a", "reply"]', encoding="utf-8")
+    empty = replies / "00000000000000000001-bbbbbbbbbbbb.json"
+    empty.write_text("{}", encoding="utf-8")
+    reply = store.post_reply(root, message_id, "the real one")
+
+    assert [found.id for found in store.read_replies(root, consume=False)] == [reply.id]
+    assert [found.id for found in store.read_replies(root)] == [reply.id]
+    assert stray.exists(), "malformed history is passed over, not deleted"
+    assert empty.exists()
+
+
 # --- looking creates nothing ------------------------------------------------------
 
 

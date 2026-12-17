@@ -484,6 +484,31 @@ def test_a_reply_format_that_is_not_a_name_is_a_400(tmp_path, fmt_value):
     assert replies == [], "a refused reply is not stored"
 
 
+@pytest.mark.parametrize(
+    ("arguments", "reason"),
+    [
+        ('"{\\"v\\": NaN}"', "tool call arguments are not valid JSON: NaN is not a JSON value"),
+        ('{"v": Infinity}', "a json reply must be valid JSON: Infinity is not a JSON value"),
+        ('{"v": -Infinity}', "a json reply must be valid JSON: -Infinity is not a JSON value"),
+    ],
+)
+def test_tool_arguments_with_a_non_finite_number_are_a_400_at_the_reply_route(tmp_path, arguments, reason):
+    """The agent is told while it can still fix it; nothing is stored for the caller to choke on."""
+    body = '{"tool_calls": [{"name": "f", "arguments": ' + arguments + "}]}"
+
+    async def scenario(client, _ctx):
+        sent = await (await client.post("/v1/relay/send", json={"body": "note"})).json()
+        await client.get("/v1/relay/poll", params={"wait": "0"})
+        resp = await client.post("/v1/relay/reply", json={"in_reply_to": sent["id"], "body": body, "format": "json"})
+        replies = await (await client.get("/v1/relay/replies", params={"in_reply_to": sent["id"]})).json()
+        return resp.status, await resp.json(), replies["replies"]
+
+    status, answer, replies = _run(tmp_path, scenario)
+    assert status == 400
+    assert answer["error"] == reason
+    assert replies == []
+
+
 def test_a_json_reply_nested_too_deeply_is_a_400_not_a_500(tmp_path):
     body = '{"content": "ok", "ignored": ' + "[" * 200_000 + "]" * 200_000 + "}"
 
