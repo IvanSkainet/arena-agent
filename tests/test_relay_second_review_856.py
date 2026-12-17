@@ -109,6 +109,17 @@ def test_only_image_parts_lose_their_bytes_in_the_saved_request():
     assert fmt.strip_image_data([DATA_URL]) == [DATA_URL], "a body that is not an object is returned as it came"
 
 
+@pytest.mark.parametrize("image_url", [{"detail": "low"}, {}, None, 7, "https://example.com/a.png"])
+def test_an_image_part_without_inline_bytes_is_saved_as_it_came(image_url):
+    """Nothing is added to a part either: no `url` key that the caller did not send."""
+    body = {
+        "messages": [
+            {"role": "user", "content": [{"type": "image_url", "image_url": image_url}, {"type": "input_image"}]}
+        ]
+    }
+    assert fmt.strip_image_data(body) == body
+
+
 def test_a_part_that_was_not_rendered_as_an_image_keeps_its_bytes(tmp_path):
     """The marker says "saved as a file". A part without an image type is omitted from the prompt and saves nothing."""
     untyped = {"image_url": {"url": DATA_URL}}
