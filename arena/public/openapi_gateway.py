@@ -116,6 +116,33 @@ def _rate_limited() -> dict:
     }
 
 
+_RETRY_AFTER_UNLESS_DECLINED = {
+    "Retry-After": {
+        "description": (
+            "Seconds to wait before retrying. Set when the bridge refuses the request; "
+            "absent when the agent declined it (code agent_declined), which comes with x-should-retry: false."
+        ),
+        "required": False,
+        "schema": {"type": "string"},
+    }
+}
+
+
+def _declinable(why: str) -> dict:
+    """A 429 or 503 of an exchange route: the bridge's refusal, or the agent's own.
+
+    An agent may decline a request with a status of its choice, 503 unless
+    it names another (``{"error": {"message": ..., "status": 429}}``). That
+    answer carries no ``Retry-After``: the agent said no, and waiting does
+    not change it. So on the two exchange routes the header is described
+    and not required; on the routes no agent answers it stays required (#856).
+    """
+    return {
+        **_error(f"{why}; or the agent declined the request with this status (code agent_declined)."),
+        "headers": _RETRY_AFTER_UNLESS_DECLINED,
+    }
+
+
 def _bridge_error() -> dict:
     """The 500 of a gateway route, in the gateway's envelope for the same reason as `_rate_limited`."""
     return _error(
@@ -136,12 +163,12 @@ def _exchange_responses(success: str) -> dict:
             "The request is larger than the bridge reads (code request_too_large), "
             "or its prompt is larger than the relay queues (code context_length_exceeded)"
         ),
-        "429": _rate_limited(),
+        "429": _declinable(
+            "Ten failed authentication attempts from one address in sixty seconds "
+            "(code rate_limit_exceeded, Retry-After is set)"
+        ),
         "500": _bridge_error(),
-        "503": {
-            **_error("No agent session is polling the channel (code agent_unavailable). Retry-After is set."),
-            "headers": _RETRY_AFTER,
-        },
+        "503": _declinable("No agent session is polling the channel (code agent_unavailable, Retry-After is set)"),
         "504": _error("The agent did not answer in time (code agent_timeout)"),
     }
 

@@ -130,8 +130,15 @@ def clamp_timeout(raw: Any) -> float:
 
 
 def _sse_data(payload: Any) -> bytes:
-    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-    return f"data: {text}\n\n".encode()
+    if isinstance(payload, str):
+        return f"data: {payload}\n\n".encode()
+    try:
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+    except UnicodeEncodeError:
+        # A lone surrogate: JSON may hold one (``"\ud800"`` in an accepted
+        # reply), UTF-8 may not. The answer without a stream sends it as
+        # that escape; the stream does the same and does not fail (#856).
+        return f"data: {json.dumps(payload)}\n\n".encode("ascii")
 
 
 def _sse_event(event: dict[str, Any]) -> bytes:
@@ -547,15 +554,52 @@ class _Gateway:
                 await stream.finish(turn.wire.failing(turn.job, _bridge_failure(exc)))
         return resp
 
-    async def _answer(self, request: web.Request, turn: _Turn) -> web.StreamResponse:
-        """Wait and answer; a request that ends in an exception is taken back first."""
+    async def _answer(self, request: web.Request, job: _Job, wire: Any) -> web.StreamResponse:
+        """Wait and answer; a request that ends in an exception is taken back first.
+
+        Everything after the question is queued happens in here, the sweep
+        and the look for a listener included: a handler cancelled at either
+        of those awaits used to leave its question in the inbox (#856).
+        """
         try:
-            if turn.job.rendered.stream:
+            await self._maybe_prune(job.root)
+            # Asked after queueing and before waiting, because it decides how
+            # long this connection stays open. A channel nobody has polled is
+            # not a race worth 20 seconds of silence: the caller needs the 503
+            # with Retry-After, and any client with a shorter read timeout would
+            # otherwise see a socket error instead of an answer.
+            listening = await self._run(lambda: exchange.has_listener(job.root))
+            policy = exchange.WaitPolicy(
+                timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)),
+                absent_grace_s=ABSENT_GRACE_S if listening else NO_LISTENER_GRACE_S,
+            )
+            turn = _Turn(job, wire, policy)
+            if job.rendered.stream:
                 return await self._streamed(request, turn)
             return await self._plain(request, turn)
         except BaseException:
-            self._take_back(turn.job)
+            self._take_back(job)
             raise
+
+    async def _queued(self, intake: _Intake, data: Any) -> _Job:
+        """Queue the question off the loop.
+
+        A handler that is cancelled here does not stop the worker: the
+        question can reach the inbox after the handler is gone, with nobody
+        left to take it back. So the worker is not abandoned - when it
+        finishes, what it queued is withdrawn (#856).
+        """
+        queueing = asyncio.get_running_loop().run_in_executor(self.ctx.executor, lambda: _queue(intake, data))
+        try:
+            return await asyncio.shield(queueing)
+        except asyncio.CancelledError:
+            queueing.add_done_callback(self._take_back_late)
+            raise
+
+    def _take_back_late(self, queueing: asyncio.Future) -> None:
+        if queueing.cancelled() or queueing.exception() is not None:
+            return
+        self._take_back(queueing.result())
 
     async def _serve(self, request: web.Request, wire: Any) -> web.StreamResponse:
         try:
@@ -579,23 +623,12 @@ class _Gateway:
         channel = channels.slug_channel(data.get("model"))
         root = channels.channel_root(self.ctx.relay_root(), channel)
         try:
-            job = await self._run(lambda: _queue(_Intake(root, channel, wire), data))
+            job = await self._queued(_Intake(root, channel, wire), data)
         except fmt.RequestError as exc:
             return self._error(
                 _Failure(exc.status, str(exc), "invalid_request_error", exc.code, {}, exc.received, exc.param)
             )
-        await self._maybe_prune(root)
-        # Asked after queueing and before waiting, because it decides how
-        # long this connection stays open. A channel nobody has polled is
-        # not a race worth 20 seconds of silence: the caller needs the 503
-        # with Retry-After, and any client with a shorter read timeout would
-        # otherwise see a socket error instead of an answer.
-        listening = await self._run(lambda: exchange.has_listener(root))
-        policy = exchange.WaitPolicy(
-            timeout_s=clamp_timeout(request.headers.get(TIMEOUT_HEADER)),
-            absent_grace_s=ABSENT_GRACE_S if listening else NO_LISTENER_GRACE_S,
-        )
-        return await self._answer(request, _Turn(job, wire, policy))
+        return await self._answer(request, job, wire)
 
     async def _guarded(self, request: web.Request, wire: Any) -> web.StreamResponse:
         refused = self._denied(request)

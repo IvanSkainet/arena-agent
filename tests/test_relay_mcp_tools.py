@@ -366,13 +366,15 @@ def test_mcp_and_http_resolve_the_same_directory():
     healthy -- the reason the fallback was removed.
     """
     import pathlib
-    import re
 
     repo = pathlib.Path(__file__).resolve().parents[1] / "arena" / "wiring"
     mcp = (repo / "mcp_task_runtime.py").read_text(encoding="utf-8")
     http = (repo / "tasks_skills_resources_registries.py").read_text(
         encoding="utf-8")
-    # The globals mapping is named differently on each side; the expression is the same.
-    needle = re.compile(r'\w+\["ROOT_AGENT"\] / "relay"')
-    assert needle.search(mcp), "MCP relay_root does not point at ROOT_AGENT/relay"
-    assert needle.search(http), "HTTP relay_root does not point at ROOT_AGENT/relay"
+    # Each side reads the bridge's globals under its own name. Any other
+    # mapping in that place could hold another directory, so the name is
+    # part of what is checked.
+    assert 'relay_root=lambda: g["ROOT_AGENT"] / "relay"' in mcp, "MCP relay_root is not the bridge's ROOT_AGENT/relay"
+    assert 'relay_root=lambda: module_globals["ROOT_AGENT"] / "relay"' in http, (
+        "HTTP relay_root is not the bridge's ROOT_AGENT/relay"
+    )

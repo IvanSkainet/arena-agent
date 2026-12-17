@@ -47,6 +47,7 @@ MAX_GRANTED_REPLY_BYTES = 1024 * 1024
 # A claim lock is `<inbox file name>.lock` in `claimed/`. It is empty unless
 # its message was withdrawn by its sender (`take_withdrawal_lock`).
 LOCK_SUFFIX = ".lock"
+REPLY_LOCK_SUFFIX = ".reply.lock"
 WITHDRAWN_MARK = b"withdrawn\n"
 # `prune` removes nothing younger than this, whatever it is asked for. An
 # entry that young may be the lock of a claim or of a withdrawal that is
@@ -217,9 +218,18 @@ def _still_linked(handle: int) -> bool:
         return True
 
 
-def _prune_entry(inbox: Path, path: Path) -> None:
-    """Delete one entry of ``claimed/``; a marked lock takes its inbox file with it."""
-    if _is_withdrawal_lock(path):
+def _prune_entry(inbox: Path, replies: Path, path: Path) -> None:
+    """Delete one entry of ``claimed/``, and first the file it keeps from being delivered.
+
+    A marked lock takes its inbox file with it. The tombstone of a consumed
+    reply takes the reply file with it: when that file outlived its delivery
+    (the delete failed), the tombstone is all that keeps the next reader from
+    being given the same answer. If the file cannot be removed now either,
+    the error leaves this function before the tombstone is touched (#856).
+    """
+    if path.name.endswith(REPLY_LOCK_SUFFIX):
+        (replies / path.name.removesuffix(REPLY_LOCK_SUFFIX)).unlink(missing_ok=True)
+    elif _is_withdrawal_lock(path):
         (inbox / path.name.removesuffix(LOCK_SUFFIX)).unlink(missing_ok=True)
     path.unlink()
 
@@ -348,10 +358,29 @@ def send_message(root: Path, body: str, envelope: Envelope = Envelope()) -> Rela
     return msg
 
 
+def queued_files(root: Path) -> list[Path]:
+    """The inbox files an agent can still be given, oldest first. Creates nothing.
+
+    A message its sender took back, whose file could not be deleted, stays
+    in ``inbox/`` behind its marked lock until ``prune`` removes both.
+    ``claim_next`` never delivers it, so it is not counted or listed as
+    waiting either (#856). A lock without the mark is a claim in progress:
+    that message is still on its way to an agent and is counted.
+    """
+    inbox = mailbox_paths(root)[0]
+    return [path for path in sorted(inbox.glob("*.json")) if not _withdrawn(root, path.name)]
+
+
+def _withdrawn(root: Path, file_name: str) -> bool:
+    try:
+        return claim_lock_path(root, file_name).read_bytes() == WITHDRAWN_MARK
+    except OSError:
+        return False
+
+
 def inbox_depth(root: Path) -> int:
     """Return how many messages wait in the inbox. Creates nothing."""
-    inbox = mailbox_paths(root)[0]
-    return len(list(inbox.glob("*.json")))
+    return len(queued_files(root))
 
 
 def list_messages(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -359,7 +388,8 @@ def list_messages(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
     inbox, claimed, replies = mailbox_paths(root)
     out: list[dict[str, Any]] = []
     for state, folder in (("inbox", inbox), ("claimed", claimed), ("replies", replies)):
-        for path in sorted(folder.glob("*.json"))[:limit]:
+        found = queued_files(root) if folder is inbox else sorted(folder.glob("*.json"))
+        for path in found[:limit]:
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -663,7 +693,7 @@ def _take_reply(claimed: Path, path: Path) -> bool:
     # The tombstone lives in claimed/, not next to the reply, so it survives
     # the reply's removal and cannot be recycled.
     claimed.mkdir(parents=True, exist_ok=True)
-    if not take_lock(claimed / (path.name + ".reply.lock")):
+    if not take_lock(claimed / (path.name + REPLY_LOCK_SUFFIX)):
         return False
     # The bytes are in hand and the tombstone is ours, so the reply is
     # delivered exactly once even if the removal below fails.
@@ -698,7 +728,7 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
 
     Creates nothing: a mailbox with no ``claimed/`` has nothing to prune.
     """
-    inbox, claimed, _replies = mailbox_paths(root)
+    inbox, claimed, replies = mailbox_paths(root)
     entries = sorted(claimed.glob("*"), key=lambda p: p.name)
     cutoff = time.time() - max(MIN_PRUNE_AGE_S, older_than_seconds)
     protected = {p.name for p in entries[-keep_recent:]} if keep_recent > 0 else set()
@@ -711,7 +741,7 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
         try:
             if path.stat().st_mtime >= cutoff:
                 continue
-            _prune_entry(inbox, path)
+            _prune_entry(inbox, replies, path)
             removed += 1
         except OSError:
             # A file that cannot be removed is not worth failing a

@@ -157,6 +157,13 @@ Timing and errors, which is where an SDK needs the truth:
 
 - `X-Relay-Timeout` sets how long the bridge waits for the answer: 1–900
     seconds, default 300.
+- The agent may refuse a request itself. A `format="json"` reply of
+    `{"error": "busy"}` gives `503 agent_declined`, and
+    `{"error": {"message": "...", "status": 429}}` gives the status it names.
+    That answer carries `x-should-retry: false` and no `Retry-After`: the agent
+    said no, and waiting does not change it. In the OpenAPI document the
+    header is therefore optional on the 429 and the 503 of the two exchange
+    routes, and required on every other 429 of the bridge.
 - Nobody is polling that channel: `503 agent_unavailable` with
     `Retry-After: 15`. "Nobody" is the same measurement `send` reports as
     `agent_polling`: no poll of that channel in the last 60 seconds

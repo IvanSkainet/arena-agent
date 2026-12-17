@@ -363,14 +363,38 @@ def strip_image_data(value: Any) -> Any:
 
     The saved request is for reading tool schemas and parameters; the
     decoded images already sit next to it as files.
+
+    Only the image parts of the conversation (``messages`` and ``input``)
+    are touched, because those are the ones that were saved. A data URL
+    anywhere else is a value the caller sent on purpose - a ``const`` in a
+    tool schema, a parameter - and it stays as it is (#856).
     """
-    if isinstance(value, dict):
-        return {key: strip_image_data(item) for key, item in value.items()}
+    if not isinstance(value, dict):
+        return value
+    return {key: _without_image_bytes(item) if key in _CONVERSATION_KEYS else item for key, item in value.items()}
+
+
+_CONVERSATION_KEYS = ("messages", "input")
+
+
+def _without_image_bytes(value: Any) -> Any:
     if isinstance(value, list):
-        return [strip_image_data(item) for item in value]
-    if isinstance(value, str) and _DATA_URL_RE.match(value):
-        return f"[inline image, {len(value)} characters, saved as a file]"
-    return value
+        return [_without_image_bytes(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    copy = {key: _without_image_bytes(item) for key, item in value.items()}
+    if str(value.get("type") or "") in _IMAGE_PART_TYPES and "image_url" in value:
+        copy["image_url"] = _image_marker(value["image_url"])
+    return copy
+
+
+def _image_marker(ref: Any) -> Any:
+    """The ``image_url`` of an image part, a string or ``{"url": ...}``, with the bytes of a data URL left out."""
+    if isinstance(ref, dict):
+        return {**ref, "url": _image_marker(ref.get("url"))}
+    if isinstance(ref, str) and _DATA_URL_RE.match(ref):
+        return f"[inline image, {len(ref)} characters, saved as a file]"
+    return ref
 
 
 # -------------------------------------------------------------------- output

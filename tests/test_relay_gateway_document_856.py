@@ -35,7 +35,8 @@ def test_every_gateway_429_is_documented_with_the_gateway_envelope_and_retry_aft
     response = _spec()["paths"][path][method]["responses"]["429"]
     assert _error_schema(response)["type"] == "object"
     assert set(_error_schema(response)["properties"]) == {"message", "type", "param", "code"}
-    assert response["headers"]["Retry-After"]["required"] is True
+    # On the two exchange routes an agent may answer 429 itself, without the header.
+    assert response["headers"]["Retry-After"]["required"] is ((method, path) not in EXCHANGES)
     assert "rate_limit_exceeded" in response["description"]
 
 
@@ -51,7 +52,11 @@ def test_the_exchange_document_names_both_413s_and_the_retry_after_of_the_503(me
     responses = _spec()["paths"][path][method]["responses"]
     assert "request_too_large" in responses["413"]["description"]
     assert "context_length_exceeded" in responses["413"]["description"]
-    assert responses["503"]["headers"]["Retry-After"]["required"] is True
+    assert "Retry-After is set" in responses["503"]["description"]
+    for status in ("429", "503"):
+        # The agent's own refusal has this status and no Retry-After (see the second-review tests).
+        assert responses[status]["headers"]["Retry-After"]["required"] is False
+        assert "agent_declined" in responses[status]["description"]
     assert sorted(responses) == ["200", "400", "401", "413", "429", "500", "503", "504"]
 
 

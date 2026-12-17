@@ -244,7 +244,7 @@ def outstanding_depth(root: Path) -> int:
 
 def relay_snapshot(root: Path, *, limit: int = 50) -> dict[str, Any]:
     """Return exact lifecycle depths and bounded body-free metadata. Creates nothing."""
-    inbox, claimed, replies = store.mailbox_paths(root)
+    _inbox, claimed, replies = store.mailbox_paths(root)
     summaries_by_id: dict[str, dict[str, Any]] = {}
     counts = {"queued": 0, "claimed": 0, "busy": 0, "replied": 0}
 
@@ -291,7 +291,7 @@ def relay_snapshot(root: Path, *, limit: int = 50) -> dict[str, Any]:
             "sequence": meta.get("sequence"),
         }
 
-    for path in sorted(inbox.glob("*.json")):
+    for path in store.queued_files(root):
         summary = read_message(path, "inbox")
         if summary is not None:
             summaries_by_id.setdefault(summary["id"], summary)

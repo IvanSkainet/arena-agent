@@ -173,10 +173,17 @@ def list_channels(root: Path) -> list[str]:
     No ``channels`` directory means no channels. Any other failure to read
     it is raised: an empty list would tell the caller "nothing exists" when
     the truth is "could not look" (#856).
+
+    Only names that ``channel_root`` would accept are listed: a ``channels``
+    that is a link has none, and a child that is a link or a junction is left
+    out. Otherwise ``GET /openai/v1/models`` offers a channel that every
+    request is then refused on.
     """
     base = root / CHANNELS_DIR
+    if _is_link(base):
+        return []
     try:
         entries = sorted(base.iterdir())
     except FileNotFoundError:
         return []
-    return [p.name for p in entries if is_channel_name(p.name) and p.is_dir() and not p.is_symlink()]
+    return [p.name for p in entries if is_channel_name(p.name) and p.is_dir() and not _is_link(p)]
