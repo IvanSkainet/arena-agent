@@ -42,7 +42,7 @@ def _notice(shown: int, left: int, exact: bool) -> str:
     )
 
 
-def read_answer(path: str, wanted: Any = None) -> dict[str, Any]:
+def read_answer(path: str | os.PathLike[str], wanted: Any = None) -> dict[str, Any]:
     """Read the file at `path` and return the MCP answer of `fs.read`."""
     limit = DEFAULT_MAX_BYTES if wanted is None else wanted
     with open(path, "rb") as handle:
