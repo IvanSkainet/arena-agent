@@ -434,12 +434,20 @@ def _is_image_part(part: Any) -> bool:
 
 
 def _image_marker(ref: Any) -> Any:
-    """The ``image_url`` of an image part, a string or ``{"url": ...}``, with the bytes of a data URL left out."""
+    """The ``image_url`` of an image part with the bytes of a data URL left out.
+
+    `_part_text` takes the URL from the string itself or from one ``url``
+    key, and no deeper. An object under ``url`` is not an image it saved.
+    """
     if isinstance(ref, dict):
-        return {key: _image_marker(item) if key == "url" else item for key, item in ref.items()}
-    if isinstance(ref, str) and _DATA_URL_RE.match(ref):
-        return f"[inline image, {len(ref)} characters, saved as a file]"
-    return ref
+        return {key: _url_marker(item) if key == "url" else item for key, item in ref.items()}
+    return _url_marker(ref)
+
+
+def _url_marker(url: Any) -> Any:
+    if isinstance(url, str) and _DATA_URL_RE.match(url):
+        return f"[inline image, {len(url)} characters, saved as a file]"
+    return url
 
 
 # -------------------------------------------------------------------- output

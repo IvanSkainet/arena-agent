@@ -169,6 +169,16 @@ def test_an_image_part_without_inline_bytes_is_saved_as_it_came(image_url):
     assert fmt.strip_image_data(body, fmt.KIND_CHAT) == body
 
 
+def test_a_data_url_one_level_deeper_than_the_renderer_reads_is_not_called_saved():
+    """The renderer takes `image_url` or `image_url.url`. An object under `url` is not an image it saved."""
+    nested = {"type": "image_url", "image_url": {"url": {"url": DATA_URL}}}
+    body = {"model": "andy", "messages": [{"role": "user", "content": [nested]}]}
+    saved_files = []
+    rendered = fmt.render_chat(body, save_image=lambda raw, ext: saved_files.append(ext) or "x")
+    assert saved_files == []
+    assert fmt.strip_image_data(body, rendered.kind) == body
+
+
 def test_a_part_that_was_not_rendered_as_an_image_keeps_its_bytes():
     """The marker says "saved as a file". A part without an image type is omitted from the prompt and saves nothing."""
     untyped = {"image_url": {"url": DATA_URL}}
