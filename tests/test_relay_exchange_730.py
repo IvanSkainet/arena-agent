@@ -439,11 +439,53 @@ def test_a_withdrawn_file_that_could_not_be_deleted_does_not_come_back_when_its_
     assert store.claim_next(tmp_path) is None
 
 
-def test_a_withdrawal_that_deleted_its_file_leaves_an_ordinary_empty_lock(tmp_path):
+def test_a_withdrawal_lock_is_marked_whether_or_not_the_file_could_be_deleted(tmp_path):
     msg = store.send_message(tmp_path, "q")
     path = _queued_file(tmp_path, msg.id)
     assert exchange.withdraw(tmp_path, msg.id) is True
-    assert store.claim_lock_path(tmp_path, path.name).read_bytes() == b""
+    assert not path.exists()
+    assert store.claim_lock_path(tmp_path, path.name).read_bytes() == store.WITHDRAWN_MARK
+    assert _prune_everything(tmp_path) == {"removed": 1, "failed": 0, "remaining": 0}
+
+
+def _unmarkable(monkeypatch, written=None):
+    """Make the write of the mark fail (a full disk), or come up short when ``written`` is a number."""
+    real_write = os.write
+
+    def refuse(handle, data):
+        if data != store.WITHDRAWN_MARK:
+            return real_write(handle, data)
+        if written is None:
+            raise OSError(28, "no space left on device")
+        return real_write(handle, data[:written])
+
+    monkeypatch.setattr(store.os, "write", refuse)
+
+
+@pytest.mark.parametrize("written", [None, 3])
+def test_a_withdrawal_that_cannot_write_its_mark_takes_nothing_back(tmp_path, monkeypatch, written):
+    """Neither the delete nor the mark works: the caller must not be told the message is gone."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    _undeletable(monkeypatch, path)
+    _unmarkable(monkeypatch, written)
+
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is False
+    monkeypatch.undo()
+
+    assert not store.claim_lock_path(tmp_path, path.name).exists(), "an unmarked lock would free the file a week later"
+    assert store.claim_next(tmp_path).id == msg.id
+
+
+def test_a_lock_that_can_be_neither_marked_nor_given_up_is_not_a_withdrawal(tmp_path, monkeypatch):
+    msg = store.send_message(tmp_path, "q")
+    lock = store.claim_lock_path(tmp_path, _queued_file(tmp_path, msg.id).name)
+    _undeletable(monkeypatch, lock)
+    _unmarkable(monkeypatch)
+
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is False
+    monkeypatch.undo()
+    assert lock.read_bytes() == b""
 
 
 def test_pruning_the_lock_of_an_interrupted_claim_keeps_the_message(tmp_path):
@@ -469,9 +511,16 @@ def test_prune_reads_the_mark_only_in_claim_locks(tmp_path):
     assert path.exists()
 
 
-def test_a_mark_that_cannot_be_written_is_not_an_error(tmp_path):
-    store.mark_withdrawn(tmp_path / "no-such-directory" / "x.lock")
+def test_a_withdrawal_lock_in_a_directory_that_does_not_exist_is_not_ours(tmp_path):
+    assert store.take_withdrawal_lock(tmp_path / "no-such-directory" / "x.lock") is False
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_withdrawal_lock_is_ours_once(tmp_path):
+    lock = tmp_path / "one.lock"
+    assert store.take_withdrawal_lock(lock) is True
+    assert store.take_withdrawal_lock(lock) is False
+    assert store.take_lock(lock) is False
 
 
 def test_an_agent_that_claims_between_the_check_and_the_withdrawal_is_waited_for(tmp_path, monkeypatch):

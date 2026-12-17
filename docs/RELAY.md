@@ -190,10 +190,11 @@ Timing and errors, which is where an SDK needs the truth:
     claimed is removed from the queue, so nobody spends a turn answering a
     closed connection. One an agent already holds stays with that agent.
     Taking a question back is done with the same lock a claim uses,
-    `claimed/<file>.lock`, so the two cannot both win. If the file cannot be
-    deleted at that moment, the lock is marked, and the cleanup of
-    `claimed/` removes the file together with the lock instead of leaving it
-    to be claimed.
+    `claimed/<file>.lock`, so the two cannot both win. That lock is written
+    with a mark. If the file cannot be deleted at that moment, the cleanup of
+    `claimed/` removes it together with the marked lock instead of leaving it
+    to be claimed. If the mark cannot be written, nothing is taken back and
+    the caller is not told that it was.
 - An answer may be as long as a prompt, 1 MiB. If the agent posts two replies
     to one request, the caller gets the first and the second stays readable
     through `GET /v1/relay/replies`.

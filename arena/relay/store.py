@@ -45,7 +45,7 @@ MAX_BODY_BYTES = 64 * 1024
 # and not trusted for more.
 MAX_GRANTED_REPLY_BYTES = 1024 * 1024
 # A claim lock is `<inbox file name>.lock` in `claimed/`. It is empty unless
-# its message was withdrawn and could not be deleted (`mark_withdrawn`).
+# its message was withdrawn by its sender (`take_withdrawal_lock`).
 LOCK_SUFFIX = ".lock"
 WITHDRAWN_MARK = b"withdrawn\n"
 
@@ -168,16 +168,29 @@ def take_lock(lock: Path) -> bool:
     return True
 
 
-def mark_withdrawn(lock: Path) -> None:
-    """Record in a claim lock that its message was taken back but could not be deleted.
-
-    ``prune`` reads the mark. Without it the lock of such a message ages out
-    like any other, and the file it guarded is claimed a week after the
-    program that asked has gone (#856). A mark that cannot be written is
-    only that risk again, so it is not an error.
-    """
-    with contextlib.suppress(OSError):
-        lock.write_bytes(WITHDRAWN_MARK)
+def take_withdrawal_lock(lock: Path) -> bool:
+    """Take the claim lock of a message its sender takes back. True only when it is ours and marked."""
+    # ``prune`` reads the mark: the lock of a withdrawn message takes the inbox
+    # file with it, where an unmarked lock ages out and frees its message for
+    # the next claimer (#856). The mark is written through the handle that
+    # created the lock, so "taken back" is never said about a lock that
+    # cannot keep that promise. A lock that could not be marked is given up
+    # again: nothing was done under it, so releasing the name loses nothing
+    # and delivers nothing twice.
+    try:
+        handle = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        return False
+    try:
+        marked = os.write(handle, WITHDRAWN_MARK) == len(WITHDRAWN_MARK)
+    except OSError:
+        marked = False
+    finally:
+        os.close(handle)
+    if not marked:
+        with contextlib.suppress(OSError):
+            lock.unlink()
+    return marked
 
 
 def _prune_entry(inbox: Path, path: Path) -> None:
@@ -649,7 +662,7 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
     and deleting those on a timer would silently discard the operator's
     words -- exactly the failure this whole channel exists to avoid. The
     one exception is a message its own sender took back and could not
-    delete (`mark_withdrawn`): it goes with its lock.
+    delete (`take_withdrawal_lock`): it goes with its lock.
     `replies/` is consumed on read, so it empties itself.
 
     Two conditions, both must hold: older than the age limit AND outside

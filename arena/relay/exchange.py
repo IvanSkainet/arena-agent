@@ -129,18 +129,20 @@ def withdraw(root: Path, message_id: str, *, pause: Callable[[float], None] | No
     The lock stays behind as a tombstone and is cleared by ``store.prune``
     like every other entry of ``claimed/``. A file that could not be
     deleted stays in the inbox, unclaimable behind the lock; the lock is
-    marked so that ``store.prune`` removes the file together with it and
-    the message does not come back when the tombstone goes.
+    created with a mark, so ``store.prune`` removes the file together with
+    it and the message does not come back when the tombstone goes. When
+    the mark cannot be written the lock is not kept and the answer is
+    False: the message is still in the queue, and the caller is not told
+    that it was taken back.
     """
     path = _queued_path(root, message_id)
     if path is None:
         return False
     lock = store.claim_lock_path(root, path.name)
     lock.parent.mkdir(parents=True, exist_ok=True)
-    if not store.take_lock(lock):
+    if not store.take_withdrawal_lock(lock):
         return False
-    if not _remove_queued(path, pause):
-        store.mark_withdrawn(lock)
+    _remove_queued(path, pause)
     return True
 
 
