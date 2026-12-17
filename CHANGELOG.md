@@ -59,6 +59,8 @@
     that same moment is a timeout instead. A question whose file could not be
     deleted (Windows, with another process reading it) stays unclaimable, and
     the cleanup of `claimed/`, which used to free it, now removes it instead.
+    That cleanup leaves every entry younger than a minute alone, whatever age
+    limit it is called with.
 - An answer may be as long as a prompt: the gateway marks each request with
     `reply_max_bytes` of 1 MiB in its `meta`, and `POST /v1/relay/reply`
     honours that mark (never above 1 MiB) instead of its usual 64 KiB. Before
