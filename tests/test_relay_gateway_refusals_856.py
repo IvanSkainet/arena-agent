@@ -426,8 +426,13 @@ def test_a_gateway_answer_over_64k_reaches_the_caller_whole(tmp_path):
 
 
 def test_a_gateway_answer_over_the_prompt_limit_is_refused_to_the_agent_with_the_number(tmp_path):
+    # The caller is answered as soon as the short reply lands, so its patience only
+    # bounds a broken run. One second was too little for a Windows runner to take
+    # the 1 MiB body that comes first: the caller got 504 before the reply.
+    patient = {"X-Relay-Timeout": "60"}
+
     async def scenario(client, _ctx):
-        asked = asyncio.create_task(client.post("/openai/v1/chat/completions", json=CHAT, headers=QUICK))
+        asked = asyncio.create_task(client.post("/openai/v1/chat/completions", json=CHAT, headers=patient))
         for _ in range(200):
             message = (await (await client.get("/v1/relay/poll", params={"channel": "andy", "wait": "0"})).json())[
                 "message"
