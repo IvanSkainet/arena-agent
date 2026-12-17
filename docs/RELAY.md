@@ -81,8 +81,9 @@ Names are 1–32 characters of `a-z`, `0-9`, `_` or `-`, starting with a letter 
 digit; anything else is a 400 rather than a directory name. The names Windows
 keeps for devices (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`) are
 a 400 on every platform, so that a name works the same wherever the bridge
-runs. A channel whose directory is a link leading somewhere else is refused as
-well. Surrounding
+runs. A channel whose directory is a link (a symbolic link or a Windows
+junction, at `channels/<name>` or at `channels` itself) is refused as well.
+Surrounding
 whitespace and capital letters are normalized away first (`"  Andy "` is
 `andy`), because the intent of a name is case-free; text that is *only*
 whitespace is a 400 rather than the root mailbox, so a client that loses its
@@ -147,10 +148,10 @@ uses.
 What the agent receives is a transcript, not a JSON blob: each message becomes
 a `## <role>` section, images arrive as files under
 `<relay>/channels/<name>/requests/<id>/` referenced from that text, and the raw
-body is kept beside them in `request.json` with the base64 stripped. A reply whose
-`format` is `json` and which carries `tool_calls` is returned as OpenAI tool
-calls with `finish_reason: "tool_calls"`, so a client that offered functions
-gets them back in the shape it asked for.
+body is kept beside them in `request.json` with the base64 stripped. A reply
+whose `format` is `json` and which carries `tool_calls` is returned as OpenAI
+tool calls with `finish_reason: "tool_calls"`, so a client that offered
+functions gets them back in the shape it asked for.
 
 Timing and errors, which is where an SDK needs the truth:
 
@@ -188,6 +189,11 @@ Timing and errors, which is where an SDK needs the truth:
 - A caller that hangs up takes its question with it: a request no agent has
     claimed is removed from the queue, so nobody spends a turn answering a
     closed connection. One an agent already holds stays with that agent.
+    Taking a question back is done with the same lock a claim uses,
+    `claimed/<file>.lock`, so the two cannot both win. If the file cannot be
+    deleted at that moment, the lock is marked, and the cleanup of
+    `claimed/` removes the file together with the lock instead of leaving it
+    to be claimed.
 - An answer may be as long as a prompt, 1 MiB. If the agent posts two replies
     to one request, the caller gets the first and the second stays readable
     through `GET /v1/relay/replies`.
@@ -287,19 +293,21 @@ Enter завершает пакет. Исходный console mode всегда 
 первого отправленного сообщения, реестра и конфига нет.
 
 Шлюз OpenAI (`/openai/v1/*`) принимает Chat Completions и Responses от любого
-SDK: `model` становится именем канала, запрос кладётся в очередь, HTTP-соединение
-держится открытым, а отвечает агент. Сам шлюз текст не генерирует и сессию не
-запускает. Никто не опрашивает канал — `503 agent_unavailable` с `Retry-After: 15`:
-через 2 секунды для канала, который давно не опрашивали; канал, который
-опрашивали недавно, ждёт не меньше 20 секунд и до тех пор, пока последнему
-опросу не исполнится 60 секунд. Агент не успел — `504 agent_timeout` с
-`x-should-retry: false`; промпт больше 1 MiB — `413 context_length_exceeded`,
-тело больше 50 MiB — `413 request_too_large`; тело не JSON-объект — `400` с
-типом в `received`. Отказ не оставляет на диске ни файлов, ни канала.
-`stream: true` отдаёт SSE и раз в 10 секунд пишет `: keepalive`, поэтому ошибки
-приходят внутри потока. Ошибки — в конверте OpenAI плюс `ok: false`. Клиент,
-который разорвал соединение, забирает свой вопрос из очереди, если агент его
-ещё не взял. Ответ агента может быть до 1 MiB.
+SDK: `model` становится именем канала, запрос кладётся в очередь,
+HTTP-соединение держится открытым, а отвечает агент. Сам шлюз текст не
+генерирует и сессию не запускает. Никто не опрашивает канал —
+`503 agent_unavailable` с `Retry-After: 15`: через 2 секунды для канала,
+который давно не опрашивали; канал, который опрашивали недавно, ждёт не меньше
+20 секунд и до тех пор, пока последнему опросу не исполнится 60 секунд. Агент
+не успел — `504 agent_timeout` с `x-should-retry: false`; промпт больше 1 MiB —
+`413 context_length_exceeded`, тело больше 50 MiB — `413 request_too_large`;
+тело не JSON-объект — `400` с типом в `received`. Отказ не оставляет на диске
+ни файлов, ни канала. `stream: true` отдаёт SSE и раз в 10 секунд пишет
+`: keepalive`, поэтому ошибки приходят внутри потока. Ошибки — в конверте
+OpenAI плюс `ok: false`. Клиент, который разорвал соединение, забирает свой
+вопрос из очереди, если агент его ещё не взял; вопрос, файл которого удалить
+не удалось, агенту не достаётся и удаляется при очистке. Ответ агента может
+быть до 1 MiB.
 
 Каналы разделяют очереди, а не доступ: токен моста один, и тот, у кого он есть,
 может опрашивать любой канал. `GET /openai/v1/models` всегда содержит `agent`.

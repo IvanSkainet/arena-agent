@@ -29,8 +29,8 @@
     every existing caller works without passing anything.
 - A channel name that Windows keeps for a device (`con`, `nul`, `com1`...) is
     a 400 on every platform, and a `model` with such a name is folded like any
-    other (`con` becomes `con-d1d8ab24`). A channel whose directory is a link
-    that leads somewhere else is refused. `GET /v1/relay/status` and
+    other (`con` becomes `con-d1d8ab24`). A channel whose directory is a
+    symbolic link or a Windows junction is refused. `GET /v1/relay/status` and
     `GET /v1/relay/replies` no longer create the mailbox they look at, so a
     probe for a name does not turn it into a channel and a model.
 - What the agent sees is a transcript: each message becomes a `## <role>`
@@ -56,13 +56,19 @@
     whose request fails inside the bridge, takes its question out of the
     queue unless an agent already holds it. "Nobody is polling" is said only
     about a request the bridge took back itself; one that an agent claimed in
-    that same moment is a timeout instead.
+    that same moment is a timeout instead. A question whose file could not be
+    deleted (Windows, with another process reading it) stays unclaimable, and
+    the cleanup of `claimed/`, which used to free it, now removes it instead.
 - An answer may be as long as a prompt: the gateway marks each request with
     `reply_max_bytes` of 1 MiB in its `meta`, and `POST /v1/relay/reply`
     honours that mark (never above 1 MiB) instead of its usual 64 KiB. Before
     this, an answer over 64 KiB was refused and the caller waited for a reply
     the relay would never take. Of two replies to one request the caller gets
     the first; the second stays readable instead of being deleted unseen.
+- A file in `replies/` that holds JSON other than an object (a list, a
+    number) no longer makes `GET /v1/relay/replies` answer 500 and hide every
+    reply after it. It is passed over like any other unreadable file and its
+    bytes stay where they are.
 - An unpolled channel is refused after 2 s: the plain wire cannot send a byte
     before it knows the status, so a client with a shorter read timeout would
     see a socket error instead of the 503 that tells it what to do. A channel

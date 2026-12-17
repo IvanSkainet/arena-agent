@@ -603,8 +603,6 @@ def read_replies(
 
 def _stored_reply(path: Path, in_reply_to: str) -> RelayMessage | None:
     """The reply in one file of ``replies/``; None when it is not a reply the caller asked for."""
-    if path.name.endswith(".taken"):
-        return None
     # A file that is not a JSON object is malformed history like any other:
     # it is passed over, its bytes stay, and the replies after it are read.
     # Read with no filter, such a file used to raise and block them all.

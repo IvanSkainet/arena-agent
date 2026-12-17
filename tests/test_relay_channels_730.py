@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -193,6 +194,53 @@ def _symlink_or_skip(link, target):
         link.symlink_to(target, target_is_directory=True)
     except (OSError, NotImplementedError) as exc:  # Windows without the privilege
         pytest.skip(f"cannot create a symlink here: {exc}")
+
+
+def _junction_or_skip(link, target):
+    """A directory junction: the link Windows lets any user make."""
+    winapi = pytest.importorskip("_winapi", reason="junctions are a Windows thing")
+    try:
+        winapi.CreateJunction(str(target), str(link))
+    except (AttributeError, OSError) as exc:
+        pytest.skip(f"cannot create a junction here: {exc}")
+
+
+def test_a_channel_directory_that_is_a_junction_is_refused(tmp_path):
+    root = tmp_path / "relay"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / channels.CHANNELS_DIR).mkdir(parents=True)
+    _junction_or_skip(root / channels.CHANNELS_DIR / "bot", outside)
+    with pytest.raises(ValueError, match="channel 'bot' is refused"):
+        channels.channel_root(root, "bot")
+
+
+def _ask_until(stop, root, refusals):
+    while not stop.is_set():
+        try:
+            channels.channel_root(root, "andy")
+        except ValueError as exc:
+            refusals.append(str(exc))
+
+
+def test_a_channel_that_is_being_created_is_not_taken_for_a_link(tmp_path):
+    """An agent polls a channel in the moment the first request to it makes the directories."""
+    # On Windows `Path.resolve` gives such a path in the extended-length
+    # spelling, and a check that compared resolved paths answered that poll
+    # with "is refused": two to seven tests of the gateway failed on every
+    # Windows job. Elsewhere this test cannot fail and only says what must
+    # stay true.
+    refusals = []
+    for index in range(40):
+        root = tmp_path / f"relay{index}"
+        root.mkdir()
+        stop = threading.Event()
+        asker = threading.Thread(target=_ask_until, args=(stop, root, refusals))
+        asker.start()
+        (root / channels.CHANNELS_DIR / "andy" / "inbox").mkdir(parents=True)
+        stop.set()
+        asker.join()
+    assert refusals == []
 
 
 def test_a_channel_directory_that_is_a_link_out_of_the_relay_is_refused(tmp_path):

@@ -603,7 +603,8 @@ class _Gateway:
             return refused
         try:
             return await self._serve(request, wire)
-        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001 -- the caller must get an OpenAI-shaped 500
+        # Whatever went wrong, the caller must get an OpenAI-shaped 500.
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             self.ctx.record_request(is_error=True, count_request=False)
             return self._error(_bridge_failure(exc))
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -77,17 +78,42 @@ def _require_channel_name(name: str) -> None:
         raise ValueError(f"channel '{name}' is a device name on Windows and cannot be a directory there")
 
 
-def _require_own_directory(root: Path, path: Path) -> None:
+# What a Windows directory junction and a Windows symbolic link carry in
+# ``st_reparse_tag``. The names exist in ``stat`` on Windows only.
+_LINK_TAGS = frozenset(
+    getattr(stat, name) for name in ("IO_REPARSE_TAG_SYMLINK", "IO_REPARSE_TAG_MOUNT_POINT") if hasattr(stat, name)
+)
+
+
+def _is_link(path: Path) -> bool:
+    """Is ``path`` a symbolic link or a Windows junction? False when nothing is there."""
+    # A path that cannot be looked at is not called a link: the mailbox call
+    # that comes next fails on it by itself, with the real reason.
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    return getattr(info, "st_reparse_tag", 0) in _LINK_TAGS
+
+
+def _require_own_directory(path: Path) -> None:
     """Refuse a channel whose directory is really somewhere else.
 
     The name check keeps separators and dots out of the path, and it cannot
     see what the path already is on disk. A link at ``channels/<name>`` (or
     at ``channels`` itself) would send one program's prompts and answers to
     wherever it points: outside the relay root, or into another channel's
-    mailbox. The resolved path has to be the path that was asked for (#856).
+    mailbox (#856).
+
+    The two places are looked at; the path is not resolved and compared.
+    On Windows ``Path.resolve`` answers in the extended-length spelling for
+    a path whose directories appear while it runs, so the comparison refused
+    a channel to the agent that polled it in the moment its first request
+    created it.
     """
-    expected = root.resolve() / CHANNELS_DIR / path.name
-    if os.path.normcase(path.resolve()) != os.path.normcase(expected):
+    if any(_is_link(place) for place in (path.parent, path)):
         raise ValueError(
             f"channel '{path.name}' is refused: "
             "its directory is a link that leads out of its place under the relay root"
@@ -97,14 +123,14 @@ def _require_own_directory(root: Path, path: Path) -> None:
 def channel_root(root: Path, channel: Any = "") -> Path:
     """Directory holding one channel's mailbox.
 
-    Raises ``ValueError`` for a malformed name and for a channel directory
-    that resolves to anything other than ``<root>/channels/<name>``.
+    Raises ``ValueError`` for a malformed name and for a channel whose
+    directory, or ``channels`` itself, is a link.
     """
     name = normalize_channel(channel)
     if not name:
         return root
     path = root / CHANNELS_DIR / name
-    _require_own_directory(root, path)
+    _require_own_directory(path)
     return path
 
 

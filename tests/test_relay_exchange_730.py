@@ -413,6 +413,17 @@ def test_withdraw_pauses_on_the_real_clock_unless_told_otherwise():
     assert exchange.WITHDRAW_RETRY_S == 0.02
 
 
+def _prune_everything(root):
+    """Prune `claimed/` as if all of it were old."""
+    # The entries are aged by hand: `prune` keeps a file whose mtime is not
+    # before "now", and on Windows `time.time()` of Python 3.11 and 3.12 is
+    # coarser than the filesystem clock, so a file written a moment ago can
+    # carry the same time or a later one.
+    for entry in (root / "claimed").iterdir():
+        os.utime(entry, (1, 1))
+    return store.prune(root, older_than_seconds=0, keep_recent=0)
+
+
 def test_a_withdrawn_file_that_could_not_be_deleted_does_not_come_back_when_its_lock_is_pruned(tmp_path, monkeypatch):
     """The lock is what keeps the message from an agent, and `prune` removes old locks."""
     msg = store.send_message(tmp_path, "q")
@@ -423,7 +434,7 @@ def test_a_withdrawn_file_that_could_not_be_deleted_does_not_come_back_when_its_
     lock = store.claim_lock_path(tmp_path, path.name)
     assert lock.read_bytes() == store.WITHDRAWN_MARK
 
-    assert store.prune(tmp_path, older_than_seconds=0, keep_recent=0) == {"removed": 1, "failed": 0, "remaining": 0}
+    assert _prune_everything(tmp_path) == {"removed": 1, "failed": 0, "remaining": 0}
     assert not path.exists()
     assert store.claim_next(tmp_path) is None
 
@@ -442,7 +453,7 @@ def test_pruning_the_lock_of_an_interrupted_claim_keeps_the_message(tmp_path):
     assert store.take_lock(store.claim_lock_path(tmp_path, path.name))  # a claimer that died before the move
     assert store.claim_next(tmp_path) is None
 
-    assert store.prune(tmp_path, older_than_seconds=0, keep_recent=0)["removed"] == 1
+    assert _prune_everything(tmp_path)["removed"] == 1
     assert path.exists()
     assert store.claim_next(tmp_path).id == msg.id
 
@@ -454,7 +465,7 @@ def test_prune_reads_the_mark_only_in_claim_locks(tmp_path):
     (tmp_path / "claimed" / path.name).write_bytes(store.WITHDRAWN_MARK)
     (tmp_path / "claimed" / (path.name + ".lock.txt")).write_bytes(store.WITHDRAWN_MARK)
 
-    assert store.prune(tmp_path, older_than_seconds=0, keep_recent=0)["removed"] == 2
+    assert _prune_everything(tmp_path)["removed"] == 2
     assert path.exists()
 
 
