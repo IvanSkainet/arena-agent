@@ -90,6 +90,26 @@
     renamed or cleaned up by a command, and a caller cannot ask for an answer
     in a format other than the two it is given. Tracked in #855.
 
+### MCP: `fs.read` says when the file is longer than what it returned (#869)
+
+- `fs.read` returns at most `max_bytes` bytes, 200 000 by default. For a
+    longer file the answer was the first 200 000 bytes and nothing else: no
+    flag, no size. A JSON file of 216 436 bytes came back as 199 528
+    characters, and the caller that parsed it was told "Unterminated string"
+    about a file that was whole.
+- The text is still the first item of `content`. When bytes are missing, a
+    second text item follows it: `[fs.read] Cut short: this is the first
+    200000 of 216436 bytes; 16436 bytes are missing. Call again with
+    max_bytes=216436 to read the whole file.` A file that reports no size (a
+    `/proc` file) gets the notice without the numbers.
+- A character that the limit cut in two is left out of the text and counted
+    as missing; it used to be shown as U+FFFD.
+- `"max_bytes": null` now means the default limit. It used to read the whole
+    file, whatever its size, which the schema never promised.
+- The bridge and the standalone server read through one function,
+    `arena/mcp/fs_read.py`, and the tool description names the limit and the
+    notice.
+
 ## v4.173.0 — 2026-12-15
 
 ### MCP: `/mcp?tools=` gives a short catalogue for a model (#828, #832)
