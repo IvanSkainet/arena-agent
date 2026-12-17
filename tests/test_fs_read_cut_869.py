@@ -9,6 +9,7 @@ import pytest
 
 from arena.mcp import fs_read, standalone_tools
 from arena.mcp.tool_fs import handle_fs_tool
+from arena.mcp.tool_registry import MCP_TOOLS
 
 LIMIT = fs_read.DEFAULT_MAX_BYTES
 
@@ -100,6 +101,21 @@ def test_a_limit_of_nothing_says_that_everything_is_missing(read, tmp_path):
     text, notice = _texts(read({"path": str(target), "max_bytes": 0}))
     assert text == "" and "first 0 of 3 bytes" in notice
     assert _texts(read({"path": str(tmp_path / "some.txt"), "max_bytes": 3})) == ["abc"]
+
+
+@pytest.mark.parametrize("wanted", [-1, -200_000])
+def test_a_negative_limit_is_refused_and_does_not_read_the_whole_file(read, tmp_path, wanted):
+    """Python reads to the end of the file for `read(-1)`: a limit of none, with nothing to say so."""
+    target = tmp_path / "long.txt"
+    target.write_bytes(b"c" * (LIMIT + 5))
+    answer = read({"path": str(target), "max_bytes": wanted})
+    assert answer["isError"] is True
+    assert answer["content"] == [{"type": "text", "text": f"ERROR: max_bytes must be 0 or more, got {wanted}"}]
+
+
+def test_the_schema_of_fs_read_does_not_offer_a_negative_limit():
+    (tool,) = [tool for tool in MCP_TOOLS if tool["name"] == "fs.read"]
+    assert tool["inputSchema"]["properties"]["max_bytes"] == {"type": "integer", "minimum": 0, "default": 200000}
 
 
 def test_an_empty_file_is_empty_text(read, tmp_path):

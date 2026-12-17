@@ -45,6 +45,13 @@ def _notice(shown: int, left: int, exact: bool) -> str:
 def read_answer(path: str | os.PathLike[str], wanted: Any = None) -> dict[str, Any]:
     """Read the file at `path` and return the MCP answer of `fs.read`."""
     limit = DEFAULT_MAX_BYTES if wanted is None else wanted
+    if isinstance(limit, int) and limit < 0:
+        # `read(-1)` means "to the end" in Python. Here it would be a limit
+        # that is none, given without a word about it (#869).
+        return {
+            "isError": True,
+            "content": [{"type": "text", "text": f"ERROR: max_bytes must be 0 or more, got {limit}"}],
+        }
     with open(path, "rb") as handle:
         data = handle.read(limit)
         left, exact = _left(handle, len(data))

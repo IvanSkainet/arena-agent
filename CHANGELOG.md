@@ -105,7 +105,10 @@
 - A character that the limit cut in two is left out of the text and counted
     as missing; it used to be shown as U+FFFD.
 - `"max_bytes": null` now means the default limit. It used to read the whole
-    file, whatever its size, which the schema never promised.
+    file, whatever its size, which the schema never promised. A negative
+    `max_bytes` did the same (`read(-1)` is "to the end" in Python); it is
+    now refused with `ERROR: max_bytes must be 0 or more`, and the schema
+    says `minimum: 0`.
 - The bridge and the standalone server read through one function,
     `arena/mcp/fs_read.py`, and the tool description names the limit and the
     notice.
