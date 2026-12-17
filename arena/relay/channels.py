@@ -34,7 +34,7 @@ _UNSAFE_RE = re.compile(r"[^a-z0-9_-]+")
 # `con` or `lpt1` cannot be created there. They pass CHANNEL_RE, so without
 # this list the refusal would come from the filesystem, as a 500, on one
 # platform only (#856).
-_DEVICE_RE = re.compile(r"^(?:con|prn|aux|nul|com\d|lpt\d)$", re.ASCII)
+_DEVICE_RE = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.ASCII)  # matched whole, with fullmatch
 
 
 def is_device_name(name: str) -> bool:
