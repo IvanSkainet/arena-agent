@@ -272,6 +272,14 @@ def test_a_stream_that_cannot_be_opened_takes_its_question_back(tmp_path, monkey
         resp = await client.post("/openai/v1/responses", json=RESPONSES)
         return resp.status, await resp.json()
 
+    pauses = []
+    real_withdraw = gateway.exchange.withdraw
+
+    def watched(root, message_id, **kwargs):
+        pauses.append(kwargs["pause"])
+        return real_withdraw(root, message_id, **kwargs)
+
+    monkeypatch.setattr(gateway.exchange, "withdraw", watched)
     status, answer = _run(tmp_path, scenario)
     # Nothing was sent yet, so this one may still be an ordinary response.
     assert status == 500
@@ -279,6 +287,7 @@ def test_a_stream_that_cannot_be_opened_takes_its_question_back(tmp_path, monkey
     root = tmp_path / "channels" / channels.slug_channel("gateway/h")
     assert store.inbox_depth(root) == 0
     assert store.claim_next(root) is None
+    assert pauses == [None], "taken back on the event loop: one try at the delete, no sleep"
 
 
 def test_a_question_an_agent_already_holds_is_not_taken_back(tmp_path, monkeypatch):

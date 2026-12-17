@@ -58,16 +58,21 @@ def test_the_exchange_document_names_both_413s_and_the_retry_after_of_the_503(me
 def test_a_documented_gateway_error_is_never_the_bridge_envelope():
     """Every error these four routes document has `error` as an object, whatever pass added it."""
     spec = _spec()
-    strings = []
-    for method, path in GATEWAY_OPERATIONS:
-        for status, response in spec["paths"][path][method]["responses"].items():
-            if status.startswith("2") or (path.endswith("/embeddings") and status == "500"):
-                # Embeddings never reaches the gateway's own 500: what is left is
-                # the bridge-wide entry for an exception no handler caught.
-                continue
-            if _error_schema(response).get("type") != "object":
-                strings.append((method, path, status))
-    assert strings == []
+    documented = [
+        (method, path, status, response)
+        for method, path in GATEWAY_OPERATIONS
+        for status, response in spec["paths"][path][method]["responses"].items()
+        if not status.startswith("2")
+    ]
+    strings = [
+        (method, path, status)
+        for method, path, status, response in documented
+        if _error_schema(response).get("type") != "object"
+    ]
+    # Embeddings never reaches the gateway's own 500: what is left there is the
+    # bridge-wide entry for an exception no handler caught.
+    assert strings == [("post", "/openai/v1/embeddings", "500")]
+    assert len(documented) > len(GATEWAY_OPERATIONS) * 3
 
 
 def test_the_429_the_gateway_sends_is_the_429_it_documents(tmp_path):

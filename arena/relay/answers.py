@@ -62,9 +62,11 @@ def normalize_format(value: Any) -> str:
 
 def _format_name(value: Any) -> str:
     """The format a reply names, lower-cased; ``text`` when it names none, empty when it is not a name."""
-    if value is None or value == "":
+    if value is None:
         return FORMAT_TEXT
-    return value.strip().lower() if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower() if value else FORMAT_TEXT
 
 
 def _has_payload(answer: Answer) -> bool:

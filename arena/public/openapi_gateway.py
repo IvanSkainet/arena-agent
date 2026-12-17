@@ -111,10 +111,7 @@ def _rate_limited() -> dict:
     entry an operation already has.
     """
     return {
-        **_error(
-            "Too many failed authentication attempts from this address "
-            "(ten within sixty seconds); code rate_limit_exceeded. Retry-After is set."
-        ),
+        **_error("Ten failed authentication attempts from one address in sixty seconds; code rate_limit_exceeded."),
         "headers": _RETRY_AFTER,
     }
 

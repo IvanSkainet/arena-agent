@@ -120,7 +120,7 @@ print(answer.choices[0].message.content)
 
 | Route | What it does |
 | --- | --- |
-| `GET /openai/v1/models` | one entry per channel that exists on disk, and always `agent` |
+| `GET /openai/v1/models` | every channel on disk, and always `agent` |
 | `POST /openai/v1/chat/completions` | queued; the agent answers |
 | `POST /openai/v1/responses` | the same exchange in the Responses API shapes |
 | `POST /openai/v1/embeddings` | always `501 embeddings_unsupported` |

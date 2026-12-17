@@ -487,9 +487,10 @@ class _Gateway:
         cancelled, something raised. Otherwise the message stays queued and
         an agent spends a turn answering a connection that is gone (#856).
         A message an agent already holds is left alone: `withdraw` says no.
+        This runs on the event loop, so it does not wait to retry a delete.
         """
         with contextlib.suppress(Exception):
-            exchange.withdraw(job.root, job.message_id)
+            exchange.withdraw(job.root, job.message_id, pause=None)
 
     def _hooks(self, request: web.Request, tick: Callable[[], Any] | None = None) -> exchange.Hooks:
         def is_gone() -> bool:

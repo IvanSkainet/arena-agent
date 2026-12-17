@@ -34,7 +34,7 @@ _UNSAFE_RE = re.compile(r"[^a-z0-9_-]+")
 # `con` or `lpt1` cannot be created there. They pass CHANNEL_RE, so without
 # this list the refusal would come from the filesystem, as a 500, on one
 # platform only (#856).
-_DEVICE_RE = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$")
+_DEVICE_RE = re.compile(r"^(?:con|prn|aux|nul|com\d|lpt\d)$", re.ASCII)
 
 
 def is_device_name(name: str) -> bool:
@@ -62,15 +62,19 @@ def normalize_channel(value: Any) -> str:
     """
     text = str(value or "")
     name = text.strip().lower()
-    if not name:
-        if text:
-            raise ValueError("channel is blank; pass an empty value for the root mailbox, not whitespace")
-        return ""
+    if name:
+        _require_channel_name(name)
+    elif text:
+        raise ValueError("channel is blank; pass an empty value for the root mailbox, not whitespace")
+    return name
+
+
+def _require_channel_name(name: str) -> None:
+    """Raise ``ValueError`` unless the text can be a channel directory on every platform."""
     if not CHANNEL_RE.fullmatch(name):
         raise ValueError("channel must be 1-32 characters of a-z, 0-9, '_' or '-', starting with a letter or digit")
     if is_device_name(name):
         raise ValueError(f"channel '{name}' is a device name on Windows and cannot be a directory there")
-    return name
 
 
 def _require_own_directory(root: Path, path: Path) -> None:

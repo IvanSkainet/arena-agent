@@ -80,40 +80,42 @@ def test_an_explicit_cap_of_the_replier_still_counts(root):
     store.post_reply(root, message_id, "x" * 100_000, store.Envelope(sender="agent", max_bytes=150_000))
 
 
-# --- claimed_meta ----------------------------------------------------------------
+# --- where the grant is read from -------------------------------------------------
 
 
-def test_claimed_meta_returns_the_meta_of_the_claimed_question(root):
-    message_id = _claimed(root, meta={"reply_max_bytes": 7, "kind": "openai.chat"})
-    meta = lifecycle.claimed_meta(root, message_id)
-    assert meta["reply_max_bytes"] == 7
-    assert meta["kind"] == "openai.chat"
+def _claimed_file(root, message_id):
+    (path,) = (root / "claimed").glob(f"*-{message_id}.json")
+    return path
 
 
-@pytest.mark.parametrize("message_id", ["0" * 12, "not-an-id", "", "*", "../../etc"])
-def test_claimed_meta_is_empty_for_an_id_it_cannot_find_and_creates_nothing(root, message_id):
-    assert lifecycle.claimed_meta(root, message_id) == {}
-    assert _tree(root) == []
-
-
-def test_claimed_meta_skips_a_corrupt_file_and_a_file_that_lies_about_its_id(root):
-    message_id = _claimed(root, meta={"n": 1})
+def test_the_grant_is_read_past_a_corrupt_file_and_a_file_that_lies_about_its_id(root):
+    message_id = _claimed(root, meta={"reply_max_bytes": 100_000})
     claimed = root / "claimed"
     (claimed / f"00000000000000000000-{message_id}.json").write_text("{not json", encoding="utf-8")
     (claimed / f"00000000000000000001-{message_id}.json").write_text(
-        json.dumps({"id": "f" * 12, "meta": {"n": 2}}), encoding="utf-8"
+        json.dumps({"id": "f" * 12, "meta": {"reply_max_bytes": 900_000}}), encoding="utf-8"
     )
     (claimed / f"00000000000000000002-{message_id}.json").write_text(json.dumps(["a", "list"]), encoding="utf-8")
-    assert lifecycle.claimed_meta(root, message_id) == {"n": 1}
+    with pytest.raises(ValueError, match=r"^reply is 100001 bytes; cap is 100000$"):
+        store.post_reply(root, message_id, "x" * 100_001)
+    store.post_reply(root, message_id, "x" * 100_000)
 
 
-def test_claimed_meta_of_a_message_without_a_meta_object_is_empty(root):
+def test_a_question_whose_meta_is_not_an_object_grants_nothing(root):
     message_id = _claimed(root)
-    path = next((root / "claimed").glob(f"*-{message_id}.json"))
+    path = _claimed_file(root, message_id)
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw["meta"] = "text"
     path.write_text(json.dumps(raw), encoding="utf-8")
-    assert lifecycle.claimed_meta(root, message_id) == {}
+    with pytest.raises(ValueError, match=rf"cap is {store.MAX_BODY_BYTES}$"):
+        store.post_reply(root, message_id, "x" * (store.MAX_BODY_BYTES + 1))
+
+
+def test_a_reply_to_an_id_that_is_not_an_id_is_refused_before_anything_is_looked_up(root):
+    for bad in ("../../etc", "*", "not-an-id"):
+        with pytest.raises(ValueError):
+            store.post_reply(root, bad, "x")
+    assert _tree(root) == []
 
 
 # --- looking creates nothing ------------------------------------------------------

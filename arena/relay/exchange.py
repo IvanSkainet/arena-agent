@@ -82,25 +82,39 @@ def is_queued(root: Path, message_id: str) -> bool:
     return _queued_path(root, message_id) is not None
 
 
-def _remove_queued(path: Path) -> None:
-    """Delete a queued file whose claim lock is ours.
+def _remove_queued(path: Path, pause: Callable[[float], None] | None) -> bool:
+    """Delete a queued file whose claim lock is ours. False when it is still there.
 
     Windows refuses to delete a file another handle has open, and a status
-    call reads every inbox file for a moment. Three short tries cover that;
-    a file that still cannot be deleted stays where it is, unclaimable,
-    because the lock is never released.
+    call reads every inbox file for a moment. Three short tries cover that.
+    Without a ``pause`` there is one try: a second one straight after the
+    first meets the same open handle.
     """
-    for attempt in range(WITHDRAW_TRIES):
-        try:
-            path.unlink(missing_ok=True)
-            return
-        except OSError:
-            if attempt + 1 < WITHDRAW_TRIES:
-                time.sleep(WITHDRAW_RETRY_S)
+    if _unlinked(path):
+        return True
+    if pause is None:
+        return False
+    for _ in range(WITHDRAW_TRIES - 1):
+        pause(WITHDRAW_RETRY_S)
+        if _unlinked(path):
+            return True
+    return False
 
 
-def withdraw(root: Path, message_id: str) -> bool:
+def _unlinked(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def withdraw(root: Path, message_id: str, *, pause: Callable[[float], None] | None = time.sleep) -> bool:
     """Take back a message nobody claimed. False when an agent has it.
+
+    ``pause`` is the wait between tries at deleting the file. The default
+    blocks the calling thread for at most 40 ms; a caller on the event loop
+    passes ``None`` and gets one try.
 
     The decision is the claim lock ``store.claim_next`` takes, not the
     removal of the file: whoever creates ``claimed/<name>.lock`` owns the
@@ -113,7 +127,10 @@ def withdraw(root: Path, message_id: str) -> bool:
 
     True therefore means: no agent has this message and none ever will.
     The lock stays behind as a tombstone and is cleared by ``store.prune``
-    like every other entry of ``claimed/``.
+    like every other entry of ``claimed/``. A file that could not be
+    deleted stays in the inbox, unclaimable behind the lock; the lock is
+    marked so that ``store.prune`` removes the file together with it and
+    the message does not come back when the tombstone goes.
     """
     path = _queued_path(root, message_id)
     if path is None:
@@ -122,7 +139,8 @@ def withdraw(root: Path, message_id: str) -> bool:
     lock.parent.mkdir(parents=True, exist_ok=True)
     if not store.take_lock(lock):
         return False
-    _remove_queued(path)
+    if not _remove_queued(path, pause):
+        store.mark_withdrawn(lock)
     return True
 
 

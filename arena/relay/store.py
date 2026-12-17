@@ -44,6 +44,10 @@ MAX_BODY_BYTES = 64 * 1024
 # field is caller-supplied text like the rest of `meta`, so it is capped here
 # and not trusted for more.
 MAX_GRANTED_REPLY_BYTES = 1024 * 1024
+# A claim lock is `<inbox file name>.lock` in `claimed/`. It is empty unless
+# its message was withdrawn and could not be deleted (`mark_withdrawn`).
+LOCK_SUFFIX = ".lock"
+WITHDRAWN_MARK = b"withdrawn\n"
 
 POLL_INTERVAL_S = 0.2
 POLL_FRESH_S = 60.0
@@ -164,9 +168,34 @@ def take_lock(lock: Path) -> bool:
     return True
 
 
+def mark_withdrawn(lock: Path) -> None:
+    """Record in a claim lock that its message was taken back but could not be deleted.
+
+    ``prune`` reads the mark. Without it the lock of such a message ages out
+    like any other, and the file it guarded is claimed a week after the
+    program that asked has gone (#856). A mark that cannot be written is
+    only that risk again, so it is not an error.
+    """
+    with contextlib.suppress(OSError):
+        lock.write_bytes(WITHDRAWN_MARK)
+
+
+def _prune_entry(inbox: Path, path: Path) -> None:
+    """Delete one entry of ``claimed/``; a marked lock takes its inbox file with it."""
+    if _is_withdrawal_lock(path):
+        (inbox / path.name.removesuffix(LOCK_SUFFIX)).unlink(missing_ok=True)
+    path.unlink()
+
+
+def _is_withdrawal_lock(path: Path) -> bool:
+    if path.suffix != LOCK_SUFFIX:
+        return False
+    return path.read_bytes() == WITHDRAWN_MARK
+
+
 def claim_lock_path(root: Path, file_name: str) -> Path:
     """Where the claim lock of the inbox file ``file_name`` lives."""
-    return root / "claimed" / (file_name + ".lock")
+    return root / "claimed" / (file_name + LOCK_SUFFIX)
 
 
 def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
@@ -417,13 +446,37 @@ def _granted_reply_bytes(root: Path, target_id: str) -> int:
     accepted, the answer is refused at 64 KiB, and the program that asked
     waits for a reply the relay will never take (#856).
     """
-    # Lazy import avoids a store<->lifecycle import cycle at module load.
-    from arena.relay.lifecycle import claimed_meta
-
-    granted = claimed_meta(root, target_id).get("reply_max_bytes")
+    granted = _claimed_meta(root, target_id).get("reply_max_bytes")
     if not isinstance(granted, int):
         return 0
     return min(granted, MAX_GRANTED_REPLY_BYTES)
+
+
+def _json_object(path: Path) -> dict[str, Any]:
+    """The JSON object in a file; empty when it cannot be read or is not an object."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _claimed_meta(root: Path, target_id: str) -> dict[str, Any]:
+    """The ``meta`` of a claimed message; empty when there is no such message.
+
+    ``target_id`` is an id ``validate_message_id`` has passed. Read-only and
+    forgiving on purpose: a reply to a message that was never claimed (a
+    legacy or orphan reply) is still accepted, so "not found" is an answer
+    here and not an error.
+    """
+    claimed = mailbox_paths(root)[1]
+    for path in sorted(claimed.glob(f"*-{target_id}.json")):
+        raw = _json_object(path)
+        if str(raw.get("id") or "") != target_id:
+            continue
+        meta = raw.get("meta")
+        return meta if isinstance(meta, dict) else {}
+    return {}
 
 
 def _check_reply_size(body: str, cap: int) -> None:
@@ -481,8 +534,9 @@ def post_reply(root: Path, in_reply_to: str, body: str, envelope: Envelope = Env
     return msg
 
 
-def read_replies(root: Path, *, in_reply_to: str = "",
-                 consume: bool = True, limit: int = 0) -> list[RelayMessage]:
+def read_replies(
+    root: Path, *, in_reply_to: str = "", consume: bool = True, limit: int = 0
+) -> list[RelayMessage]:
     """Collect replies, optionally filtered to one conversation.
 
     ``limit`` stops after that many (0: all of them). A caller that hands
@@ -581,7 +635,9 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
 
     Only `claimed/` is pruned. `inbox/` holds messages nobody has read,
     and deleting those on a timer would silently discard the operator's
-    words -- exactly the failure this whole channel exists to avoid.
+    words -- exactly the failure this whole channel exists to avoid. The
+    one exception is a message its own sender took back and could not
+    delete (`mark_withdrawn`): it goes with its lock.
     `replies/` is consumed on read, so it empties itself.
 
     Two conditions, both must hold: older than the age limit AND outside
@@ -591,7 +647,7 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
 
     Creates nothing: a mailbox with no ``claimed/`` has nothing to prune.
     """
-    claimed = mailbox_paths(root)[1]
+    inbox, claimed, _replies = mailbox_paths(root)
     entries = sorted(claimed.glob("*"), key=lambda p: p.name)
     cutoff = time.time() - max(0.0, older_than_seconds)
     protected = {p.name for p in entries[-keep_recent:]} if keep_recent > 0 else set()
@@ -604,7 +660,7 @@ def prune(root: Path, *, older_than_seconds: float = 7 * 86400,
         try:
             if path.stat().st_mtime >= cutoff:
                 continue
-            path.unlink()
+            _prune_entry(inbox, path)
             removed += 1
         except OSError:
             # A file that cannot be removed is not worth failing a

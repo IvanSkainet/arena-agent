@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import time
 
@@ -361,9 +362,10 @@ def test_withdraw_retries_a_delete_the_filesystem_refuses_for_a_moment(tmp_path,
         return real_unlink(self, *args, **kwargs)
 
     monkeypatch.setattr(type(path), "unlink", flaky)
-    monkeypatch.setattr(exchange.time, "sleep", lambda seconds: None)
-    assert exchange.withdraw(tmp_path, msg.id) is True
+    naps = []
+    assert exchange.withdraw(tmp_path, msg.id, pause=naps.append) is True
     assert len(calls) == 3
+    assert naps == [exchange.WITHDRAW_RETRY_S] * 2
     assert not path.exists()
 
 
@@ -376,12 +378,89 @@ def test_a_file_that_cannot_be_deleted_is_still_out_of_reach_of_an_agent(tmp_pat
         raise PermissionError(32, "the file is open in another process")
 
     monkeypatch.setattr(type(path), "unlink", refuse)
-    monkeypatch.setattr(exchange.time, "sleep", naps.append)
-    assert exchange.withdraw(tmp_path, msg.id) is True
+    assert exchange.withdraw(tmp_path, msg.id, pause=naps.append) is True
     assert naps == [exchange.WITHDRAW_RETRY_S] * (exchange.WITHDRAW_TRIES - 1), "no sleep after the last try"
     monkeypatch.undo()
     assert path.exists()
     assert store.claim_next(tmp_path) is None, "the lock, not the delete, is what keeps it from an agent"
+
+
+def _undeletable(monkeypatch, path):
+    """Make every delete of ``path`` fail the way Windows fails for an open file; return the list of tries."""
+    real_unlink = type(path).unlink
+    tries = []
+
+    def refuse(self, *args, **kwargs):
+        if self != path:
+            return real_unlink(self, *args, **kwargs)
+        tries.append(self.name)
+        raise PermissionError(32, "the file is open in another process")
+
+    monkeypatch.setattr(type(path), "unlink", refuse)
+    return tries
+
+
+def test_withdraw_without_a_pause_tries_the_delete_once(tmp_path, monkeypatch):
+    msg = store.send_message(tmp_path, "q")
+    tries = _undeletable(monkeypatch, _queued_file(tmp_path, msg.id))
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
+    assert len(tries) == 1
+
+
+def test_withdraw_pauses_on_the_real_clock_unless_told_otherwise():
+    assert inspect.signature(exchange.withdraw).parameters["pause"].default is time.sleep
+    assert exchange.WITHDRAW_TRIES == 3
+    assert exchange.WITHDRAW_RETRY_S == 0.02
+
+
+def test_a_withdrawn_file_that_could_not_be_deleted_does_not_come_back_when_its_lock_is_pruned(tmp_path, monkeypatch):
+    """The lock is what keeps the message from an agent, and `prune` removes old locks."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    _undeletable(monkeypatch, path)
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
+    monkeypatch.undo()
+    lock = store.claim_lock_path(tmp_path, path.name)
+    assert lock.read_bytes() == store.WITHDRAWN_MARK
+
+    assert store.prune(tmp_path, older_than_seconds=0, keep_recent=0) == {"removed": 1, "failed": 0, "remaining": 0}
+    assert not path.exists()
+    assert store.claim_next(tmp_path) is None
+
+
+def test_a_withdrawal_that_deleted_its_file_leaves_an_ordinary_empty_lock(tmp_path):
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    assert exchange.withdraw(tmp_path, msg.id) is True
+    assert store.claim_lock_path(tmp_path, path.name).read_bytes() == b""
+
+
+def test_pruning_the_lock_of_an_interrupted_claim_keeps_the_message(tmp_path):
+    """Only a withdrawal's lock takes its inbox file with it: an unmarked one guards words nobody has read."""
+    msg = store.send_message(tmp_path, "operator words")
+    path = _queued_file(tmp_path, msg.id)
+    assert store.take_lock(store.claim_lock_path(tmp_path, path.name))  # a claimer that died before the move
+    assert store.claim_next(tmp_path) is None
+
+    assert store.prune(tmp_path, older_than_seconds=0, keep_recent=0)["removed"] == 1
+    assert path.exists()
+    assert store.claim_next(tmp_path).id == msg.id
+
+
+def test_prune_reads_the_mark_only_in_claim_locks(tmp_path):
+    """A file of `claimed/` that merely contains the mark is not a lock and guards nothing."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    (tmp_path / "claimed" / path.name).write_bytes(store.WITHDRAWN_MARK)
+    (tmp_path / "claimed" / (path.name + ".lock.txt")).write_bytes(store.WITHDRAWN_MARK)
+
+    assert store.prune(tmp_path, older_than_seconds=0, keep_recent=0)["removed"] == 2
+    assert path.exists()
+
+
+def test_a_mark_that_cannot_be_written_is_not_an_error(tmp_path):
+    store.mark_withdrawn(tmp_path / "no-such-directory" / "x.lock")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_an_agent_that_claims_between_the_check_and_the_withdrawal_is_waited_for(tmp_path, monkeypatch):
@@ -393,25 +472,31 @@ def test_an_agent_that_claims_between_the_check_and_the_withdrawal_is_waited_for
     msg = store.send_message(tmp_path, "q")
     clk = _Clock()
     real_present = exchange.agent_present
-    state = {"claimed": False}
+    answers_due = ["made it"]
+
+    def answer(now):
+        if now < 4.0:
+            return
+        while answers_due:
+            store.post_reply(tmp_path, msg.id, answers_due.pop())
+
+    def claim():
+        store.record_agent_poll(tmp_path)
+        assert store.claim_next(tmp_path).id == msg.id
+        clk.on_sleep.append(answer)
+
+    claims_due = [claim]
 
     def present_then_claim(root, message_id):
         seen = real_present(root, message_id)
-        if not seen and not state["claimed"]:
-            state["claimed"] = True
-            store.record_agent_poll(root)
-            assert store.claim_next(root).id == message_id
+        while claims_due:
+            assert seen is False, "the check said nobody was there before the agent claimed"
+            claims_due.pop()()
         return seen
 
-    def answer(now):
-        if state["claimed"] and now >= 4.0 and not state.get("answered"):
-            state["answered"] = True
-            store.post_reply(tmp_path, msg.id, "made it")
-
     monkeypatch.setattr(exchange, "agent_present", present_then_claim)
-    clk.on_sleep.append(answer)
     out = _wait(tmp_path, msg.id, clk)
-    assert state["claimed"] is True
+    assert claims_due == []
     assert out.status == exchange.REPLIED
     assert out.reply.body == "made it"
 
