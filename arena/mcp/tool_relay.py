@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from arena.mcp.tool_utils import text_content
-from arena.relay import lifecycle, store
+from arena.relay import answers, channels, lifecycle, store
 
 RELAY_TOOL_NAMES = frozenset(
     {
@@ -79,6 +79,58 @@ def _relay_root(ctx) -> Path:
     )
 
 
+def _refused(reason: object) -> dict[str, Any]:
+    """An MCP error result that carries the reason as its text."""
+    return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {reason}"}]}
+
+
+def _accepted_arguments(name: str) -> frozenset[str]:
+    """The argument names the tool's own schema lists."""
+    for tool in RELAY_MCP_TOOLS:
+        if tool["name"] == name:
+            return frozenset(tool["inputSchema"]["properties"])
+    return frozenset()
+
+
+def _mailbox(ctx, name: str, args: dict[str, Any]) -> Path:
+    """The mailbox this call is about: the root one, or the channel it names.
+
+    Raises ``ValueError`` for an argument the tool does not have and for a
+    malformed channel name. The first matters more than it looks: every
+    schema here says ``additionalProperties: false``, but nothing enforced
+    it, so ``relay.check {"channel": "bot"}`` on a bridge without channels
+    was answered from the operator's own mailbox, and the caller claimed a
+    message that was never meant for it (#855).
+    """
+    unknown = sorted(set(args) - _accepted_arguments(name))
+    if unknown:
+        raise ValueError(
+            f"{name} has no argument {', '.join(repr(key) for key in unknown)}; "
+            f"it takes {', '.join(sorted(_accepted_arguments(name)))}"
+        )
+    return channels.channel_root(_relay_root(ctx), args.get("channel") or "")
+
+
+def _reply_envelope(args: dict[str, Any]) -> store.Envelope:
+    """Who answers and in what format; a ``json`` reply is checked before it is stored.
+
+    The same check `POST /v1/relay/reply` makes, at the same moment: while
+    the agent can still correct the reply, not when the program that asked
+    fails to parse it.
+    """
+    reply_format = answers.normalize_format(args.get("format"))
+    if reply_format != answers.FORMAT_JSON:
+        return store.Envelope(sender="agent")
+    answers.parse_structured(str(args.get("body") or ""))
+    return store.Envelope(sender="agent", meta={"format": reply_format})
+
+
+def _also(args: dict[str, Any]) -> str:
+    """The ``channel`` argument to repeat in the call a result suggests, or nothing."""
+    channel = args.get("channel") or ""
+    return f', channel="{channel}"' if channel else ""
+
+
 def _clamp_wait(raw: Any) -> float:
     try:
         value = float(raw)
@@ -103,13 +155,14 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
         return None
 
     try:
-        root = _relay_root(ctx)
-    except RuntimeError as exc:
-        return {"isError": True,
-                "content": [{"type": "text", "text": f"ERROR: {exc}"}]}
+        root = _mailbox(ctx, name, args)
+    except (RuntimeError, ValueError) as exc:
+        return _refused(exc)
+    also = _also(args)
 
     if name == "relay.status":
         snapshot = lifecycle.relay_snapshot(root, limit=_clamp_limit(args.get("limit", 50)))
+        snapshot["channels"] = channels.list_channels(_relay_root(ctx))
         return text_content(json.dumps(snapshot, ensure_ascii=False, indent=2))
 
     if name == "relay.resume":
@@ -133,7 +186,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
             f"{json.dumps(msg.meta, ensure_ascii=False)}):\n\n{msg.body}\n\n"
             "This is durable transport state, not conversation memory. "
             f"Read canonical host files, then call relay.busy(message_id=\"{msg.id}\", "
-            "session_id=\"...\") before authoring."
+            f"session_id=\"...\"{also}) before authoring."
         )
 
     if name == "relay.busy":
@@ -184,8 +237,8 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
             f"Claimed message from {msg.sender} (id {msg.id}, sent "
             f"{age:.0f}s ago, meta={json.dumps(msg.meta, ensure_ascii=False)}):\n\n"
             f"{msg.body}\n\nMark active processing with "
-            f"relay.busy(message_id=\"{msg.id}\", session_id=\"...\"). "
-            f"Reply with relay.reply(in_reply_to=\"{msg.id}\", body=\"...\").")
+            f"relay.busy(message_id=\"{msg.id}\", session_id=\"...\"{also}). "
+            f"Reply with relay.reply(in_reply_to=\"{msg.id}\", body=\"...\"{also}).")
 
     if name == "relay.reply":
         target = str(args.get("in_reply_to") or "").strip()
@@ -194,7 +247,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
             return {"isError": True, "content": [{"type": "text", "text":
                     "ERROR: in_reply_to is required (the id from relay.check)"}]}
         try:
-            store.post_reply(root, target, body)
+            store.post_reply(root, target, body, _reply_envelope(args))
         except ValueError as exc:
             return {"isError": True,
                     "content": [{"type": "text", "text": f"ERROR: {exc}"}]}
@@ -215,27 +268,43 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
         f"answer before continuing.")
 
 
+# One wording for all six tools. The name is what an OpenAI client sends as
+# ``model``; without it a tool works on the operator mailbox, as before.
+_CHANNEL = {
+    "type": "string",
+    "description": (
+        "Relay channel to work on instead of the operator mailbox: the name an "
+        "OpenAI-style client sends as `model` (relay.status lists them). Omit for "
+        "the operator mailbox."),
+}
+
 RELAY_MCP_TOOLS: list[dict[str, Any]] = [
     {"name": "relay.status",
      "description": (
          "Inspect durable relay lifecycle without claiming work. Reports "
          "queued, claimed, busy, replied, repair and unread-reply depths, "
-         "plus bounded message metadata. Call this first in a fresh session."),
+         "plus bounded message metadata and the names of the relay channels. "
+         "Call this first in a fresh session."),
      "inputSchema": {"type": "object", "properties": {
          "limit": {"type": "integer", "default": 50,
-                   "description": "Maximum message metadata rows (1-200)"}},
+                   "description": "Maximum message metadata rows (1-200)"},
+         "channel": _CHANNEL},
          "required": [], "additionalProperties": False}},
     {"name": "relay.check",
      "description": (
          "Check the operator mailbox for instructions left from the "
          "Dashboard or a terminal. Returns the oldest unread message and "
          "marks it claimed. Cheap and non-blocking by default -- call it "
-         "between steps. Pass wait=25 to block until something arrives."),
+         "between steps. Pass wait=25 to block until something arrives. With "
+         "`channel` it takes the next request a program sent to that channel "
+         "through the OpenAI-compatible gateway, and marks this session as "
+         "the one answering there."),
      "inputSchema": {"type": "object", "properties": {
          "wait": {"type": "number", "default": 0,
                   "description": "Seconds to block waiting (0-25, default 0)"},
          "session_id": {"type": "string",
-                        "description": "Optional Agent Mode session correlation label"}},
+                        "description": "Optional Agent Mode session correlation label"},
+         "channel": _CHANNEL},
          "required": [], "additionalProperties": False}},
     {"name": "relay.resume",
      "description": (
@@ -244,7 +313,8 @@ RELAY_MCP_TOOLS: list[dict[str, Any]] = [
          "transport packet and requires canonical host-file inspection."),
      "inputSchema": {"type": "object", "properties": {
          "message_id": {"type": "string",
-                        "description": "Optional exact message id; oldest unfinished when omitted"}},
+                        "description": "Optional exact message id; oldest unfinished when omitted"},
+         "channel": _CHANNEL},
          "required": [], "additionalProperties": False}},
     {"name": "relay.busy",
      "description": (
@@ -255,16 +325,27 @@ RELAY_MCP_TOOLS: list[dict[str, Any]] = [
          "session_id": {"type": "string",
                         "description": "Agent-session correlation label"},
          "kind": {"type": "string", "enum": ["message", "turn", "repair"],
-                  "description": "Application packet kind after canonical inspection"}},
+                  "description": "Application packet kind after canonical inspection"},
+         "channel": _CHANNEL},
          "required": ["message_id"], "additionalProperties": False}},
     {"name": "relay.reply",
      "description": (
          "Answer an operator message returned by relay.check. The reply "
-         "appears in the Dashboard Relay tab and in `arena-relay recv`."),
+         "appears in the Dashboard Relay tab and in `arena-relay recv`. For a "
+         "message taken from a `channel`, pass the same channel: the reply "
+         "goes to the program that is waiting on the gateway. format=json "
+         "lets that reply carry tool calls or an error instead of plain text."),
      "inputSchema": {"type": "object", "properties": {
          "in_reply_to": {"type": "string",
                          "description": "Message id from relay.check"},
-         "body": {"type": "string", "description": "Reply text"}},
+         "body": {"type": "string", "description": "Reply text"},
+         "format": {"type": "string", "enum": ["text", "json"], "default": "text",
+                    "description": (
+                        "text: the body is the answer. json: the body is a JSON object "
+                        "with `content` and/or `tool_calls` "
+                        "([{\"name\": ..., \"arguments\": {...}}]), or `error`; it is "
+                        "checked before it is stored.")},
+         "channel": _CHANNEL},
          "required": ["in_reply_to", "body"], "additionalProperties": False}},
     {"name": "relay.send",
      "description": (
@@ -272,6 +353,7 @@ RELAY_MCP_TOOLS: list[dict[str, Any]] = [
          "mid-task, or a heads-up. It is queued; the operator may not be "
          "looking. Does not block."),
      "inputSchema": {"type": "object", "properties": {
-         "body": {"type": "string", "description": "Message text"}},
+         "body": {"type": "string", "description": "Message text"},
+         "channel": _CHANNEL},
          "required": ["body"], "additionalProperties": False}},
 ]
