@@ -90,6 +90,35 @@
     renamed or cleaned up by a command, and a caller cannot ask for an answer
     in a format other than the two it is given. Tracked in #855.
 
+### Relay: the MCP tools take a channel, and `relay.reply` takes a format (#855)
+
+- `relay.status`, `relay.check`, `relay.resume`, `relay.busy` and
+    `relay.reply` take an optional `channel`. Without it they work on the
+    operator mailbox, as before. With it they work on that channel's mailbox,
+    which is where the gateway puts the requests of a program whose `model`
+    is that name. `relay.check` on a channel is also what tells the gateway
+    that somebody is listening there. The name is the one `relay.status`
+    lists; a value that is not a string is refused. `relay.send` has no
+    channel: a program on the gateway gets answers to its requests and
+    nothing else.
+- `relay.reply` takes `format`: `text` (the default) or `json`. A `json`
+    reply carries `content`, `tool_calls` or `error`, and is checked before it
+    is stored, with the reasons `POST /v1/relay/reply` gives.
+- Before this a session that had only MCP could not answer a gateway request.
+    Measured on a running bridge: a program waited on
+    `/openai/v1/chat/completions`, the session called `relay.check` with
+    `wait: 10`, and the program got `503 agent_unavailable`, because the tool
+    read the operator mailbox and the request was in `channels/agent`.
+- `relay.status` also returns `channels`, the names on disk. The calls that
+    `relay.check` and `relay.resume` suggest in their answers repeat the
+    channel.
+- An argument a relay tool does not have is now an error that names it:
+    `relay.check has no argument 'chanel'; it takes channel, session_id,
+    wait`. The schemas always said `additionalProperties: false`, but nothing
+    enforced it for these tools: `relay.check {"channel": "bot"}` on an older
+    bridge is answered from the operator mailbox, and the caller claims a
+    message that was not meant for it.
+
 ### MCP: `fs.read` says when the file is longer than what it returned (#869)
 
 - `fs.read` returns at most `max_bytes` bytes, 200 000 by default. For a
