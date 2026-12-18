@@ -108,7 +108,12 @@ def _mailbox(ctx, name: str, args: dict[str, Any]) -> Path:
             f"{name} has no argument {', '.join(repr(key) for key in unknown)}; "
             f"it takes {', '.join(sorted(_accepted_arguments(name)))}"
         )
-    return channels.channel_root(_relay_root(ctx), args.get("channel") or "")
+    channel = args.get("channel")
+    if channel is not None and not isinstance(channel, str):
+        # `0` or `false` is not "no channel": read as one, the call would
+        # go to the operator's mailbox and claim a message meant for it.
+        raise ValueError(f"channel must be a string, not {type(channel).__name__}")
+    return channels.channel_root(_relay_root(ctx), channel or "")
 
 
 def _reply_envelope(args: dict[str, Any]) -> store.Envelope:
@@ -129,6 +134,12 @@ def _also(args: dict[str, Any]) -> str:
     """The ``channel`` argument to repeat in the call a result suggests, or nothing."""
     channel = args.get("channel") or ""
     return f', channel="{channel}"' if channel else ""
+
+
+def _on(args: dict[str, Any]) -> str:
+    """The same, for a suggested call that has no other argument."""
+    channel = args.get("channel") or ""
+    return f'(channel="{channel}")' if channel else ""
 
 
 def _nothing_waiting(args: dict[str, Any]) -> str:
@@ -183,7 +194,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
         if msg is None:
             return text_content(
                 "No unfinished claimed message is available to resume. "
-                "Call relay.status before claiming new work."
+                f"Call relay.status{_on(args)} before claiming new work."
             )
         age = max(0.0, time.time() - msg.created_at)
         return text_content(
@@ -234,7 +245,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
             if lifecycle.outstanding_depth(root):
                 return text_content(
                     "No queued messages. Durable claimed/busy work exists; "
-                    "call relay.status, then relay.resume after confirming the "
+                    f"call relay.status{_on(args)}, then relay.resume{_on(args)} after confirming the "
                     "previous agent session is no longer active."
                 )
             return text_content(_nothing_waiting(args))

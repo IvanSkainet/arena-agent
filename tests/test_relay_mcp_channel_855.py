@@ -79,6 +79,30 @@ def test_check_without_a_channel_does_not_see_a_channel(ctx, root):
     assert store.inbox_depth(channels.channel_root(root, "bot")) == 1
 
 
+@pytest.mark.parametrize("value", [0, False, 7, ["bot"], {"name": "bot"}])
+def test_a_channel_that_is_not_a_string_is_refused_and_claims_nothing(ctx, root, value):
+    _queue(root, "", "for the operator")
+    result = _call(ctx, "relay.check", channel=value)
+    assert result.get("isError") is True
+    assert _text(result) == f"ERROR: channel must be a string, not {type(value).__name__}"
+    assert store.inbox_depth(root) == 1
+
+
+def test_unfinished_work_on_a_channel_is_pointed_at_with_the_channel(ctx, root):
+    _queue(root, "bot", "long job")
+    _call(ctx, "relay.check", channel="bot")
+    text = _text(_call(ctx, "relay.check", channel="bot"))
+    assert 'call relay.status(channel="bot"), then relay.resume(channel="bot") after' in text
+    _queue(root, "", "operator job")
+    _call(ctx, "relay.check")
+    assert "call relay.status, then relay.resume after" in _text(_call(ctx, "relay.check"))
+
+
+def test_nothing_to_resume_on_a_channel_points_at_its_status(ctx, root):
+    assert 'Call relay.status(channel="bot") before' in _text(_call(ctx, "relay.resume", channel="bot"))
+    assert "Call relay.status before" in _text(_call(ctx, "relay.resume"))
+
+
 def test_an_empty_channel_is_named_in_the_answer(ctx, root):
     assert _text(_call(ctx, "relay.check", channel="bot")) == 'No messages waiting on channel "bot".'
     assert _text(_call(ctx, "relay.check")) == "No operator messages waiting."
@@ -104,7 +128,8 @@ def test_check_on_a_channel_is_what_makes_the_gateway_see_a_listener(ctx, root):
     assert store.agent_poll_age(lane) is None
     _call(ctx, "relay.check", channel="bot")
     age = store.agent_poll_age(lane)
-    assert age is not None and age < store.POLL_FRESH_S
+    assert age is not None
+    assert age < store.POLL_FRESH_S
     assert store.agent_poll_age(root) is None
 
 
