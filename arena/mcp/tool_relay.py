@@ -28,6 +28,8 @@ from __future__ import annotations
 import contextlib
 import json
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -130,25 +132,36 @@ def _reply_envelope(args: dict[str, Any]) -> store.Envelope:
     return store.Envelope(sender="agent", meta={"format": reply_format})
 
 
-def _also(args: dict[str, Any]) -> str:
-    """The ``channel`` argument to repeat in the call a result suggests, or nothing."""
-    channel = args.get("channel") or ""
-    return f', channel="{channel}"' if channel else ""
+@dataclass(frozen=True)
+class _Call:
+    """One relay tool call: its arguments, the mailbox it is about, and the relay directory that mailbox is in."""
 
+    args: dict[str, Any]
+    root: Path
+    base: Path
 
-def _on(args: dict[str, Any]) -> str:
-    """The same, for a suggested call that has no other argument."""
-    channel = args.get("channel") or ""
-    return f'(channel="{channel}")' if channel else ""
+    def text(self, key: str) -> str:
+        """The argument as text; empty when it is absent or null."""
+        return str(self.args.get(key) or "")
 
+    @property
+    def channel(self) -> str:
+        """The channel the call names; empty for the operator's mailbox."""
+        return self.text("channel")
 
-def _nothing_waiting(args: dict[str, Any]) -> str:
-    """What `relay.check` says about an empty mailbox; a channel is named, because its messages are not the operator's."""
-    channel = args.get("channel") or ""
-    return f'No messages waiting on channel "{channel}".' if channel else "No operator messages waiting."
+    @property
+    def also(self) -> str:
+        """The ``channel`` argument to repeat in the call a result suggests, or nothing."""
+        return f', channel="{self.channel}"' if self.channel else ""
+
+    @property
+    def on(self) -> str:
+        """The same, for a suggested call that has no other argument."""
+        return f'(channel="{self.channel}")' if self.channel else ""
 
 
 def _clamp_wait(raw: Any) -> float:
+    """The wait in seconds, kept between 0 and the limit; 0 for anything that is not a number."""
     try:
         value = float(raw)
     except (TypeError, ValueError):
@@ -159,6 +172,7 @@ def _clamp_wait(raw: Any) -> float:
 
 
 def _clamp_limit(raw: Any) -> int:
+    """The number of rows, kept between 1 and 200; 50 for anything that is not a number."""
     try:
         value = int(raw)
     except (TypeError, ValueError, OverflowError):
@@ -166,123 +180,126 @@ def _clamp_limit(raw: Any) -> int:
     return max(1, min(value, 200))
 
 
-def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
-    """Handle relay.* MCP tools. Returns None for names we do not own."""
-    if name not in RELAY_TOOL_NAMES:
-        return None
+def _status(call: _Call) -> dict[str, Any]:
+    """relay.status: the lifecycle of the mailbox, and the names of the channels."""
+    snapshot = lifecycle.relay_snapshot(call.root, limit=_clamp_limit(call.args.get("limit", 50)))
+    snapshot["channels"] = channels.list_channels(call.base)
+    return text_content(json.dumps(snapshot, ensure_ascii=False, indent=2))
 
+
+def _resume(call: _Call) -> dict[str, Any]:
+    """relay.resume: hand back unfinished claimed or busy work."""
     try:
-        root = _mailbox(ctx, name, args)
-    except (RuntimeError, ValueError) as exc:
-        return _refused(exc)
-    also = _also(args)
-
-    if name == "relay.status":
-        snapshot = lifecycle.relay_snapshot(root, limit=_clamp_limit(args.get("limit", 50)))
-        snapshot["channels"] = channels.list_channels(_relay_root(ctx))
-        return text_content(json.dumps(snapshot, ensure_ascii=False, indent=2))
-
-    if name == "relay.resume":
-        target = str(args.get("message_id") or "").strip()
-        try:
-            msg = lifecycle.resume_claimed(root, target)
-        except ValueError as exc:
-            return {
-                "isError": True,
-                "content": [{"type": "text", "text": f"ERROR: {exc}"}],
-            }
-        if msg is None:
-            return text_content(
-                "No unfinished claimed message is available to resume. "
-                f"Call relay.status{_on(args)} before claiming new work."
-            )
-        age = max(0.0, time.time() - msg.created_at)
-        return text_content(
-            f"Resumable {msg.lifecycle} message from {msg.sender} "
-            f"(id {msg.id}, sent {age:.0f}s ago, meta="
-            f"{json.dumps(msg.meta, ensure_ascii=False)}):\n\n{msg.body}\n\n"
-            "This is durable transport state, not conversation memory. "
-            f"Read canonical host files, then call relay.busy(message_id=\"{msg.id}\", "
-            f"session_id=\"...\"{also}) before authoring."
-        )
-
-    if name == "relay.busy":
-        target = str(args.get("message_id") or "").strip()
-        if not target:
-            return {
-                "isError": True,
-                "content": [
-                    {"type": "text", "text": "ERROR: message_id is required"}
-                ],
-            }
-        try:
-            msg = lifecycle.mark_busy(
-                root,
-                target,
-                claimed_by=str(args.get("session_id") or ""),
-                kind=str(args.get("kind") or ""),
-            )
-        except ValueError as exc:
-            return {
-                "isError": True,
-                "content": [{"type": "text", "text": f"ERROR: {exc}"}],
-            }
-        return text_content(
-            f"Message {msg.id} is now busy under session "
-            f"{msg.claimed_by or '(unspecified)'}."
-        )
-
-    if name == "relay.check":
-        # Presence bookkeeping must never block durable message delivery.
-        with contextlib.suppress(OSError):
-            store.record_agent_poll(
-                root, session_id=str(args.get("session_id") or "")
-            )
-        wait = _clamp_wait(args.get("wait", 0))
-        msg = (store.wait_for_message(root, timeout=wait) if wait > 0
-               else store.claim_next(root))
-        if msg is None:
-            if lifecycle.outstanding_depth(root):
-                return text_content(
-                    "No queued messages. Durable claimed/busy work exists; "
-                    f"call relay.status{_on(args)}, then relay.resume{_on(args)} after confirming the "
-                    "previous agent session is no longer active."
-                )
-            return text_content(_nothing_waiting(args))
-        age = max(0.0, time.time() - msg.created_at)
-        return text_content(
-            f"Claimed message from {msg.sender} (id {msg.id}, sent "
-            f"{age:.0f}s ago, meta={json.dumps(msg.meta, ensure_ascii=False)}):\n\n"
-            f"{msg.body}\n\nMark active processing with "
-            f"relay.busy(message_id=\"{msg.id}\", session_id=\"...\"{also}). "
-            f"Reply with relay.reply(in_reply_to=\"{msg.id}\", body=\"...\"{also}).")
-
-    if name == "relay.reply":
-        target = str(args.get("in_reply_to") or "").strip()
-        body = args.get("body", "")
-        if not target:
-            return {"isError": True, "content": [{"type": "text", "text":
-                    "ERROR: in_reply_to is required (the id from relay.check)"}]}
-        try:
-            store.post_reply(root, target, body, _reply_envelope(args))
-        except ValueError as exc:
-            return {"isError": True,
-                    "content": [{"type": "text", "text": f"ERROR: {exc}"}]}
-        return text_content(f"Replied to {target}.")
-
-    # relay.send -- the agent starting a thread, e.g. asking a question
-    # mid-task rather than guessing.
-    body = args.get("body", "")
-    try:
-        msg = store.send_message(root, body, store.Envelope(sender="agent"))
+        msg = lifecycle.resume_claimed(call.root, call.text("message_id").strip())
     except ValueError as exc:
-        return {"isError": True,
-                "content": [{"type": "text", "text": f"ERROR: {exc}"}]}
+        return _refused(exc)
+    if msg is None:
+        return text_content(
+            "No unfinished claimed message is available to resume. "
+            f"Call relay.status{call.on} before claiming new work."
+        )
+    age = max(0.0, time.time() - msg.created_at)
+    return text_content(
+        f"Resumable {msg.lifecycle} message from {msg.sender} "
+        f"(id {msg.id}, sent {age:.0f}s ago, meta="
+        f"{json.dumps(msg.meta, ensure_ascii=False)}):\n\n{msg.body}\n\n"
+        "This is durable transport state, not conversation memory. "
+        f"Read canonical host files, then call relay.busy(message_id=\"{msg.id}\", "
+        f"session_id=\"...\"{call.also}) before authoring."
+    )
+
+
+def _busy(call: _Call) -> dict[str, Any]:
+    """relay.busy: mark a claimed message as being worked on."""
+    target = call.text("message_id").strip()
+    if not target:
+        return _refused("message_id is required")
+    try:
+        msg = lifecycle.mark_busy(call.root, target, claimed_by=call.text("session_id"), kind=call.text("kind"))
+    except ValueError as exc:
+        return _refused(exc)
+    return text_content(f"Message {msg.id} is now busy under session {msg.claimed_by or '(unspecified)'}.")
+
+
+def _nothing_claimed(call: _Call) -> str:
+    """What `relay.check` says when it claimed nothing: unfinished work is pointed at, an empty channel is named."""
+    if lifecycle.outstanding_depth(call.root):
+        return (
+            "No queued messages. Durable claimed/busy work exists; "
+            f"call relay.status{call.on}, then relay.resume{call.on} after confirming the "
+            "previous agent session is no longer active."
+        )
+    if call.channel:
+        # Its messages are not the operator's, so the answer does not say they are.
+        return f'No messages waiting on channel "{call.channel}".'
+    return "No operator messages waiting."
+
+
+def _check(call: _Call) -> dict[str, Any]:
+    """relay.check: claim the oldest queued message, waiting for one when asked."""
+    # Presence bookkeeping must never block durable message delivery.
+    with contextlib.suppress(OSError):
+        store.record_agent_poll(call.root, session_id=call.text("session_id"))
+    wait = _clamp_wait(call.args.get("wait", 0))
+    msg = store.wait_for_message(call.root, timeout=wait) if wait > 0 else store.claim_next(call.root)
+    if msg is None:
+        return text_content(_nothing_claimed(call))
+    age = max(0.0, time.time() - msg.created_at)
+    return text_content(
+        f"Claimed message from {msg.sender} (id {msg.id}, sent "
+        f"{age:.0f}s ago, meta={json.dumps(msg.meta, ensure_ascii=False)}):\n\n"
+        f"{msg.body}\n\nMark active processing with "
+        f"relay.busy(message_id=\"{msg.id}\", session_id=\"...\"{call.also}). "
+        f"Reply with relay.reply(in_reply_to=\"{msg.id}\", body=\"...\"{call.also}).")
+
+
+def _reply(call: _Call) -> dict[str, Any]:
+    """relay.reply: answer a claimed message."""
+    target = call.text("in_reply_to").strip()
+    if not target:
+        return _refused("in_reply_to is required (the id from relay.check)")
+    try:
+        store.post_reply(call.root, target, call.args.get("body", ""), _reply_envelope(call.args))
+    except ValueError as exc:
+        return _refused(exc)
+    return text_content(f"Replied to {target}.")
+
+
+def _send(call: _Call) -> dict[str, Any]:
+    """relay.send: queue a message from the agent."""
+    # The agent starting a thread, e.g. asking a question mid-task rather
+    # than guessing.
+    try:
+        msg = store.send_message(call.root, call.args.get("body", ""), store.Envelope(sender="agent"))
+    except ValueError as exc:
+        return _refused(exc)
     return text_content(
         f"Queued as {msg.id}. The operator sees this in the Dashboard "
         f"Relay tab or via `arena-relay recv`. Nothing guarantees they are "
         f"looking right now -- use relay.check(wait=25) if you need an "
         f"answer before continuing.")
+
+
+_HANDLERS: dict[str, Callable[[_Call], dict[str, Any]]] = {
+    "relay.status": _status,
+    "relay.resume": _resume,
+    "relay.busy": _busy,
+    "relay.check": _check,
+    "relay.reply": _reply,
+    "relay.send": _send,
+}
+
+
+def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
+    """Handle relay.* MCP tools. Returns None for names we do not own."""
+    handler = _HANDLERS.get(name)
+    if handler is None:
+        return None
+    try:
+        root = _mailbox(ctx, name, args)
+    except (RuntimeError, ValueError) as exc:
+        return _refused(exc)
+    return handler(_Call(args, root, _relay_root(ctx)))
 
 
 # One wording for all six tools. The name is what an OpenAI client sends as

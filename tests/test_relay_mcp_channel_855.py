@@ -103,6 +103,11 @@ def test_nothing_to_resume_on_a_channel_points_at_its_status(ctx, root):
     assert "Call relay.status before" in _text(_call(ctx, "relay.resume"))
 
 
+def test_every_relay_tool_has_a_handler_and_a_schema():
+    assert set(R._HANDLERS) == set(R.RELAY_TOOL_NAMES)
+    assert {tool["name"] for tool in R.RELAY_MCP_TOOLS} == set(R.RELAY_TOOL_NAMES)
+
+
 def test_an_empty_channel_is_named_in_the_answer(ctx, root):
     assert _text(_call(ctx, "relay.check", channel="bot")) == 'No messages waiting on channel "bot".'
     assert _text(_call(ctx, "relay.check")) == "No operator messages waiting."
