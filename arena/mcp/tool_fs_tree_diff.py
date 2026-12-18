@@ -57,6 +57,7 @@ def _error(text: str) -> dict[str, Any]:
 
 def _handle_fs_tree(args: dict[str, Any], ctx) -> dict[str, Any]:
     """Show directory tree structure."""
+    walk = _TreeWalk.from_args(args, ctx)
     path, err = _validate_path(os.path.expanduser(args.get("path") or ""), ctx)
     if path is None:
         return err or _error("ERROR: path could not be checked")
@@ -66,7 +67,6 @@ def _handle_fs_tree(args: dict[str, Any], ctx) -> dict[str, Any]:
     if path.is_file():
         return text_content(f"{path.name}  (file, {path.stat().st_size} bytes)")
 
-    walk = _TreeWalk.from_args(args, ctx)
     _build_tree(path, "", 0, walk)
     if not walk.lines:
         return text_content(f"{path}\n(empty directory)")
