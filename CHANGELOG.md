@@ -168,14 +168,20 @@
     home directory returned the lines of `~/.ssh/authorized_keys`. When
     files were left out the answer ends with `(N file(s) were not searched:
     the sensitive-path rule closes them.)`, so a search that skipped them
-    does not read as a complete one. The limit of 500 files counts the
-    files that are searched; files the rule closes take none of it.
+    does not read as a complete one. N counts the entries the walk looked
+    at before it had its 500 files; what comes after the limit is not
+    looked at and not counted. The limit counts the files the rule lets
+    through, so files the rule closes take none of it. A file that is let
+    through and then turns out too large or unreadable still takes a
+    place, as before.
 - `fs.search` or `fs.grep` pointed straight at a listed file now answers
     `BLOCKED`; it used to answer "No matches found".
 - `fs.tree` does not go into such a directory, or through a link that leads
     into one or out of the home directory (`public` -> `.ssh` used to list
-    `public/authorized_keys`). The directory is still named, as
-    `autonomy/  (closed: not listed)`.
+    `public/authorized_keys`). A closed directory with an ordinary name is
+    still named, as `autonomy/  (closed: not listed)` or `public/  (closed:
+    not listed)`. Names that begin with a dot, `.ssh` among them, were never
+    part of a tree and are not now.
 - The path that is checked is the path that is opened: the rule is asked
     about the resolved path the tool then uses. What is not covered is a
     link put in place between the check and the open; the REST file routes
