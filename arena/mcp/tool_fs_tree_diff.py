@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ def _validate_path(path_str: str, ctx) -> tuple[Path | None, dict[str, Any] | No
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
-    reason = fs_policy.refusal(Path(path_str))
+    reason = fs_policy.refusal(Path(path_str), resolved=resolved)
     if reason is not None:
         return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None
@@ -70,52 +71,82 @@ def _handle_fs_tree(args: dict[str, Any], ctx) -> dict[str, Any]:
     if path.is_file():
         return text_content(f"{path.name}  (file, {path.stat().st_size} bytes)")
 
-    entries = []
-    _build_tree(path, "", 0, max_depth, show_files, glob_filter, entries)
+    entries: list[str] = []
+    _build_tree(path, "", 0, _TreeOptions(max_depth, show_files, glob_filter, ctx), entries)
     if not entries:
         return text_content(f"{path}\n(empty directory)")
     return text_content("\n".join(entries))
 
 
-def _build_tree(dir_path: Path, prefix: str, depth: int, max_depth: int, show_files: bool, glob_filter: str, entries: list[str]) -> None:
-    """Recursively build tree lines."""
-    if depth >= max_depth or len(entries) >= _MAX_TREE_ENTRIES:
-        return
+@dataclass(frozen=True)
+class _TreeOptions:
+    """What one `fs.tree` call asked for, and the bridge context its checks need."""
+
+    max_depth: int
+    show_files: bool
+    glob_filter: str
+    ctx: Any
+
+    def closed(self, directory: Path) -> bool:
+        """Whether the tree must not go into this directory.
+
+        The starting path was checked, but a directory met on the way need
+        not be what its name says: `public` can be a link to `.ssh`, or to
+        a place outside the home directory, and `is_dir()` follows links.
+        The entry is asked the two questions the starting path was asked,
+        about the directory it resolves to.
+        """
+        try:
+            resolved = directory.resolve()
+        except (OSError, RuntimeError):
+            return True
+        if not self.ctx.under_root(resolved, Path.home().resolve()):
+            return True
+        return fs_policy.refusal(directory, resolved=resolved) is not None
+
+
+def _visible(dir_path: Path, options: _TreeOptions) -> list[Path] | None:
+    """The entries of a directory the tree shows, directories first; None when it cannot be read."""
     try:
         items = sorted(dir_path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-    except (PermissionError, OSError):
-        return
-
-    # Filter
-    filtered = []
+    except OSError:
+        return None
+    shown = []
     for item in items:
-        if item.name.startswith("."):
-            continue
-        if item.name in {"__pycache__", "node_modules", ".git", "venv", ".venv"}:
+        if item.name.startswith(".") or item.name in {"__pycache__", "node_modules", "venv"}:
             continue
         if item.is_dir():
-            filtered.append(item)
-        elif show_files:
-            if glob_filter:
-                if item.match(glob_filter):
-                    filtered.append(item)
-            else:
-                filtered.append(item)
+            shown.append(item)
+        elif options.show_files and (not options.glob_filter or item.match(options.glob_filter)):
+            shown.append(item)
+    return shown
+
+
+def _build_tree(dir_path: Path, prefix: str, depth: int, options: _TreeOptions, entries: list[str]) -> None:
+    """Recursively build tree lines."""
+    if depth >= options.max_depth or len(entries) >= _MAX_TREE_ENTRIES:
+        return
+    filtered = _visible(dir_path, options)
+    if filtered is None:
+        return
 
     for i, item in enumerate(filtered):
-        is_last = (i == len(filtered) - 1)
+        is_last = i == len(filtered) - 1
         connector = "└── " if is_last else "├── "
         if len(entries) >= _MAX_TREE_ENTRIES:
             entries.append(prefix + "└── ... (truncated)")
             return
-        if item.is_dir():
-            entries.append(prefix + connector + item.name + "/")
-            extension = "    " if is_last else "│   "
-            _build_tree(item, prefix + extension, depth + 1, max_depth, show_files, glob_filter, entries)
-        else:
+        if not item.is_dir():
             size = item.stat().st_size
             size_str = f"  ({_format_size(size)})" if size > 0 else ""
             entries.append(prefix + connector + item.name + size_str)
+        elif options.closed(item):
+            # Named, so the tree does not pretend it is not there; not entered.
+            entries.append(prefix + connector + item.name + "/  (closed: not listed)")
+        else:
+            entries.append(prefix + connector + item.name + "/")
+            extension = "    " if is_last else "│   "
+            _build_tree(item, prefix + extension, depth + 1, options, entries)
 
 
 def _format_size(size: int) -> str:

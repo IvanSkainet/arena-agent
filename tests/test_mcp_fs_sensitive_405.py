@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from arena.mcp import standalone_tools
+from arena.mcp import fs_policy, standalone_tools
 from arena.mcp.tool_fs import handle_fs_tool
 from arena.mcp.tool_fs_search import handle_fs_search_tool
 from arena.mcp.tool_fs_tree_diff import handle_fs_tree_diff_tool
@@ -217,6 +217,84 @@ def test_search_does_not_follow_a_link_to_a_listed_file_or_out_of_home(home: Pat
     assert f"{PRIVATE} .env" not in text
     assert f"{PRIVATE} .ssh/authorized_keys" not in text
     assert f"{PRIVATE} outside" not in text
+
+
+def test_search_goes_on_past_an_entry_that_cannot_be_resolved(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A link to itself makes `resolve()` raise on Python 3.11 and 3.12; here it is made to raise on any."""
+    broken = home / "notes" / "a-loop"
+    broken.write_text("x", encoding="utf-8")
+    real_resolve = Path.resolve
+
+    def resolve(self: Path, *args, **kwargs) -> Path:
+        if self.name == "a-loop":
+            raise RuntimeError(f"Symlink loop from {self!s}")
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    for glob in ("", "*"):
+        arguments = {"path": str(home / "notes"), "pattern": PRIVATE} | ({"glob": glob} if glob else {})
+        result = handle_fs_search_tool("fs.search", arguments, ctx=_Ctx())
+        assert not result.get("isError"), _text(result)
+        assert f"{PRIVATE} notes/ssh.txt" in _text(result)
+
+
+def test_closed_files_take_none_of_the_room_for_files_to_search(home: Path) -> None:
+    for index in range(520):
+        (home / "autonomy" / f"{index:04}.txt").write_text(f"{PRIVATE} closed\n", encoding="utf-8")
+    text = _text(
+        handle_fs_search_tool(
+            "fs.search", {"path": str(home), "pattern": PRIVATE, "glob": "**/*.txt", "max_results": 200}, ctx=_Ctx()
+        )
+    )
+    assert f"{PRIVATE} notes/ssh.txt" in text
+    assert f"{PRIVATE} closed" not in text
+
+
+def test_search_says_how_many_files_it_left_out(home: Path) -> None:
+    (home / "notes" / "token.txt").write_text(f"{PRIVATE} token\n", encoding="utf-8")
+    found = _text(handle_fs_search_tool("fs.search", {"path": str(home / "notes"), "pattern": PRIVATE}, ctx=_Ctx()))
+    assert found.endswith("\n(1 file(s) were not searched: the sensitive-path rule closes them.)")
+    nothing = _text(handle_fs_search_tool("fs.search", {"path": str(home / "notes"), "pattern": "absent"}, ctx=_Ctx()))
+    assert nothing.startswith("No matches found for 'absent'")
+    assert nothing.endswith("\n(1 file(s) were not searched: the sensitive-path rule closes them.)")
+    whole = _text(handle_fs_search_tool("fs.search", {"path": str(home / "projects"), "pattern": PRIVATE}, ctx=_Ctx()))
+    assert "not searched" not in whole
+
+
+def test_a_match_is_reported_under_the_name_that_was_found(home: Path) -> None:
+    _link(home / "notes" / "alias.txt", home / "projects" / "aws" / "readme.md")
+    text = _text(handle_fs_search_tool("fs.search", {"path": str(home / "notes"), "pattern": "readme"}, ctx=_Ctx()))
+    assert f"{home / 'notes' / 'alias.txt'}:1:  {PRIVATE} projects/aws/readme.md" in text
+
+
+def test_the_path_that_is_checked_is_the_path_that_is_used(home: Path) -> None:
+    """A link retargeted between two resolutions must not be judged by one target and opened by the other."""
+    ordinary = home / "notes" / "ssh.txt"
+    _link(home / "moving.txt", ordinary)
+    assert fs_policy.refusal(home / "moving.txt") is None
+    assert fs_policy.refusal(home / "moving.txt", resolved=home / ".env") == "accessing .env is not allowed"
+    assert fs_policy.refusal(home / "moving.txt", resolved=home / ".ssh" / "authorized_keys") == (
+        "accessing files under .ssh/ is not allowed"
+    )
+    assert fs_policy.refusal(home / ".env", resolved=ordinary) == "accessing .env is not allowed"
+
+
+def test_a_tree_does_not_go_through_a_link_into_a_credential_directory_or_out_of_home(
+    home: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "elsewhere.txt").write_text("x", encoding="utf-8")
+    _link(home / "public", home / ".ssh")
+    _link(home / "far", outside)
+    text = _text(handle_fs_tree_diff_tool("fs.tree", {"path": str(home)}, ctx=_Ctx()))
+    assert "public/  (closed: not listed)" in text
+    assert "far/  (closed: not listed)" in text
+    assert "autonomy/  (closed: not listed)" in text
+    assert "authorized_keys" not in text
+    assert "elsewhere.txt" not in text
+    assert "posture.json" not in text
+    assert "ssh.txt" in text
 
 
 def test_diff_refuses_either_side(home: Path) -> None:

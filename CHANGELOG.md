@@ -133,18 +133,28 @@
     `.config/git`, the Firefox, Chrome and Chromium profiles, and
     `autonomy`. A listed file name is now refused in any letter case.
 - `fs.search` and `fs.grep` ask the same question about every file the walk
-    finds, and skip a file whose link leads to a listed file, into one of
+    finds, and leave out a file whose link leads to a listed file, into one of
     those directories, or out of the home directory. With a `glob` the walk
     used to enter hidden directories, so `glob: "authorized_keys"` from the
-    home directory returned the lines of `~/.ssh/authorized_keys`.
+    home directory returned the lines of `~/.ssh/authorized_keys`. When
+    files were left out the answer ends with `(N file(s) were not searched:
+    the sensitive-path rule closes them.)`, so a search that skipped them
+    does not read as a complete one. The limit of 500 files counts the
+    files that are searched; files the rule closes take none of it.
 - `fs.search` or `fs.grep` pointed straight at a listed file now answers
     `BLOCKED`; it used to answer "No matches found".
-- Not changed: `fs.tree` started above such a directory still shows its
-    name when the name does not begin with a dot (`autonomy/`), because it
-    prints names and sizes only. The rule matches a directory called
-    `autonomy` anywhere in the path, as it does for the REST routes, so
-    `fs.read` no longer opens the bridge's own source files under
-    `arena/autonomy/` in a checkout; `exec` and `git` are not affected.
+- `fs.tree` does not go into such a directory, or through a link that leads
+    into one or out of the home directory (`public` -> `.ssh` used to list
+    `public/authorized_keys`). The directory is still named, as
+    `autonomy/  (closed: not listed)`.
+- The path that is checked is the path that is opened: the rule is asked
+    about the resolved path the tool then uses. What is not covered is a
+    link put in place between the check and the open; the REST file routes
+    have the same window (#881).
+- The rule matches a directory called `autonomy` anywhere in the path, as
+    it does for the REST routes, so `fs.read` no longer opens the bridge's
+    own source files under `arena/autonomy/` in a checkout (#878); `exec`
+    and `git` are not affected.
 
 ## v4.173.0 — 2026-12-15
 

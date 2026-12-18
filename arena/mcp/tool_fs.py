@@ -35,7 +35,7 @@ def _validate_home_path(path: str, ctx, action: str = "accessing") -> tuple[Path
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
-    reason = fs_policy.refusal(Path(path), action)
+    reason = fs_policy.refusal(Path(path), action, resolved=resolved)
     if reason is not None:
         return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None

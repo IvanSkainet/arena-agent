@@ -17,24 +17,33 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from arena.files.sandbox import _sensitivity_error
+from arena.files.sandbox import SENSITIVE_FILE_BASENAMES, _sensitivity_error
 
 
-def refusal(raw: Path, action: str = "accessing") -> str | None:
+def refusal(raw: Path, action: str = "accessing", *, resolved: Path | None = None) -> str | None:
     """Why this path is off-limits, in the words of the shared rule; None when it is not.
 
-    ``raw`` is the path as the caller sent it (after ``~`` expansion), not the
-    resolved one: the rule looks at both the name that was asked for and the
-    name it resolves to. Every resolved component is checked, from the
-    filesystem root down, as the standalone server does.
+    ``raw`` is the path as the caller sent it (after ``~`` expansion): its
+    name is compared with the listed names in any letter case. ``resolved``
+    is the path the tool is going to open. The rule is asked about that
+    path, every component from the filesystem root down, as the standalone
+    server asks it.
+
+    A caller that has already resolved the path passes it in, so the path
+    that is checked is the path that is used. Resolving a second time here
+    would let a link that was retargeted between the two resolutions be
+    judged by its new target and opened by its old one.
 
     A path that cannot be resolved is refused. Before the check existed such
     a path raised out of the handler; an answer that names the path is the
     more useful of the two ways to say no.
     """
+    listed = {name.casefold() for name in SENSITIVE_FILE_BASENAMES}
+    if raw.name.casefold() in listed:
+        return f"{action} {raw.name} is not allowed"
     try:
-        base = Path(raw.resolve().anchor)
-        error = _sensitivity_error(raw, base, action=action)
+        target = raw.resolve() if resolved is None else resolved
+        error = _sensitivity_error(target, Path(target.anchor), action=action)
     except (OSError, RuntimeError):
         return f"{action} {raw.name} is not allowed"
     return None if error is None else error[0]

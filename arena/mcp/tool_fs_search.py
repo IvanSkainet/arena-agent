@@ -11,14 +11,12 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
 from arena.mcp import fs_policy
 from arena.mcp.tool_utils import text_content
-
-_MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
 
 # Safety limits
 _MAX_FILES_SCANNED = 500
@@ -34,23 +32,72 @@ def _validate_search_path(path: str, ctx) -> tuple[Path | None, dict[str, Any] |
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
-    reason = fs_policy.refusal(Path(path))
+    reason = fs_policy.refusal(Path(path), resolved=resolved)
     if reason is not None:
         return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None
 
 
-def _may_read(fpath: Path, ctx) -> bool:
-    """Whether a file the walk found may be opened.
+def _readable(fpath: Path, ctx) -> Path | None:
+    """The resolved file to open for an entry the walk found; None when it is closed.
 
     The walk starts inside the home directory, but what it finds need not
     stay there: a link met on the way can point at a listed file, into a
     credential directory, or out of the home directory altogether. Each
-    file is therefore asked the same two questions as the starting path.
+    entry is therefore asked the same two questions as the starting path,
+    and the answer is about the resolved path, which is the one that is
+    then opened. An entry that cannot be resolved (a link to itself) is
+    closed too; the walk goes on without it.
     """
-    if not ctx.under_root(fpath.resolve(), Path.home().resolve()):
-        return False
-    return fs_policy.refusal(fpath) is None
+    try:
+        resolved = fpath.resolve()
+    except (OSError, RuntimeError):
+        return None
+    if not ctx.under_root(resolved, Path.home().resolve()):
+        return None
+    if fs_policy.refusal(fpath, resolved=resolved) is not None:
+        return None
+    return resolved
+
+
+@dataclass
+class _Found:
+    """What a walk found: the files to search, as (name to show, file to open), and how many it left out."""
+
+    files: list[tuple[Path, Path]] = field(default_factory=list)
+    closed: int = 0
+
+    def add(self, fpath: Path, ctx) -> None:
+        """Keep the entry when it may be opened and there is room; count it when it is closed."""
+        target = _readable(fpath, ctx)
+        if target is None:
+            self.closed += 1
+        elif not self.full:
+            self.files.append((fpath, target))
+
+    @property
+    def full(self) -> bool:
+        return len(self.files) >= _MAX_FILES_SCANNED
+
+    def note(self) -> str:
+        """A line for the answer when files were left out, so a search that skipped them does not read as complete."""
+        if not self.closed:
+            return ""
+        return f"\n({self.closed} file(s) were not searched: the sensitive-path rule closes them.)"
+
+
+def _scan(found: _Found, regex: re.Pattern, context_lines: int, max_results: int) -> tuple[list[dict[str, Any]], int]:
+    """Search the files that were found; returns the matches and how many files were read."""
+    results: list[dict[str, Any]] = []
+    scanned = 0
+    for shown, target in found.files:
+        scanned += 1
+        for match in _search_file(target, regex, context_lines):
+            match["file"] = str(shown)
+            results.append(match)
+        if len(results) >= max_results:
+            return results[:max_results], scanned
+    return results, scanned
 
 
 def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
@@ -82,29 +129,17 @@ def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, 
 
     # Determine search root
     if path.is_file():
-        search_files = [path]
+        found = _Found(files=[(path, path)])
     elif path.is_dir():
-        search_files = _collect_files(path, glob_filter)
+        found = _collect_files(path, glob_filter, ctx)
     else:
         return {"isError": True, "content": [{"type": "text", "text": f"ERROR: path not found: {path}"}]}
 
-    results = []
-    files_scanned = 0
-    for fpath in search_files:
-        if files_scanned >= _MAX_FILES_SCANNED:
-            break
-        if not _may_read(fpath, ctx):
-            continue
-        files_scanned += 1
-        matches = _search_file(fpath, regex, context_lines)
-        results.extend(matches)
-        if len(results) >= max_results:
-            results = results[:max_results]
-            break
+    results, files_scanned = _scan(found, regex, context_lines, max_results)
 
     # Format output
     if not results:
-        return text_content(f"No matches found for '{pattern}' in {path}")
+        return text_content(f"No matches found for '{pattern}' in {path}{found.note()}")
 
     lines = [f"Found {len(results)} match(es) for '{pattern}' in {path} ({files_scanned} files scanned):\n"]
     for m in results:
@@ -115,27 +150,32 @@ def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, 
         if context_lines > 0 and m.get("context_after"):
             for cl in m["context_after"]:
                 lines.append(f"{m['file']}:{cl['line']}:  {cl['text']}")
-    return text_content("\n".join(lines))
+    return text_content("\n".join(lines) + found.note())
 
 
-def _collect_files(root: Path, glob_filter: str) -> list[Path]:
-    """Collect files under root, optionally filtered by glob pattern."""
-    files = []
+def _collect_files(root: Path, glob_filter: str, ctx) -> _Found:
+    """Collect the files under root that may be opened, optionally filtered by glob pattern.
+
+    The limit counts files that will be searched. Files the rule closes
+    are counted apart and take none of the room, so a directory full of
+    them cannot crowd out the files after it.
+    """
+    found = _Found()
     if glob_filter:
-        files = sorted(root.rglob(glob_filter))
-        # Filter to only files, not directories
-        files = [f for f in files if f.is_file()]
-    else:
-        for dirpath, dirnames, filenames in os.walk(root):
-            # Skip hidden directories and common junk
-            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in {"__pycache__", "node_modules", ".git", "venv", ".venv"}]
-            for fname in sorted(filenames):
-                if fname in _MCP_BLOCKED_FILES:
-                    continue
-                files.append(Path(dirpath) / fname)
-            if len(files) >= _MAX_FILES_SCANNED:
+        for fpath in sorted(root.rglob(glob_filter)):
+            if found.full:
                 break
-    return files[:_MAX_FILES_SCANNED]
+            if fpath.is_file():
+                found.add(fpath, ctx)
+        return found
+    for dirpath, dirnames, filenames in os.walk(root):
+        # Skip hidden directories and common junk
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in {"__pycache__", "node_modules", ".git", "venv", ".venv"}]
+        for fname in sorted(filenames):
+            found.add(Path(dirpath) / fname, ctx)
+        if found.full:
+            break
+    return found
 
 
 def _search_file(fpath: Path, regex: re.Pattern, context_lines: int) -> list[dict[str, Any]]:
