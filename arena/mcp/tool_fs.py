@@ -16,8 +16,9 @@ from arena.mcp.tool_utils import text_content
 _MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
 
 
-# The verb a refusal uses for each tool; every other tool says "accessing".
-_REFUSAL_VERBS = {"fs.write": "writing", "fs.edit": "editing"}
+# The verb a refusal uses, by the tool's name after "fs."; every other tool
+# says "accessing".
+_REFUSAL_VERBS = {"write": "writing", "edit": "editing"}
 
 
 def _validate_home_path(path: str, ctx, action: str = "accessing") -> tuple[Path | None, dict[str, Any] | None]:
@@ -79,7 +80,7 @@ def handle_fs_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | 
         return _safe_edit_text_result(rollback_change(rollback_id, force=bool(args.get("force", False))))
 
     p = os.path.expanduser(args.get("path") or "")
-    path, err = _validate_home_path(p, ctx, _REFUSAL_VERBS.get(name, "accessing"))
+    path, err = _validate_home_path(p, ctx, _REFUSAL_VERBS.get(name.removeprefix("fs."), "accessing"))
     if err:
         return err
     assert path is not None  # the guard above already proved this
