@@ -36,17 +36,6 @@ from typing import Any
 from arena.mcp.tool_utils import text_content
 from arena.relay import answers, channels, lifecycle, store
 
-RELAY_TOOL_NAMES = frozenset(
-    {
-        "relay.busy",
-        "relay.check",
-        "relay.reply",
-        "relay.resume",
-        "relay.send",
-        "relay.status",
-    }
-)
-
 # Same cap as the HTTP layer, and for the same reason: a longer block
 # outlives typical proxy idle timeouts and wastes a worker.
 MAX_WAIT_S = 25.0
@@ -391,3 +380,6 @@ RELAY_MCP_TOOLS: list[dict[str, Any]] = [
          "channel": _CHANNEL},
          "required": ["body"], "additionalProperties": False}},
 ]
+
+# The names come from the schemas, so a tool cannot be listed without one.
+RELAY_TOOL_NAMES = frozenset(tool["name"] for tool in RELAY_MCP_TOOLS)

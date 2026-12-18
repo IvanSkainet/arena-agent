@@ -103,8 +103,15 @@ def test_nothing_to_resume_on_a_channel_points_at_its_status(ctx, root):
     assert "Call relay.status before" in _text(_call(ctx, "relay.resume"))
 
 
-def test_every_relay_tool_has_a_schema():
-    assert {tool["name"] for tool in R.RELAY_MCP_TOOLS} == set(R.RELAY_TOOL_NAMES)
+def test_the_six_relay_tools_are_the_ones_listed():
+    assert sorted(R.RELAY_TOOL_NAMES) == [
+        "relay.busy",
+        "relay.check",
+        "relay.reply",
+        "relay.resume",
+        "relay.send",
+        "relay.status",
+    ]
 
 
 @pytest.mark.parametrize("tool", sorted(R.RELAY_TOOL_NAMES))
