@@ -144,6 +144,53 @@
     `arena/mcp/fs_read.py`, and the tool description names the limit and the
     notice.
 
+### MCP: the bridge's `fs.*` tools refuse credential directories and links to listed files (#405)
+
+- The file tools of the bridge's MCP endpoint compared the name the caller
+    sent with the list of sensitive file names and went no further. A file
+    with an ordinary name in a credential directory was read and written:
+    `~/.ssh/authorized_keys`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`.
+    So was a listed file reached through a link with an ordinary name
+    (`notes.txt` -> `.env`). The REST file routes and the standalone MCP
+    server already refused all of these.
+- `fs.read`, `fs.view`, `fs.list`, `fs.write`, `fs.write_base64`, `fs.edit`,
+    `fs.create`, `fs.tree`, `fs.diff`, `fs.search` and `fs.grep` now ask the
+    rule the REST routes use, about the resolved path. The answer is
+    `BLOCKED: accessing files under .ssh/ is not allowed` (`writing` for
+    `fs.write`, `editing` for `fs.edit`). The directories are the existing
+    list: `.ssh`, `.aws`, `.gnupg`, `.docker`, `.kube`, `.config/gh`,
+    `.config/git`, the Firefox, Chrome and Chromium profiles, and
+    `autonomy`. A listed file name is now refused in any letter case.
+- `fs.search` and `fs.grep` ask the same question about every file the walk
+    finds, and leave out a file whose link leads to a listed file, into one of
+    those directories, or out of the home directory. With a `glob` the walk
+    used to enter hidden directories, so `glob: "authorized_keys"` from the
+    home directory returned the lines of `~/.ssh/authorized_keys`. When
+    files were left out the answer ends with `(N file(s) were not searched:
+    the sensitive-path rule closes them.)`, so a search that skipped them
+    does not read as a complete one. N counts the entries the walk looked
+    at before it had its 500 files; what comes after the limit is not
+    looked at and not counted. The limit counts the files the rule lets
+    through, so files the rule closes take none of it. A file that is let
+    through and then turns out too large or unreadable still takes a
+    place, as before.
+- `fs.search` or `fs.grep` pointed straight at a listed file now answers
+    `BLOCKED`; it used to answer "No matches found".
+- `fs.tree` does not go into such a directory, or through a link that leads
+    into one or out of the home directory (`public` -> `.ssh` used to list
+    `public/authorized_keys`). A closed directory with an ordinary name is
+    still named, as `autonomy/  (closed: not listed)` or `public/  (closed:
+    not listed)`. Names that begin with a dot, `.ssh` among them, were never
+    part of a tree and are not now.
+- The path that is checked is the path that is opened: the rule is asked
+    about the resolved path the tool then uses. What is not covered is a
+    link put in place between the check and the open; the REST file routes
+    have the same window (#881).
+- The rule matches a directory called `autonomy` anywhere in the path, as
+    it does for the REST routes, so `fs.read` no longer opens the bridge's
+    own source files under `arena/autonomy/` in a checkout (#878); `exec`
+    and `git` are not affected.
+
 ## v4.173.0 — 2026-12-15
 
 ### MCP: `/mcp?tools=` gives a short catalogue for a model (#828, #832)
