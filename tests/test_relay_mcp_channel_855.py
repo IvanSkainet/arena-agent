@@ -185,14 +185,21 @@ def test_status_of_a_channel_nobody_used_does_not_create_it(ctx, root):
     assert not (root / channels.CHANNELS_DIR / "typo").exists()
 
 
-def test_send_queues_on_the_channel(ctx, root):
-    _call(ctx, "relay.send", body="heads-up", channel="bot")
-    assert store.inbox_depth(channels.channel_root(root, "bot")) == 1
+# The tools that work on a mailbox a program can be waiting on. `relay.send`
+# is not one: nothing on a gateway channel reads a message nobody asked for.
+CHANNEL_TOOLS = sorted(R.RELAY_TOOL_NAMES - {"relay.send"})
+
+
+def test_send_has_no_channel_and_queues_nothing_when_given_one(ctx, root):
+    result = _call(ctx, "relay.send", body="heads-up", channel="bot")
+    assert result.get("isError") is True
+    assert _text(result) == "ERROR: relay.send has no argument 'channel'; it takes body"
     assert not store.inbox_depth(root)
+    assert not (root / channels.CHANNELS_DIR).exists()
 
 
 @pytest.mark.parametrize("name", ["../etc", "a/b", "A B", " ", "con", "x" * 200])
-@pytest.mark.parametrize("tool", sorted(R.RELAY_TOOL_NAMES))
+@pytest.mark.parametrize("tool", CHANNEL_TOOLS)
 def test_a_malformed_channel_is_refused_by_every_tool(ctx, root, tool, name):
     result = _call(ctx, tool, channel=name, **_usual(tool))
     assert result.get("isError") is True
@@ -212,13 +219,13 @@ def test_an_unknown_argument_is_refused_and_named(ctx, root, tool):
     result = _call(ctx, tool, chanel="bot", **_usual(tool))
     assert result.get("isError") is True
     assert _text(result).startswith(f"ERROR: {tool} has no argument 'chanel'; it takes ")
-    assert "channel" in _text(result)
+    assert ("channel" in _text(result)) == (tool in CHANNEL_TOOLS)
     assert store.inbox_depth(root) == 1
 
 
 def test_every_argument_a_schema_lists_is_accepted(ctx, root):
     for tool in R.RELAY_MCP_TOOLS:
-        assert "channel" in tool["inputSchema"]["properties"], tool["name"]
+        assert ("channel" in tool["inputSchema"]["properties"]) == (tool["name"] in CHANNEL_TOOLS), tool["name"]
         assert R._accepted_arguments(tool["name"]) == frozenset(tool["inputSchema"]["properties"])
     assert R._accepted_arguments("relay.nothing") == frozenset()
 

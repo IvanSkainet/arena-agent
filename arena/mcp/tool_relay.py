@@ -291,14 +291,19 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
     return handler(_Call(args, root, _relay_root(ctx)))
 
 
-# One wording for all six tools. The name is what an OpenAI client sends as
-# ``model``; without it a tool works on the operator mailbox, as before.
+# One wording for the five tools that take it; without it a tool works on
+# the operator mailbox, as before. `relay.send` has no channel: a program on
+# the gateway gets answers to its requests and nothing else, so a message
+# sent to a channel would have no reader but the session that sent it.
 _CHANNEL = {
     "type": "string",
     "description": (
-        "Relay channel to work on instead of the operator mailbox: the name an "
-        "OpenAI-style client sends as `model` (relay.status lists them). Omit for "
-        "the operator mailbox."),
+        "Relay channel to work on instead of the operator mailbox, by the name "
+        "relay.status lists. A program on the OpenAI-compatible gateway is on "
+        "the channel of its `model`; a model id that is not already a channel "
+        "name is folded into one (`gateway/Andy.v2` is `andy-v2-26d9513a`), so "
+        "the name in relay.status is the one that works. Omit for the operator "
+        "mailbox."),
 }
 
 RELAY_MCP_TOOLS: list[dict[str, Any]] = [
@@ -376,8 +381,7 @@ RELAY_MCP_TOOLS: list[dict[str, Any]] = [
          "mid-task, or a heads-up. It is queued; the operator may not be "
          "looking. Does not block."),
      "inputSchema": {"type": "object", "properties": {
-         "body": {"type": "string", "description": "Message text"},
-         "channel": _CHANNEL},
+         "body": {"type": "string", "description": "Message text"}},
          "required": ["body"], "additionalProperties": False}},
 ]
 

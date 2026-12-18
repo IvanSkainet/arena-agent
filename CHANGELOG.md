@@ -92,12 +92,15 @@
 
 ### Relay: the MCP tools take a channel, and `relay.reply` takes a format (#855)
 
-- `relay.status`, `relay.check`, `relay.resume`, `relay.busy`, `relay.reply`
-    and `relay.send` take an optional `channel`. Without it they work on the
+- `relay.status`, `relay.check`, `relay.resume`, `relay.busy` and
+    `relay.reply` take an optional `channel`. Without it they work on the
     operator mailbox, as before. With it they work on that channel's mailbox,
     which is where the gateway puts the requests of a program whose `model`
     is that name. `relay.check` on a channel is also what tells the gateway
-    that somebody is listening there.
+    that somebody is listening there. The name is the one `relay.status`
+    lists; a value that is not a string is refused. `relay.send` has no
+    channel: a program on the gateway gets answers to its requests and
+    nothing else.
 - `relay.reply` takes `format`: `text` (the default) or `json`. A `json`
     reply carries `content`, `tool_calls` or `error`, and is checked before it
     is stored, with the reasons `POST /v1/relay/reply` gives.

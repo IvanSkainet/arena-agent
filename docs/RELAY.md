@@ -39,9 +39,13 @@ Agent Mode uses the MCP tools directly:
 - `relay.reply` — correlated completion reply;
 - `relay.send` — agent-originated operator message.
 
-Each of the six takes an optional `channel` (see [Channels](#channels)), and
-without it works on the operator mailbox. `relay.status` lists the channel
-names. `relay.check {"channel": "minecraft", "wait": 25}` takes the next
+Each of them except `relay.send` takes an optional `channel` (see
+[Channels](#channels)), and without it works on the operator mailbox.
+`relay.status` lists the channel names; that is the name to pass, because a
+`model` id that is not already a channel name is folded into one
+(`gateway/Andy.v2` is `andy-v2-26d9513a`). `relay.send` has no channel: a
+program on the gateway gets answers to its requests and nothing else.
+`relay.check {"channel": "minecraft", "wait": 25}` takes the next
 request a program sent to that channel through the gateway and marks the
 session as the one listening there; `relay.reply` with the same `channel`
 answers it. `relay.reply` also takes `format`: `text` (the default) or `json`,
