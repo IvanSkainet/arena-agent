@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
+from arena.mcp import fs_policy
 from arena.mcp.tool_utils import text_content
 
 _MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
@@ -33,6 +34,9 @@ def _validate_path(path_str: str, ctx) -> tuple[Path | None, dict[str, Any] | No
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
+    reason = fs_policy.refusal(Path(path_str))
+    if reason is not None:
+        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None
 
 

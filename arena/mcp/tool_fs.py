@@ -8,6 +8,7 @@ from typing import Any
 
 from arena.files.safe_edit import apply_preview, create_preview, rollback_change
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
+from arena.mcp import fs_policy
 from arena.mcp.fs_read import read_answer
 from arena.mcp.fs_write import WriteRefused, store, wanted_bytes
 from arena.mcp.tool_utils import text_content
@@ -15,15 +16,27 @@ from arena.mcp.tool_utils import text_content
 _MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
 
 
-def _validate_home_path(path: str, ctx) -> tuple[Path | None, dict[str, Any] | None]:
+# The verb a refusal uses for each tool; every other tool says "accessing".
+_REFUSAL_VERBS = {"fs.write": "writing", "fs.edit": "editing"}
+
+
+def _validate_home_path(path: str, ctx, action: str = "accessing") -> tuple[Path | None, dict[str, Any] | None]:
+    """Resolve ``path`` inside the home directory, or say why it is refused.
+
+    The name is compared first and the directory rule last, so the two
+    refusals that existed before #405 keep their wording and their order.
+    """
     if not path:
         return None, {"isError": True, "content": [{"type": "text", "text": "ERROR: missing 'path' argument"}]}
     if Path(path).name in _MCP_BLOCKED_FILES:
-        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: accessing {Path(path).name} is not allowed"}]}
+        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {action} {Path(path).name} is not allowed"}]}
     resolved = Path(path).resolve()
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
+    reason = fs_policy.refusal(Path(path), action)
+    if reason is not None:
+        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None
 
 
@@ -66,12 +79,8 @@ def handle_fs_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | 
         return _safe_edit_text_result(rollback_change(rollback_id, force=bool(args.get("force", False))))
 
     p = os.path.expanduser(args.get("path") or "")
-    path, err = _validate_home_path(p, ctx)
+    path, err = _validate_home_path(p, ctx, _REFUSAL_VERBS.get(name, "accessing"))
     if err:
-        if name == "fs.write" and p and Path(p).name in _MCP_BLOCKED_FILES:
-            return {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: writing {Path(p).name} is not allowed"}]}
-        if name == "fs.edit" and p and Path(p).name in _MCP_BLOCKED_FILES:
-            return {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: editing {Path(p).name} is not allowed"}]}
         return err
     assert path is not None  # the guard above already proved this
 

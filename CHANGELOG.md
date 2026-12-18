@@ -115,6 +115,37 @@
     `arena/mcp/fs_read.py`, and the tool description names the limit and the
     notice.
 
+### MCP: the bridge's `fs.*` tools refuse credential directories and links to listed files (#405)
+
+- The file tools of the bridge's MCP endpoint compared the name the caller
+    sent with the list of sensitive file names and went no further. A file
+    with an ordinary name in a credential directory was read and written:
+    `~/.ssh/authorized_keys`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`.
+    So was a listed file reached through a link with an ordinary name
+    (`notes.txt` -> `.env`). The REST file routes and the standalone MCP
+    server already refused all of these.
+- `fs.read`, `fs.view`, `fs.list`, `fs.write`, `fs.write_base64`, `fs.edit`,
+    `fs.create`, `fs.tree`, `fs.diff`, `fs.search` and `fs.grep` now ask the
+    rule the REST routes use, about the resolved path. The answer is
+    `BLOCKED: accessing files under .ssh/ is not allowed` (`writing` for
+    `fs.write`, `editing` for `fs.edit`). The directories are the existing
+    list: `.ssh`, `.aws`, `.gnupg`, `.docker`, `.kube`, `.config/gh`,
+    `.config/git`, the Firefox, Chrome and Chromium profiles, and
+    `autonomy`. A listed file name is now refused in any letter case.
+- `fs.search` and `fs.grep` ask the same question about every file the walk
+    finds, and skip a file whose link leads to a listed file, into one of
+    those directories, or out of the home directory. With a `glob` the walk
+    used to enter hidden directories, so `glob: "authorized_keys"` from the
+    home directory returned the lines of `~/.ssh/authorized_keys`.
+- `fs.search` or `fs.grep` pointed straight at a listed file now answers
+    `BLOCKED`; it used to answer "No matches found".
+- Not changed: `fs.tree` started above such a directory still shows its
+    name when the name does not begin with a dot (`autonomy/`), because it
+    prints names and sizes only. The rule matches a directory called
+    `autonomy` anywhere in the path, as it does for the REST routes, so
+    `fs.read` no longer opens the bridge's own source files under
+    `arena/autonomy/` in a checkout; `exec` and `git` are not affected.
+
 ## v4.173.0 — 2026-12-15
 
 ### MCP: `/mcp?tools=` gives a short catalogue for a model (#828, #832)

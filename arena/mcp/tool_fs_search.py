@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
+from arena.mcp import fs_policy
 from arena.mcp.tool_utils import text_content
 
 _MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
@@ -26,14 +27,30 @@ _MAX_RESULTS = 200
 
 
 def _validate_search_path(path: str, ctx) -> tuple[Path | None, dict[str, Any] | None]:
-    """Validate that path is inside home and not a blocked file."""
+    """Validate that path is inside home and not a blocked file or directory."""
     if not path:
         return None, {"isError": True, "content": [{"type": "text", "text": "ERROR: missing 'path' argument"}]}
     resolved = Path(path).resolve()
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
+    reason = fs_policy.refusal(Path(path))
+    if reason is not None:
+        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None
+
+
+def _may_read(fpath: Path, ctx) -> bool:
+    """Whether a file the walk found may be opened.
+
+    The walk starts inside the home directory, but what it finds need not
+    stay there: a link met on the way can point at a listed file, into a
+    credential directory, or out of the home directory altogether. Each
+    file is therefore asked the same two questions as the starting path.
+    """
+    if not ctx.under_root(fpath.resolve(), Path.home().resolve()):
+        return False
+    return fs_policy.refusal(fpath) is None
 
 
 def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
@@ -76,7 +93,7 @@ def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, 
     for fpath in search_files:
         if files_scanned >= _MAX_FILES_SCANNED:
             break
-        if fpath.name in _MCP_BLOCKED_FILES:
+        if not _may_read(fpath, ctx):
             continue
         files_scanned += 1
         matches = _search_file(fpath, regex, context_lines)
