@@ -78,6 +78,7 @@ class _Found:
 
     @property
     def full(self) -> bool:
+        """Whether the limit of files to search is reached."""
         return len(self.files) >= _MAX_FILES_SCANNED
 
     def note(self) -> str:
@@ -87,18 +88,66 @@ class _Found:
         return f"\n({self.closed} file(s) were not searched: the sensitive-path rule closes them.)"
 
 
-def _scan(found: _Found, regex: re.Pattern, context_lines: int, max_results: int) -> tuple[list[dict[str, Any]], int]:
+def _scan(found: _Found, regex: re.Pattern, request: _Request) -> tuple[list[dict[str, Any]], int]:
     """Search the files that were found; returns the matches and how many files were read."""
     results: list[dict[str, Any]] = []
     scanned = 0
     for shown, target in found.files:
         scanned += 1
-        for match in _search_file(target, regex, context_lines):
+        for match in _search_file(target, regex, request.context):
             match["file"] = str(shown)
             results.append(match)
-        if len(results) >= max_results:
-            return results[:max_results], scanned
+        if len(results) >= request.max_results:
+            return results[: request.max_results], scanned
     return results, scanned
+
+
+def _error(text: str) -> dict[str, Any]:
+    """An MCP error result with this text."""
+    return {"isError": True, "content": [{"type": "text", "text": text}]}
+
+
+@dataclass(frozen=True)
+class _Request:
+    """The arguments of one search call, with their defaults and limits."""
+
+    path: str
+    pattern: str
+    glob: str
+    max_results: int
+    context: int
+    ignore_case: bool
+
+    @classmethod
+    def of(cls, args: dict[str, Any]) -> _Request:
+        """Read the arguments; `query` and `file_pattern` are the older names of `pattern` and `glob`."""
+        return cls(
+            path=os.path.expanduser(args.get("path") or ""),
+            pattern=args.get("pattern", args.get("query", "")),
+            glob=str(args.get("glob") or args.get("file_pattern") or ""),
+            max_results=min(int(args.get("max_results", 50)), _MAX_RESULTS),
+            context=int(args.get("context", 0)),
+            ignore_case=bool(args.get("ignore_case", False)),
+        )
+
+    def regex(self) -> re.Pattern:
+        """The compiled pattern; raises `re.error` when it is not a regular expression."""
+        return re.compile(self.pattern, re.IGNORECASE if self.ignore_case else 0)
+
+
+def _files_under(path: Path, glob_filter: str, ctx) -> _Found | None:
+    """The files to search for a starting path: the file, or what the directory holds; None when it is neither."""
+    if path.is_file():
+        return _Found(files=[(path, path)])
+    if path.is_dir():
+        return _collect_files(path, glob_filter, ctx)
+    return None
+
+
+def _rows(match: dict[str, Any]) -> list[str]:
+    """The lines of the answer for one match: the context before it, the match, the context after it."""
+    shown = [*match.get("context_before", ()), match, *match.get("context_after", ())]
+    return [f"{match['file']}:{row['line']}:  {row['text']}" for row in shown]
 
 
 def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
@@ -106,51 +155,30 @@ def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, 
     if name not in {"fs.search", "fs.grep"}:
         return None
 
-    path_str = os.path.expanduser(args.get("path") or "")
-    pattern = args.get("pattern", args.get("query", ""))
-    glob_filter = str(args.get("glob") or args.get("file_pattern") or "")
-    max_results = min(int(args.get("max_results", 50)), _MAX_RESULTS)
-    context_lines = int(args.get("context", 0))
-    case_insensitive = bool(args.get("ignore_case", False))
+    request = _Request.of(args)
+    if not request.pattern:
+        return _error("ERROR: missing 'pattern' argument")
 
-    if not pattern:
-        return {"isError": True, "content": [{"type": "text", "text": "ERROR: missing 'pattern' argument"}]}
-
-    path, err = _validate_search_path(path_str, ctx)
+    path, err = _validate_search_path(request.path, ctx)
     if err:
         return err
     assert path is not None  # pyrefly 1.2: no union-of-tuple narrowing
 
-    # Compile regex
-    flags = re.IGNORECASE if case_insensitive else 0
     try:
-        regex = re.compile(pattern, flags)
+        regex = request.regex()
     except re.error as e:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: invalid regex pattern: {e}"}]}
+        return _error(f"ERROR: invalid regex pattern: {e}")
 
-    # Determine search root
-    if path.is_file():
-        found = _Found(files=[(path, path)])
-    elif path.is_dir():
-        found = _collect_files(path, glob_filter, ctx)
-    else:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: path not found: {path}"}]}
+    found = _files_under(path, request.glob, ctx)
+    if found is None:
+        return _error(f"ERROR: path not found: {path}")
 
-    results, files_scanned = _scan(found, regex, context_lines, max_results)
-
-    # Format output
-    if not results:
-        return text_content(f"No matches found for '{pattern}' in {path}{found.note()}")
-
-    lines = [f"Found {len(results)} match(es) for '{pattern}' in {path} ({files_scanned} files scanned):\n"]
-    for m in results:
-        if context_lines > 0 and m.get("context_before"):
-            for cl in m["context_before"]:
-                lines.append(f"{m['file']}:{cl['line']}:  {cl['text']}")
-        lines.append(f"{m['file']}:{m['line']}:  {m['text']}")
-        if context_lines > 0 and m.get("context_after"):
-            for cl in m["context_after"]:
-                lines.append(f"{m['file']}:{cl['line']}:  {cl['text']}")
+    results, files_scanned = _scan(found, regex, request)
+    lines = [f"No matches found for '{request.pattern}' in {path}"]
+    if results:
+        lines = [f"Found {len(results)} match(es) for '{request.pattern}' in {path} ({files_scanned} files scanned):\n"]
+    for match in results:
+        lines.extend(_rows(match))
     return text_content("\n".join(lines) + found.note())
 
 
@@ -177,12 +205,16 @@ def _matching(root: Path, glob_filter: str) -> Iterator[Path]:
     return (fpath for fpath in sorted(root.rglob(glob_filter)) if fpath.is_file())
 
 
+def _entered(name: str) -> bool:
+    """Whether the walk goes into a directory of this name: not hidden ones, not common junk."""
+    return not name.startswith(".") and name not in _SKIPPED_DIRS
+
+
 def _walked(root: Path) -> Iterator[Path]:
-    """The files under root, leaving out hidden directories and common junk."""
+    """The files under root, in the order the walk meets them."""
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in _SKIPPED_DIRS]
-        for fname in sorted(filenames):
-            yield Path(dirpath) / fname
+        dirnames[:] = filter(_entered, dirnames)
+        yield from (Path(dirpath) / fname for fname in sorted(filenames))
 
 
 def _search_file(fpath: Path, regex: re.Pattern, context_lines: int) -> list[dict[str, Any]]:

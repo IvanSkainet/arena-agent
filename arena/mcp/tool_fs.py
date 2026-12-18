@@ -30,7 +30,8 @@ def _validate_home_path(path: str, ctx, action: str = "accessing") -> tuple[Path
     if not path:
         return None, {"isError": True, "content": [{"type": "text", "text": "ERROR: missing 'path' argument"}]}
     if Path(path).name in _MCP_BLOCKED_FILES:
-        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {action} {Path(path).name} is not allowed"}]}
+        text = f"BLOCKED: {action} {Path(path).name} is not allowed"
+        return None, {"isError": True, "content": [{"type": "text", "text": text}]}
     resolved = Path(path).resolve()
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
