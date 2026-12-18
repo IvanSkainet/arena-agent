@@ -138,8 +138,9 @@
 - Where the file system has no hard links (Android application data), the
     private file is moved with `renameat2(RENAME_NOREPLACE)`; on Windows
     without hard links (FAT, exFAT) with `os.rename`, which does not replace
-    a file there. Only POSIX with neither keeps the old method, and the two
-    failures above stay possible there.
+    a file there. On POSIX with neither, nothing is taken back: the request
+    stays in the queue and an agent answers it, as every request was
+    answered before a caller could take one back.
 - Not changed: a cleanup and a *claim* still exclude each other only by the
     age of the lock (a minute). That needs a cleanup with an age limit under
     a minute, which the bridge does not have.

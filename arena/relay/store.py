@@ -247,57 +247,20 @@ def _publish_lock(draft: Path, lock: Path) -> bool:
 
 def _publish_without_links(draft: Path, lock: Path) -> bool:
     """The same on a file system that has neither hard links nor a rename that does not replace."""
-    if os.name == "nt":
-        # FAT, exFAT and some shares. `os.rename` does not replace an
-        # existing file on Windows, so it publishes the draft as well.
-        try:
-            os.rename(draft, lock)
-        except OSError:
-            return False
-        return True
-    return _mark_in_place(lock)
-
-
-def _mark_in_place(lock: Path) -> bool:
-    """Create the lock and then write the mark into it: the method before #855, kept as the last resort."""
-    # POSIX without hard links and without renameat2 has no "create only if
-    # absent, with content". Here the lock is empty between its creation
-    # and the write. `prune` does not touch an entry that young
-    # (``MIN_PRUNE_AGE_S``), and a lock that was removed in that moment all
-    # the same is noticed below. A lock that could not be marked is given up
-    # again: nothing was done under it, so releasing the name loses nothing
-    # and delivers nothing twice. What stays open on such a file system: a
-    # write and an unlink that both fail leave an empty lock, and a caller
-    # that stalls for longer than the floor of `prune` can mark a lock that
-    # `prune` has already read as empty.
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    if os.name != "nt":
+        # POSIX has no other "create only if absent, with content". Creating
+        # the lock and marking it afterwards is what #855 removed: a mark and
+        # an unlink that both fail leave an empty lock nobody owns. So
+        # nothing is taken back here, and the message stays in the queue for
+        # an agent, as every message did before a caller could withdraw one.
+        return False
+    # FAT, exFAT and some shares. `os.rename` does not replace an existing
+    # file on Windows, so it publishes the draft as well.
     try:
-        handle = os.open(str(lock), flags, 0o600)
+        os.rename(draft, lock)
     except OSError:
         return False
-    try:
-        marked = os.write(handle, WITHDRAWN_MARK) == len(WITHDRAWN_MARK)
-    except OSError:
-        marked = False
-    on_disk = _still_linked(handle)
-    os.close(handle)
-    if not on_disk:
-        # Removed while it was empty. POSIX lets the write above succeed all
-        # the same, into a file no claimer can see. The name is free, or is
-        # another claimer's lock by now: it is not ours to keep or to remove.
-        return False
-    if not marked:
-        with contextlib.suppress(OSError):
-            lock.unlink()
-    return marked
-
-
-def _still_linked(handle: int) -> bool:
-    """Does the open file still have a name? True when that cannot be told."""
-    try:
-        return os.fstat(handle).st_nlink > 0
-    except OSError:
-        return True
+    return True
 
 
 def _prune_entry(inbox: Path, replies: Path, path: Path) -> None:
@@ -453,9 +416,20 @@ def queued_files(root: Path) -> list[Path]:
     return [path for path in sorted(inbox.glob("*.json")) if not _withdrawn(root, path.name)]
 
 
-def is_withdrawn(root: Path, file_name: str) -> bool:
-    """Whether the marked lock of a withdrawal is in place for the inbox file ``file_name``."""
-    return _withdrawn(root, file_name)
+def withdrawal_holds(root: Path, file_name: str) -> bool:
+    """Whether the lock a withdrawal has just taken still keeps the inbox file ``file_name`` from every claimer."""
+    lock = claim_lock_path(root, file_name)
+    try:
+        return lock.read_bytes() == WITHDRAWN_MARK
+    except FileNotFoundError:
+        return False
+    except OSError:
+        # It cannot be read at this moment (on Windows: another handle has
+        # it). A lock keeps claimers out by having its name, whatever can
+        # be read from it, and the caller published this one with its mark
+        # a moment ago. Saying "not taken back" here would be the wrong
+        # answer about a message nobody can claim.
+        return lock.exists()
 
 
 def _withdrawn(root: Path, file_name: str) -> bool:

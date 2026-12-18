@@ -218,7 +218,7 @@ def test_a_file_that_stays_behind_a_marked_lock_is_taken_back(tmp_path, monkeypa
     _undeletable(monkeypatch, path)
     assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
     assert path.exists()
-    assert store.is_withdrawn(tmp_path, path.name) is True
+    assert store.withdrawal_holds(tmp_path, path.name) is True
 
 
 def test_a_file_that_stays_with_no_marked_lock_in_front_of_it_is_not_reported_as_taken_back(tmp_path, monkeypatch):
@@ -241,12 +241,32 @@ def test_a_file_that_stays_with_no_marked_lock_in_front_of_it_is_not_reported_as
     assert store.claim_next(tmp_path).id == msg.id
 
 
-def test_is_withdrawn_is_false_for_the_lock_of_a_claimer_and_for_no_lock(tmp_path):
+def test_the_lock_of_a_claimer_and_no_lock_at_all_do_not_hold_a_withdrawal(tmp_path):
     msg = store.send_message(tmp_path, "q")
     path = _queued_file(tmp_path, msg.id)
-    assert store.is_withdrawn(tmp_path, path.name) is False
+    assert store.withdrawal_holds(tmp_path, path.name) is False
     assert store.take_lock(store.claim_lock_path(tmp_path, path.name))
-    assert store.is_withdrawn(tmp_path, path.name) is False
+    assert store.withdrawal_holds(tmp_path, path.name) is False
+
+
+def test_a_lock_that_cannot_be_read_at_the_moment_still_holds(tmp_path, monkeypatch):
+    """Windows refuses to open a file another handle holds; the lock keeps claimers out by its name all the same."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    lock = store.claim_lock_path(tmp_path, path.name)
+    _undeletable(monkeypatch, path)
+    real_read = type(lock).read_bytes
+
+    def busy(self):
+        if self == lock:
+            raise PermissionError(13, "the file is open in another process")
+        return real_read(self)
+
+    monkeypatch.setattr(type(lock), "read_bytes", busy)
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
+    monkeypatch.undo()
+    assert lock.read_bytes() == store.WITHDRAWN_MARK
+    assert store.claim_next(tmp_path) is None
 
 
 # --------------------------------------------------------------------
@@ -289,8 +309,12 @@ def test_where_links_are_refused_the_lock_of_a_claimer_is_not_replaced(tmp_path,
     assert _claimed(tmp_path) == [lock.name]
 
 
-def test_with_no_way_to_publish_a_draft_the_lock_is_still_taken_once_and_marked(tmp_path, monkeypatch):
-    """The last resort: Windows renames the draft, POSIX creates the lock and marks it in place."""
+windows_only = pytest.mark.skipif(os.name != "nt", reason="os.rename refuses an existing file on Windows only")
+posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows publishes the draft with os.rename")
+
+
+@windows_only
+def test_with_no_links_windows_publishes_the_draft_with_a_rename(tmp_path, monkeypatch):
     _no_links(monkeypatch)
     msg = store.send_message(tmp_path, "q")
     lock = _lock_of(tmp_path, msg.id)
@@ -301,6 +325,19 @@ def test_with_no_way_to_publish_a_draft_the_lock_is_still_taken_once_and_marked(
     assert store.take_withdrawal_lock(lock) is False
     assert lock.read_bytes() == store.WITHDRAWN_MARK
     assert _claimed(tmp_path) == [lock.name]
+
+
+@posix_only
+def test_with_no_way_to_publish_a_draft_nothing_is_taken_back_and_no_lock_is_made(tmp_path, monkeypatch):
+    """No lock that is created empty and marked afterwards: the message stays in the queue for an agent."""
+    _no_links(monkeypatch)
+    msg = store.send_message(tmp_path, "q")
+    lock = _lock_of(tmp_path, msg.id)
+
+    assert exchange.withdraw(tmp_path, msg.id) is False
+    assert not lock.exists()
+    assert not _claimed(tmp_path), "the draft is gone as well"
+    assert store.claim_next(tmp_path).id == msg.id
 
 
 def test_with_no_way_to_publish_a_draft_the_lock_of_a_claimer_is_not_replaced(tmp_path, monkeypatch):
@@ -327,5 +364,5 @@ def test_the_rename_that_windows_falls_back_to_is_tried_only_there(tmp_path, mon
     monkeypatch.setattr(store.os, "rename", watch)
     msg = store.send_message(tmp_path, "q")
     lock = _lock_of(tmp_path, msg.id)
-    assert store.take_withdrawal_lock(lock) is True
+    assert store.take_withdrawal_lock(lock) is (os.name == "nt")
     assert (os.fspath(lock) in renamed) is (os.name == "nt")

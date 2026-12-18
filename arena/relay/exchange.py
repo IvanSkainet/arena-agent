@@ -136,8 +136,8 @@ def withdraw(root: Path, message_id: str, *, pause: Callable[[float], None] | No
     told that it was taken back.
 
     The answer is given after the delete was tried, not before (#855): the
-    file is gone, or it is still there and the marked lock is seen in
-    place. A file that is still there with no marked lock in front of it
+    file is gone, or it is still there and the lock is seen in place. A
+    file that is still there with no lock of a withdrawal in front of it
     can be claimed, and then the answer is False.
     """
     path = _queued_path(root, message_id)
@@ -149,7 +149,7 @@ def withdraw(root: Path, message_id: str, *, pause: Callable[[float], None] | No
         return False
     if _remove_queued(path, pause):
         return True
-    return store.is_withdrawn(root, path.name)
+    return store.withdrawal_holds(root, path.name)
 
 
 def has_listener(root: Path) -> bool:
