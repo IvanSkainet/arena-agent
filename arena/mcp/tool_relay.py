@@ -131,6 +131,12 @@ def _also(args: dict[str, Any]) -> str:
     return f', channel="{channel}"' if channel else ""
 
 
+def _nothing_waiting(args: dict[str, Any]) -> str:
+    """What `relay.check` says about an empty mailbox; a channel is named, because its messages are not the operator's."""
+    channel = args.get("channel") or ""
+    return f'No messages waiting on channel "{channel}".' if channel else "No operator messages waiting."
+
+
 def _clamp_wait(raw: Any) -> float:
     try:
         value = float(raw)
@@ -231,7 +237,7 @@ def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any]
                     "call relay.status, then relay.resume after confirming the "
                     "previous agent session is no longer active."
                 )
-            return text_content("No operator messages waiting.")
+            return text_content(_nothing_waiting(args))
         age = max(0.0, time.time() - msg.created_at)
         return text_content(
             f"Claimed message from {msg.sender} (id {msg.id}, sent "

@@ -79,6 +79,11 @@ def test_check_without_a_channel_does_not_see_a_channel(ctx, root):
     assert store.inbox_depth(channels.channel_root(root, "bot")) == 1
 
 
+def test_an_empty_channel_is_named_in_the_answer(ctx, root):
+    assert _text(_call(ctx, "relay.check", channel="bot")) == 'No messages waiting on channel "bot".'
+    assert _text(_call(ctx, "relay.check")) == "No operator messages waiting."
+
+
 def test_the_calls_a_result_suggests_carry_the_channel(ctx, root):
     message = _queue(root, "bot", "question")
     text = _text(_call(ctx, "relay.check", channel="bot"))
