@@ -103,9 +103,17 @@ def test_nothing_to_resume_on_a_channel_points_at_its_status(ctx, root):
     assert "Call relay.status before" in _text(_call(ctx, "relay.resume"))
 
 
-def test_every_relay_tool_has_a_handler_and_a_schema():
-    assert set(R._HANDLERS) == set(R.RELAY_TOOL_NAMES)
+def test_every_relay_tool_has_a_schema():
     assert {tool["name"] for tool in R.RELAY_MCP_TOOLS} == set(R.RELAY_TOOL_NAMES)
+
+
+@pytest.mark.parametrize("tool", sorted(R.RELAY_TOOL_NAMES))
+def test_every_relay_tool_has_a_handler(ctx, root, tool):
+    assert R.handle_relay_tool(tool, {"not_an_argument": 1}, ctx=ctx) is not None
+
+
+def test_a_name_that_is_not_a_relay_tool_is_left_to_the_next_handler(ctx, root):
+    assert R.handle_relay_tool("relay.nothing", {}, ctx=ctx) is None
 
 
 def test_an_empty_channel_is_named_in_the_answer(ctx, root):

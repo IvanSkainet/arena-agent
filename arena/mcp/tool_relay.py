@@ -155,7 +155,7 @@ class _Call:
         return f', channel="{self.channel}"' if self.channel else ""
 
     @property
-    def on(self) -> str:
+    def alone(self) -> str:
         """The same, for a suggested call that has no other argument."""
         return f'(channel="{self.channel}")' if self.channel else ""
 
@@ -196,7 +196,7 @@ def _resume(call: _Call) -> dict[str, Any]:
     if msg is None:
         return text_content(
             "No unfinished claimed message is available to resume. "
-            f"Call relay.status{call.on} before claiming new work."
+            f"Call relay.status{call.alone} before claiming new work."
         )
     age = max(0.0, time.time() - msg.created_at)
     return text_content(
@@ -226,7 +226,7 @@ def _nothing_claimed(call: _Call) -> str:
     if lifecycle.outstanding_depth(call.root):
         return (
             "No queued messages. Durable claimed/busy work exists; "
-            f"call relay.status{call.on}, then relay.resume{call.on} after confirming the "
+            f"call relay.status{call.alone}, then relay.resume{call.alone} after confirming the "
             "previous agent session is no longer active."
         )
     if call.channel:
@@ -280,19 +280,19 @@ def _send(call: _Call) -> dict[str, Any]:
         f"answer before continuing.")
 
 
-_HANDLERS: dict[str, Callable[[_Call], dict[str, Any]]] = {
-    "relay.status": _status,
-    "relay.resume": _resume,
-    "relay.busy": _busy,
-    "relay.check": _check,
-    "relay.reply": _reply,
-    "relay.send": _send,
-}
-
-
 def handle_relay_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
     """Handle relay.* MCP tools. Returns None for names we do not own."""
-    handler = _HANDLERS.get(name)
+    # The table is written here, by name, because the handler-namespace
+    # check reads the tool names a `handle_*_tool` function mentions.
+    handlers: dict[str, Callable[[_Call], dict[str, Any]]] = {
+        "relay.status": _status,
+        "relay.resume": _resume,
+        "relay.busy": _busy,
+        "relay.check": _check,
+        "relay.reply": _reply,
+        "relay.send": _send,
+    }
+    handler = handlers.get(name)
     if handler is None:
         return None
     try:
