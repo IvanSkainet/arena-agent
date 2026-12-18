@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import difflib
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from arena.files.sandbox import SENSITIVE_FILE_BASENAMES
+from arena.mcp import fs_policy
 from arena.mcp.tool_utils import text_content
 
 _MCP_BLOCKED_FILES = SENSITIVE_FILE_BASENAMES
@@ -33,14 +35,14 @@ def _validate_path(path_str: str, ctx) -> tuple[Path | None, dict[str, Any] | No
     home = Path.home().resolve()
     if not ctx.under_root(resolved, home):
         return None, {"isError": True, "content": [{"type": "text", "text": "BLOCKED: path outside home directory"}]}
+    reason = fs_policy.refusal(Path(path_str), resolved=resolved)
+    if reason is not None:
+        return None, {"isError": True, "content": [{"type": "text", "text": f"BLOCKED: {reason}"}]}
     return resolved, None
 
 
 def handle_fs_tree_diff_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, Any] | None:
     """Handle fs.tree and fs.diff MCP tools."""
-    if name not in {"fs.tree", "fs.diff"}:
-        return None
-
     if name == "fs.tree":
         return _handle_fs_tree(args, ctx)
     if name == "fs.diff":
@@ -48,70 +50,117 @@ def handle_fs_tree_diff_tool(name: str, args: dict[str, Any], *, ctx) -> dict[st
     return None
 
 
+def _error(text: str) -> dict[str, Any]:
+    """An MCP error result with this text."""
+    return {"isError": True, "content": [{"type": "text", "text": text}]}
+
+
 def _handle_fs_tree(args: dict[str, Any], ctx) -> dict[str, Any]:
     """Show directory tree structure."""
-    path_str = os.path.expanduser(args.get("path") or "")
-    max_depth = int(args.get("max_depth", 3))
-    max_depth = min(max(max_depth, 1), 10)  # clamp 1-10
-    show_files = bool(args.get("show_files", True))
-    glob_filter = args.get("glob", "")
-
-    path, err = _validate_path(path_str, ctx)
-    if err:
-        return err
-    assert path is not None  # pyrefly 1.2 does not narrow union-of-tuples
+    walk = _TreeWalk.from_args(args, ctx)
+    path, err = _validate_path(os.path.expanduser(args.get("path") or ""), ctx)
+    if path is None:
+        return err or _error("ERROR: path could not be checked")
 
     if not path.exists():
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: path not found: {path}"}]}
+        return _error(f"ERROR: path not found: {path}")
     if path.is_file():
         return text_content(f"{path.name}  (file, {path.stat().st_size} bytes)")
 
-    entries = []
-    _build_tree(path, "", 0, max_depth, show_files, glob_filter, entries)
-    if not entries:
+    _build_tree(path, "", 0, walk)
+    if not walk.lines:
         return text_content(f"{path}\n(empty directory)")
-    return text_content("\n".join(entries))
+    return text_content("\n".join(walk.lines))
 
 
-def _build_tree(dir_path: Path, prefix: str, depth: int, max_depth: int, show_files: bool, glob_filter: str, entries: list[str]) -> None:
-    """Recursively build tree lines."""
-    if depth >= max_depth or len(entries) >= _MAX_TREE_ENTRIES:
-        return
+_SKIPPED_NAMES = frozenset({"__pycache__", "node_modules", "venv"})
+_LAST = ("└── ", "    ")
+_MIDDLE = ("├── ", "│   ")
+
+
+@dataclass(frozen=True)
+class _TreeWalk:
+    """One `fs.tree` call: what it asked for, the bridge context its checks need, and the lines so far."""
+
+    max_depth: int
+    show_files: bool
+    glob_filter: str
+    ctx: Any
+    lines: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_args(cls, args: dict[str, Any], ctx) -> _TreeWalk:
+        """Read the arguments of the call; the depth is kept between 1 and 10."""
+        max_depth = min(max(int(args.get("max_depth", 3)), 1), 10)
+        return cls(max_depth, bool(args.get("show_files", True)), args.get("glob", ""), ctx)
+
+    @property
+    def full(self) -> bool:
+        """Whether the tree has reached its limit of lines."""
+        return len(self.lines) >= _MAX_TREE_ENTRIES
+
+    def shows(self, item: Path) -> bool:
+        """Whether the tree has a line for this entry."""
+        if _skipped(item.name):
+            return False
+        if item.is_dir():
+            return True
+        return self.show_files and (not self.glob_filter or item.match(self.glob_filter))
+
+    def closed(self, directory: Path) -> bool:
+        """Whether the tree must not go into this directory: `is_dir()` follows links, so the target is asked."""
+        # The starting path was checked, but a directory met on the way need
+        # not be what its name says: `public` can be a link to `.ssh`, or to
+        # a place outside the home directory. The entry is asked the two
+        # questions the starting path was asked, about what it resolves to.
+        try:
+            resolved = directory.resolve()
+        except (OSError, RuntimeError):
+            return True
+        if not self.ctx.under_root(resolved, Path.home().resolve()):
+            return True
+        return fs_policy.refusal(directory, resolved=resolved) is not None
+
+
+def _skipped(name: str) -> bool:
+    """Whether the tree leaves this name out: hidden entries and common junk."""
+    return name.startswith(".") or name in _SKIPPED_NAMES
+
+
+def _visible(dir_path: Path, walk: _TreeWalk) -> list[Path]:
+    """The entries of a directory the tree shows, directories first; none when it cannot be read."""
     try:
         items = sorted(dir_path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-    except (PermissionError, OSError):
+    except OSError:
+        return []
+    return [item for item in items if walk.shows(item)]
+
+
+def _label(item: Path, walk: _TreeWalk) -> tuple[str, bool]:
+    """The text for one entry, and whether the tree goes into it."""
+    if not item.is_dir():
+        size = item.stat().st_size
+        return item.name + (f"  ({_format_size(size)})" if size > 0 else ""), False
+    if walk.closed(item):
+        # Named, so the tree does not pretend it is not there; not entered.
+        return item.name + "/  (closed: not listed)", False
+    return item.name + "/", True
+
+
+def _build_tree(dir_path: Path, prefix: str, depth: int, walk: _TreeWalk) -> None:
+    """Recursively build tree lines."""
+    if depth >= walk.max_depth or walk.full:
         return
-
-    # Filter
-    filtered = []
-    for item in items:
-        if item.name.startswith("."):
-            continue
-        if item.name in {"__pycache__", "node_modules", ".git", "venv", ".venv"}:
-            continue
-        if item.is_dir():
-            filtered.append(item)
-        elif show_files:
-            if glob_filter:
-                if item.match(glob_filter):
-                    filtered.append(item)
-            else:
-                filtered.append(item)
-
-    for i, item in enumerate(filtered):
-        is_last = (i == len(filtered) - 1)
-        connector = "└── " if is_last else "├── "
-        if len(entries) >= _MAX_TREE_ENTRIES:
-            entries.append(prefix + "└── ... (truncated)")
+    shown = _visible(dir_path, walk)
+    for i, item in enumerate(shown):
+        if walk.full:
+            walk.lines.append(prefix + "└── ... (truncated)")
             return
-        if item.is_dir():
-            entries.append(prefix + connector + item.name + "/")
-            extension = "    " if is_last else "│   "
-            _build_tree(item, prefix + extension, depth + 1, max_depth, show_files, glob_filter, entries)
-        else:
-            size = item.stat().st_size
-            size_str = f"  ({_format_size(size)})" if size > 0 else ""
-            entries.append(prefix + connector + item.name + size_str)
+        connector, indent = _LAST if i == len(shown) - 1 else _MIDDLE
+        label, enter = _label(item, walk)
+        walk.lines.append(prefix + connector + label)
+        if enter:
+            _build_tree(item, prefix + indent, depth + 1, walk)
 
 
 def _format_size(size: int) -> str:
@@ -124,50 +173,63 @@ def _format_size(size: int) -> str:
         return f"{size / (1024 * 1024):.1f}MB"
 
 
-def _handle_fs_diff(args: dict[str, Any], ctx) -> dict[str, Any]:
-    """Compare two files and return unified diff."""
+def _named(args: dict[str, Any], *keys: str) -> str:
+    """The first of these arguments that has a value, with `~` expanded; empty when none has."""
     # `args.get(k, default)` returns None when the key EXISTS and holds null --
     # the default does not apply. A JSON body of {"path_a": null} therefore
     # reached expanduser() and raised TypeError from inside the handler
-    # instead of the "missing path" answer below. `or` covers both shapes.
-    path_a_str = os.path.expanduser(args.get("path_a") or args.get("old_path") or "")
-    path_b_str = os.path.expanduser(args.get("path_b") or args.get("new_path") or "")
+    # instead of the "missing path" answer. Testing the value covers both.
+    for key in keys:
+        if args.get(key):
+            return os.path.expanduser(args[key])
+    return ""
 
-    if not path_a_str or not path_b_str:
-        return {"isError": True, "content": [{"type": "text", "text": "ERROR: both 'path_a' and 'path_b' are required"}]}
 
-    path_a, err_a = _validate_path(path_a_str, ctx)
-    if err_a:
-        return err_a
-    path_b, err_b = _validate_path(path_b_str, ctx)
-    if err_b:
-        return err_b
-    assert path_a is not None and path_b is not None
-
-    # Read both files
+def _too_large(paths: list[Path]) -> dict[str, Any] | None:
+    """The refusal for a file above the size limit, or for one that cannot be measured."""
     try:
-        if path_a.stat().st_size > _MAX_DIFF_SIZE or path_b.stat().st_size > _MAX_DIFF_SIZE:
-            return {"isError": True, "content": [{"type": "text", "text": f"ERROR: file too large (max {_MAX_DIFF_SIZE // 1024}KB per file)"}]}
+        if any(path.stat().st_size > _MAX_DIFF_SIZE for path in paths):
+            return _error(f"ERROR: file too large (max {_MAX_DIFF_SIZE // 1024}KB per file)")
     except OSError as e:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: {e}"}]}
+        return _error(f"ERROR: {e}")
+    return None
 
+
+def _read_lines(path: Path) -> tuple[list[str], dict[str, Any] | None]:
+    """The lines of one side of the diff, or why it cannot be read."""
     try:
-        lines_a = path_a.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        return path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True), None
     except FileNotFoundError:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: file not found: {path_a}"}]}
+        return [], _error(f"ERROR: file not found: {path}")
     except PermissionError:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: permission denied: {path_a}"}]}
+        return [], _error(f"ERROR: permission denied: {path}")
 
-    try:
-        lines_b = path_b.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-    except FileNotFoundError:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: file not found: {path_b}"}]}
-    except PermissionError:
-        return {"isError": True, "content": [{"type": "text", "text": f"ERROR: permission denied: {path_b}"}]}
 
-    diff = list(difflib.unified_diff(lines_a, lines_b, fromfile=str(path_a), tofile=str(path_b), lineterm=""))
+def _handle_fs_diff(args: dict[str, Any], ctx) -> dict[str, Any]:
+    """Compare two files and return unified diff."""
+    names = [_named(args, "path_a", "old_path"), _named(args, "path_b", "new_path")]
+    if not all(names):
+        return _error("ERROR: both 'path_a' and 'path_b' are required")
 
+    paths: list[Path] = []
+    for name in names:
+        path, err = _validate_path(name, ctx)
+        if path is None:
+            return err or _error("ERROR: path could not be checked")
+        paths.append(path)
+
+    err = _too_large(paths)
+    if err:
+        return err
+
+    sides: list[list[str]] = []
+    for path in paths:
+        lines, err = _read_lines(path)
+        if err:
+            return err
+        sides.append(lines)
+
+    diff = list(difflib.unified_diff(sides[0], sides[1], fromfile=str(paths[0]), tofile=str(paths[1]), lineterm=""))
     if not diff:
-        return text_content(f"Files are identical:\n  {path_a}\n  {path_b}")
-
+        return text_content(f"Files are identical:\n  {paths[0]}\n  {paths[1]}")
     return text_content("".join(diff))
