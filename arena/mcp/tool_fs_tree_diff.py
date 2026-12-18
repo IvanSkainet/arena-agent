@@ -78,6 +78,9 @@ def _handle_fs_tree(args: dict[str, Any], ctx) -> dict[str, Any]:
     return text_content("\n".join(entries))
 
 
+_SKIPPED_NAMES = frozenset({"__pycache__", "node_modules", "venv"})
+
+
 @dataclass(frozen=True)
 class _TreeOptions:
     """What one `fs.tree` call asked for, and the bridge context its checks need."""
@@ -86,6 +89,14 @@ class _TreeOptions:
     show_files: bool
     glob_filter: str
     ctx: Any
+
+    def shows(self, item: Path) -> bool:
+        """Whether the tree has a line for this entry."""
+        if item.name.startswith(".") or item.name in _SKIPPED_NAMES:
+            return False
+        if item.is_dir():
+            return True
+        return self.show_files and (not self.glob_filter or item.match(self.glob_filter))
 
     def closed(self, directory: Path) -> bool:
         """Whether the tree must not go into this directory.
@@ -111,42 +122,34 @@ def _visible(dir_path: Path, options: _TreeOptions) -> list[Path] | None:
         items = sorted(dir_path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
     except OSError:
         return None
-    shown = []
-    for item in items:
-        if item.name.startswith(".") or item.name in {"__pycache__", "node_modules", "venv"}:
-            continue
-        if item.is_dir():
-            shown.append(item)
-        elif options.show_files and (not options.glob_filter or item.match(options.glob_filter)):
-            shown.append(item)
-    return shown
+    return [item for item in items if options.shows(item)]
+
+
+def _label(item: Path, options: _TreeOptions) -> tuple[str, bool]:
+    """The text for one entry, and whether the tree goes into it."""
+    if not item.is_dir():
+        size = item.stat().st_size
+        return item.name + (f"  ({_format_size(size)})" if size > 0 else ""), False
+    if options.closed(item):
+        # Named, so the tree does not pretend it is not there; not entered.
+        return item.name + "/  (closed: not listed)", False
+    return item.name + "/", True
 
 
 def _build_tree(dir_path: Path, prefix: str, depth: int, options: _TreeOptions, entries: list[str]) -> None:
     """Recursively build tree lines."""
     if depth >= options.max_depth or len(entries) >= _MAX_TREE_ENTRIES:
         return
-    filtered = _visible(dir_path, options)
-    if filtered is None:
-        return
-
+    filtered = _visible(dir_path, options) or []
     for i, item in enumerate(filtered):
         is_last = i == len(filtered) - 1
-        connector = "└── " if is_last else "├── "
         if len(entries) >= _MAX_TREE_ENTRIES:
             entries.append(prefix + "└── ... (truncated)")
             return
-        if not item.is_dir():
-            size = item.stat().st_size
-            size_str = f"  ({_format_size(size)})" if size > 0 else ""
-            entries.append(prefix + connector + item.name + size_str)
-        elif options.closed(item):
-            # Named, so the tree does not pretend it is not there; not entered.
-            entries.append(prefix + connector + item.name + "/  (closed: not listed)")
-        else:
-            entries.append(prefix + connector + item.name + "/")
-            extension = "    " if is_last else "│   "
-            _build_tree(item, prefix + extension, depth + 1, options, entries)
+        label, enter = _label(item, options)
+        entries.append(prefix + ("└── " if is_last else "├── ") + label)
+        if enter:
+            _build_tree(item, prefix + ("    " if is_last else "│   "), depth + 1, options, entries)
 
 
 def _format_size(size: int) -> str:

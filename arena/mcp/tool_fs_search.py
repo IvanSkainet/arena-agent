@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -153,6 +154,9 @@ def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, 
     return text_content("\n".join(lines) + found.note())
 
 
+_SKIPPED_DIRS = frozenset({"__pycache__", "node_modules", "venv"})
+
+
 def _collect_files(root: Path, glob_filter: str, ctx) -> _Found:
     """Collect the files under root that may be opened, optionally filtered by glob pattern.
 
@@ -161,21 +165,24 @@ def _collect_files(root: Path, glob_filter: str, ctx) -> _Found:
     them cannot crowd out the files after it.
     """
     found = _Found()
-    if glob_filter:
-        for fpath in sorted(root.rglob(glob_filter)):
-            if found.full:
-                break
-            if fpath.is_file():
-                found.add(fpath, ctx)
-        return found
-    for dirpath, dirnames, filenames in os.walk(root):
-        # Skip hidden directories and common junk
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in {"__pycache__", "node_modules", ".git", "venv", ".venv"}]
-        for fname in sorted(filenames):
-            found.add(Path(dirpath) / fname, ctx)
+    for fpath in _matching(root, glob_filter) if glob_filter else _walked(root):
         if found.full:
             break
+        found.add(fpath, ctx)
     return found
+
+
+def _matching(root: Path, glob_filter: str) -> Iterator[Path]:
+    """The files under root whose name matches the pattern, in order."""
+    return (fpath for fpath in sorted(root.rglob(glob_filter)) if fpath.is_file())
+
+
+def _walked(root: Path) -> Iterator[Path]:
+    """The files under root, leaving out hidden directories and common junk."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in _SKIPPED_DIRS]
+        for fname in sorted(filenames):
+            yield Path(dirpath) / fname
 
 
 def _search_file(fpath: Path, regex: re.Pattern, context_lines: int) -> list[dict[str, Any]]:
