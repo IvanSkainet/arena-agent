@@ -119,7 +119,7 @@ class _Request:
     ignore_case: bool
 
     @classmethod
-    def of(cls, args: dict[str, Any]) -> _Request:
+    def from_args(cls, args: dict[str, Any]) -> _Request:
         """Read the arguments; `query` and `file_pattern` are the older names of `pattern` and `glob`."""
         return cls(
             path=os.path.expanduser(args.get("path") or ""),
@@ -155,14 +155,13 @@ def handle_fs_search_tool(name: str, args: dict[str, Any], *, ctx) -> dict[str, 
     if name not in {"fs.search", "fs.grep"}:
         return None
 
-    request = _Request.of(args)
+    request = _Request.from_args(args)
     if not request.pattern:
         return _error("ERROR: missing 'pattern' argument")
 
     path, err = _validate_search_path(request.path, ctx)
-    if err:
-        return err
-    assert path is not None  # pyrefly 1.2: no union-of-tuple narrowing
+    if path is None:
+        return err or _error("ERROR: path could not be checked")
 
     try:
         regex = request.regex()
@@ -213,7 +212,7 @@ def _entered(name: str) -> bool:
 def _walked(root: Path) -> Iterator[Path]:
     """The files under root, in the order the walk meets them."""
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = filter(_entered, dirnames)
+        dirnames[:] = [name for name in dirnames if _entered(name)]
         yield from (Path(dirpath) / fname for fname in sorted(filenames))
 
 

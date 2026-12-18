@@ -58,16 +58,15 @@ def _error(text: str) -> dict[str, Any]:
 def _handle_fs_tree(args: dict[str, Any], ctx) -> dict[str, Any]:
     """Show directory tree structure."""
     path, err = _validate_path(os.path.expanduser(args.get("path") or ""), ctx)
-    if err:
-        return err
-    assert path is not None  # pyrefly 1.2 does not narrow union-of-tuples
+    if path is None:
+        return err or _error("ERROR: path could not be checked")
 
     if not path.exists():
         return _error(f"ERROR: path not found: {path}")
     if path.is_file():
         return text_content(f"{path.name}  (file, {path.stat().st_size} bytes)")
 
-    walk = _TreeWalk.of(args, ctx)
+    walk = _TreeWalk.from_args(args, ctx)
     _build_tree(path, "", 0, walk)
     if not walk.lines:
         return text_content(f"{path}\n(empty directory)")
@@ -90,7 +89,7 @@ class _TreeWalk:
     lines: list[str] = field(default_factory=list)
 
     @classmethod
-    def of(cls, args: dict[str, Any], ctx) -> _TreeWalk:
+    def from_args(cls, args: dict[str, Any], ctx) -> _TreeWalk:
         """Read the arguments of the call; the depth is kept between 1 and 10."""
         max_depth = min(max(int(args.get("max_depth", 3)), 1), 10)
         return cls(max_depth, bool(args.get("show_files", True)), args.get("glob", ""), ctx)
@@ -134,7 +133,7 @@ def _visible(dir_path: Path, walk: _TreeWalk) -> list[Path]:
         items = sorted(dir_path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
     except OSError:
         return []
-    return list(filter(walk.shows, items))
+    return [item for item in items if walk.shows(item)]
 
 
 def _label(item: Path, walk: _TreeWalk) -> tuple[str, bool]:
@@ -215,9 +214,8 @@ def _handle_fs_diff(args: dict[str, Any], ctx) -> dict[str, Any]:
     paths: list[Path] = []
     for name in names:
         path, err = _validate_path(name, ctx)
-        if err:
-            return err
-        assert path is not None
+        if path is None:
+            return err or _error("ERROR: path could not be checked")
         paths.append(path)
 
     err = _too_large(paths)
@@ -231,8 +229,7 @@ def _handle_fs_diff(args: dict[str, Any], ctx) -> dict[str, Any]:
             return err
         sides.append(lines)
 
-    path_a, path_b = paths
-    diff = list(difflib.unified_diff(sides[0], sides[1], fromfile=str(path_a), tofile=str(path_b), lineterm=""))
+    diff = list(difflib.unified_diff(sides[0], sides[1], fromfile=str(paths[0]), tofile=str(paths[1]), lineterm=""))
     if not diff:
-        return text_content(f"Files are identical:\n  {path_a}\n  {path_b}")
+        return text_content(f"Files are identical:\n  {paths[0]}\n  {paths[1]}")
     return text_content("".join(diff))
