@@ -120,6 +120,23 @@ def _require_own_directory(path: Path) -> None:
         )
 
 
+def _inside_channels(root: Path, name: str) -> Path:
+    """The directory of channel ``name``: joined, normalised, and then required to be inside ``channels/``."""
+    # The name has been checked by now (`_require_channel_name`), so this
+    # cannot fail today. It is here so that the place of a mailbox does not
+    # rest on one regular expression: whatever the name is, a path that is
+    # not under `channels/` once it is normalised is refused. `normpath` is
+    # textual; nothing is resolved (see `_require_own_directory` for why).
+    # It is also the form of the check that CodeQL follows
+    # (py/path-injection): the name of a channel now also comes from the
+    # arguments of the MCP relay tools (#855).
+    base = os.path.normpath(os.path.join(os.fspath(root), CHANNELS_DIR))
+    full = os.path.normpath(os.path.join(base, name))
+    if not full.startswith(base + os.sep):
+        raise ValueError(f"channel '{name}' is refused: its directory would be outside the channels of the relay")
+    return Path(full)
+
+
 def channel_root(root: Path, channel: Any = "") -> Path:
     """Directory holding one channel's mailbox.
 
@@ -129,7 +146,7 @@ def channel_root(root: Path, channel: Any = "") -> Path:
     name = normalize_channel(channel)
     if not name:
         return root
-    path = root / CHANNELS_DIR / name
+    path = _inside_channels(root, name)
     _require_own_directory(path)
     return path
 

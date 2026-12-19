@@ -119,6 +119,18 @@
     bridge is answered from the operator mailbox, and the caller claims a
     message that was not meant for it.
 
+### Relay: the directory of a channel is checked a second time (#855)
+
+- The name of a channel is checked by its form: letters, digits, `_` and
+    `-`. The directory made from it is now also required to lie inside
+    `channels/` after the path is joined and normalised, whatever the name
+    is. No name that passes the first check fails the second; it is there
+    so that the place of a mailbox does not rest on one regular expression.
+- Why now: since the MCP relay tools take a `channel`, CodeQL follows that
+    argument to the files of the mailbox and reports it on `master`
+    (py/path-injection, two alerts), because it does not read the first
+    check as one. The second check has the form it follows.
+
 ### Relay: the lock of a request its caller took back is never empty (#855)
 
 - When a caller of the gateway hangs up, its unclaimed request is taken
