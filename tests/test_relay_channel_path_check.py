@@ -22,11 +22,34 @@ def test_a_checked_name_gives_the_directory_it_always_gave(tmp_path):
     assert channels.channel_root(tmp_path, "  Bot ") == tmp_path / channels.CHANNELS_DIR / "bot"
 
 
-def test_a_root_that_is_written_with_dots_gives_the_same_directory(tmp_path):
+def test_the_root_is_used_as_it_was_spelled(tmp_path):
     spelled = tmp_path / "a" / ".." / "relay"
     found = channels.channel_root(spelled, "bot")
-    assert found == tmp_path / "relay" / channels.CHANNELS_DIR / "bot"
+    assert found == spelled / channels.CHANNELS_DIR / "bot"
     assert isinstance(found, Path)
+
+
+def test_a_root_through_a_link_and_two_dots_stays_the_directory_the_system_means(tmp_path):
+    """`link/..` is the parent of what the link points at, not the parent of the link (CodeRabbit on #886)."""
+    (tmp_path / "data" / "child").mkdir(parents=True)
+    (tmp_path / "data" / "state").mkdir()
+    (tmp_path / "srv").mkdir()
+    try:
+        (tmp_path / "srv" / "link").symlink_to(tmp_path / "data" / "child", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    root = tmp_path / "srv" / "link" / ".." / "state"
+
+    found = channels.channel_root(root, "bot")
+    found.mkdir(parents=True)
+    (found / "marker").write_text("here", encoding="utf-8")
+
+    assert found == root / channels.CHANNELS_DIR / "bot"
+    assert (tmp_path / "data" / "state" / channels.CHANNELS_DIR / "bot" / "marker").read_text(
+        encoding="utf-8"
+    ) == "here"
+    assert not (tmp_path / "srv" / "state").exists(), "the folded spelling is another directory"
+    assert channels.list_channels(root) == ["bot"]
 
 
 @pytest.mark.parametrize("name", ["..", "../x", "../../etc", "a/../../x", ".", "", "x/..", os.sep + "etc"])

@@ -123,9 +123,11 @@
 
 - The name of a channel is checked by its form: letters, digits, `_` and
     `-`. The directory made from it is now also required to lie inside
-    `channels/` after the path is joined and normalised, whatever the name
-    is. No name that passes the first check fails the second; it is there
-    so that the place of a mailbox does not rest on one regular expression.
+    `channels/` after the part below the relay root is joined and
+    normalised, whatever the name is. The root itself is used as it was
+    configured. No name that passes the first check fails the second; it is
+    there so that the place of a mailbox does not rest on one regular
+    expression.
 - Why now: since the MCP relay tools take a `channel`, CodeQL follows that
     argument to the files of the mailbox and reports it on `master`
     (py/path-injection, two alerts), because it does not read the first
