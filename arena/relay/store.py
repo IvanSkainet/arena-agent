@@ -27,6 +27,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import tempfile
 import time
 import uuid
@@ -34,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from arena import private_paths
 from arena.relay.ordering import ordering_prefix as _ordering_prefix, sorted_mailbox as _sorted_mailbox
 
 # Cap a single message. The relay is for instructions and answers, not
@@ -45,8 +47,11 @@ MAX_BODY_BYTES = 64 * 1024
 # and not trusted for more.
 MAX_GRANTED_REPLY_BYTES = 1024 * 1024
 # A claim lock is `<inbox file name>.lock` in `claimed/`. It is empty unless
-# its message was withdrawn by its sender (`take_withdrawal_lock`).
+# its message was withdrawn by its sender (`take_withdrawal_lock`), and the
+# lock of a withdrawal has its mark from the moment it has its name.
 LOCK_SUFFIX = ".lock"
+# What a withdrawal writes its mark to before it publishes it as the lock.
+DRAFT_SUFFIX = ".draft"
 REPLY_LOCK_SUFFIX = ".reply.lock"
 WITHDRAWN_MARK = b"withdrawn\n"
 # `prune` removes nothing younger than this, whatever it is asked for. An
@@ -178,44 +183,84 @@ def take_withdrawal_lock(lock: Path) -> bool:
     """Take the claim lock of a message its sender takes back. True only when it is ours and marked."""
     # ``prune`` reads the mark: the lock of a withdrawn message takes the inbox
     # file with it, where an unmarked lock ages out and frees its message for
-    # the next claimer (#856). The mark is written through the handle that
-    # created the lock, so "taken back" is never said about a lock that
-    # cannot keep that promise. Between the creation and the write the lock
-    # is empty for a moment; `prune` does not touch an entry that young
-    # (``MIN_PRUNE_AGE_S``), and a lock that was removed in that moment all
-    # the same is noticed below. A lock that could not be marked is given up
-    # again: nothing was done under it, so releasing the name loses nothing
-    # and delivers nothing twice.
+    # the next claimer (#856).
+    #
+    # The lock of a withdrawal is never empty (#855). The mark is written to
+    # a private draft first, and the draft is then published under the name
+    # of the lock with a hard link, which fails when the name is taken. So
+    # the name appears with the mark already in it, or does not appear:
+    # an empty lock always belongs to a claimer, `prune` has nothing to
+    # guess, and a failure before the link leaves the shared name untouched.
+    draft = _marked_draft(lock)
+    if draft is None:
+        return False
+    try:
+        return _publish_lock(draft, lock)
+    finally:
+        # The second name of the lock after a link, or the draft of a lock
+        # that was not taken. A rename has already used it up.
+        with contextlib.suppress(OSError):
+            draft.unlink(missing_ok=True)
+
+
+def _marked_draft(lock: Path) -> Path | None:
+    """Write the mark of a withdrawal to a private file next to ``lock``. None when that cannot be done."""
+    # The name ends in neither `.json` nor `.lock`, so no reader of
+    # `claimed/` takes it for a message or for a lock. One that a crash
+    # leaves behind is removed by `prune` like any other old entry.
     # O_BINARY: without it Windows opens the file as text and writes the
     # line end of the mark as two bytes, and `prune` does not know the mark.
+    draft = lock.with_name(f"{lock.name}.{secrets.token_hex(8)}{DRAFT_SUFFIX}")
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:
-        handle = os.open(str(lock), flags, 0o600)
+        handle = os.open(str(draft), flags, 0o600)
     except OSError:
-        return False
+        return None
     try:
         marked = os.write(handle, WITHDRAWN_MARK) == len(WITHDRAWN_MARK)
     except OSError:
         marked = False
-    on_disk = _still_linked(handle)
-    os.close(handle)
-    if not on_disk:
-        # Removed while it was empty. POSIX lets the write above succeed all
-        # the same, into a file no claimer can see. The name is free, or is
-        # another claimer's lock by now: it is not ours to keep or to remove.
-        return False
-    if not marked:
-        with contextlib.suppress(OSError):
-            lock.unlink()
-    return marked
+    finally:
+        os.close(handle)
+    if marked:
+        return draft
+    with contextlib.suppress(OSError):
+        draft.unlink()
+    return None
 
 
-def _still_linked(handle: int) -> bool:
-    """Does the open file still have a name? True when that cannot be told."""
+def _publish_lock(draft: Path, lock: Path) -> bool:
+    """Give the marked draft the name of the lock, unless the name is taken. True when it is ours."""
     try:
-        return os.fstat(handle).st_nlink > 0
+        private_paths.link_without_replacing(draft, lock)
+    except FileExistsError:
+        # A claimer has the message, or another withdrawal took it back.
+        return False
+    except FileNotFoundError:
+        # The draft is gone: this caller stalled for longer than `prune`
+        # leaves an entry alone. Nothing was published.
+        return False
     except OSError:
-        return True
+        return _publish_without_links(draft, lock)
+    return True
+
+
+def _publish_without_links(draft: Path, lock: Path) -> bool:
+    """The same on a file system that has neither hard links nor a rename that does not replace."""
+    if os.name != "nt":
+        # POSIX has no other "create only if absent, with content". Creating
+        # the lock and marking it afterwards is what #855 removed: a mark and
+        # an unlink that both fail leave an empty lock nobody owns. So
+        # nothing is taken back here, and the message stays in the queue for
+        # an agent, as every message did before a caller could withdraw one.
+        return False
+    # FAT, exFAT and some shares. `os.rename` does not replace an existing
+    # file on Windows, so it publishes the draft as well.
+    try:
+        os.rename(draft, lock)
+    except OSError:
+        return False
+    return True
 
 
 def _prune_entry(inbox: Path, replies: Path, path: Path) -> None:
@@ -369,6 +414,22 @@ def queued_files(root: Path) -> list[Path]:
     """
     inbox = mailbox_paths(root)[0]
     return [path for path in sorted(inbox.glob("*.json")) if not _withdrawn(root, path.name)]
+
+
+def withdrawal_holds(root: Path, file_name: str) -> bool:
+    """Whether the lock a withdrawal has just taken still keeps the inbox file ``file_name`` from every claimer."""
+    lock = claim_lock_path(root, file_name)
+    try:
+        return lock.read_bytes() == WITHDRAWN_MARK
+    except FileNotFoundError:
+        return False
+    except OSError:
+        # It cannot be read at this moment (on Windows: another handle has
+        # it). A lock keeps claimers out by having its name, whatever can
+        # be read from it, and the caller published this one with its mark
+        # a moment ago. Saying "not taken back" here would be the wrong
+        # answer about a message nobody can claim.
+        return lock.exists()
 
 
 def _withdrawn(root: Path, file_name: str) -> bool:

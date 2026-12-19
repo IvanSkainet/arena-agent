@@ -72,6 +72,8 @@ def test_withdraw_retries_a_delete_the_filesystem_refuses_for_a_moment(tmp_path,
     calls = []
 
     def flaky(self, *args, **kwargs):
+        if self != path:  # the draft of the lock is deleted too (#855); this is about the queued file
+            return real_unlink(self, *args, **kwargs)
         calls.append(self.name)
         if len(calls) < 3:
             raise PermissionError(32, "the file is open in another process")
@@ -193,7 +195,8 @@ def test_a_withdrawal_that_cannot_write_its_mark_takes_nothing_back(tmp_path, mo
     assert store.claim_next(tmp_path).id == msg.id
 
 
-def test_a_lock_that_can_be_neither_marked_nor_given_up_is_not_a_withdrawal(tmp_path, monkeypatch):
+def test_a_withdrawal_that_cannot_write_its_mark_never_makes_a_lock(tmp_path, monkeypatch):
+    """Before #855 a mark and an unlink that both failed left an empty lock, and the message could not be claimed."""
     msg = store.send_message(tmp_path, "q")
     lock = store.claim_lock_path(tmp_path, _queued_file(tmp_path, msg.id).name)
     _undeletable(monkeypatch, lock)
@@ -201,7 +204,8 @@ def test_a_lock_that_can_be_neither_marked_nor_given_up_is_not_a_withdrawal(tmp_
 
     assert exchange.withdraw(tmp_path, msg.id, pause=None) is False
     monkeypatch.undo()
-    assert lock.read_bytes() == b""
+    assert not lock.exists()
+    assert store.claim_next(tmp_path).id == msg.id
 
 
 def test_pruning_the_lock_of_an_interrupted_claim_keeps_the_message(tmp_path):
@@ -298,16 +302,16 @@ def test_taken_back_and_claimable_are_never_both_true_when_the_empty_lock_was_pr
 posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows does not delete a lock that is open")
 
 
-@posix_only
-def test_a_withdrawal_whose_empty_lock_was_pruned_is_not_reported(tmp_path, monkeypatch):
+def test_a_prune_while_the_mark_is_written_finds_no_lock_to_remove(tmp_path, monkeypatch):
+    """Before #855 the lock was empty at this moment, and a prune of everything could remove it."""
     msg = store.send_message(tmp_path, "q")
     path = _queued_file(tmp_path, msg.id)
     _undeletable(monkeypatch, path)
     _prune_before_the_mark(monkeypatch, tmp_path, store.claim_lock_path(tmp_path, path.name))
 
-    assert exchange.withdraw(tmp_path, msg.id, pause=None) is False
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
     monkeypatch.undo()
-    assert store.claim_next(tmp_path).id == msg.id
+    assert store.claim_next(tmp_path) is None
 
 
 @posix_only

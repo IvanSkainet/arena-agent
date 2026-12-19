@@ -128,12 +128,18 @@ def withdraw(root: Path, message_id: str, *, pause: Callable[[float], None] | No
     True therefore means: no agent has this message and none ever will.
     The lock stays behind as a tombstone and is cleared by ``store.prune``
     like every other entry of ``claimed/``. A file that could not be
-    deleted stays in the inbox, unclaimable behind the lock; the lock is
-    created with a mark, so ``store.prune`` removes the file together with
-    it and the message does not come back when the tombstone goes. When
-    the mark cannot be written the lock is not kept and the answer is
-    False: the message is still in the queue, and the caller is not told
-    that it was taken back.
+    deleted stays in the inbox, unclaimable behind the lock; the lock has
+    its mark from the moment it exists, so ``store.prune`` removes the file
+    together with it and the message does not come back when the tombstone
+    goes. When the mark cannot be written no lock is made and the answer
+    is False: the message is still in the queue, and the caller is not
+    told that it was taken back.
+
+    The answer is given after the delete was tried, not before (#855): the
+    file is gone (deleted here, or by a cleanup together with the lock),
+    or it is still there and the lock is seen in place. A file that is
+    still there with no lock of a withdrawal in front of it can be
+    claimed, and then the answer is False.
     """
     path = _queued_path(root, message_id)
     if path is None:
@@ -142,8 +148,12 @@ def withdraw(root: Path, message_id: str, *, pause: Callable[[float], None] | No
     lock.parent.mkdir(parents=True, exist_ok=True)
     if not store.take_withdrawal_lock(lock):
         return False
-    _remove_queued(path, pause)
-    return True
+    if _remove_queued(path, pause):
+        return True
+    # Still there after the last try. It is taken back while the lock holds,
+    # and also when both are gone by now: `store.prune` removes the file of a
+    # marked lock before the lock, so no claimer saw the file without it.
+    return store.withdrawal_holds(root, path.name) or not path.exists()
 
 
 def has_listener(root: Path) -> bool:

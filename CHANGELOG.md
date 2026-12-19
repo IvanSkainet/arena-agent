@@ -119,6 +119,32 @@
     bridge is answered from the operator mailbox, and the caller claims a
     message that was not meant for it.
 
+### Relay: the lock of a request its caller took back is never empty (#855)
+
+- When a caller of the gateway hangs up, its unclaimed request is taken
+    back under the lock a claim uses, and that lock carries a mark so the
+    cleanup knows the request is not to be delivered. The lock used to be
+    created empty and marked a moment later. It now has the mark from the
+    moment it has its name: the mark is written to a private file, and the
+    file is published under the name of the lock with a hard link, which
+    fails when a claimer already holds the name.
+- Two rare failures go away with that moment. A mark and a delete that both
+    failed left an empty lock nobody owned, and the request sat in the queue,
+    unclaimable, until the cleanup a week later. And a cleanup that had read
+    the lock as empty could remove it just as its owner marked it.
+- `withdraw` now answers after it has tried to delete the request: the file
+    is gone, or the marked lock is seen in place. It used to answer "taken
+    back" without looking.
+- Where the file system has no hard links (Android application data), the
+    private file is moved with `renameat2(RENAME_NOREPLACE)`; on Windows
+    without hard links (FAT, exFAT) with `os.rename`, which does not replace
+    a file there. On POSIX with neither, nothing is taken back: the request
+    stays in the queue and an agent answers it, as every request was
+    answered before a caller could take one back.
+- Not changed: a cleanup and a *claim* still exclude each other only by the
+    age of the lock (a minute). That needs a cleanup with an age limit under
+    a minute, which the bridge does not have.
+
 ### MCP: `fs.read` says when the file is longer than what it returned (#869)
 
 - `fs.read` returns at most `max_bytes` bytes, 200 000 by default. For a
