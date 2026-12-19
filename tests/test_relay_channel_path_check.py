@@ -30,25 +30,31 @@ def test_the_root_is_used_as_it_was_spelled(tmp_path):
 
 
 def test_a_root_through_a_link_and_two_dots_stays_the_directory_the_system_means(tmp_path):
-    """`link/..` is the parent of what the link points at, not the parent of the link (CodeRabbit on #886)."""
+    """`link/..` is for the system to read, not for this module to fold (CodeRabbit on #886).
+
+    POSIX follows the link first, so `srv/link/..` is the parent of what the
+    link points at. Windows folds `..` in the text before it looks at the
+    disk, so there it is `srv`. Whichever the system means, a mailbox reached
+    through the root as it was configured is where the other readers of that
+    root look.
+    """
     (tmp_path / "data" / "child").mkdir(parents=True)
     (tmp_path / "data" / "state").mkdir()
-    (tmp_path / "srv").mkdir()
+    (tmp_path / "srv" / "state").mkdir(parents=True)
     try:
         (tmp_path / "srv" / "link").symlink_to(tmp_path / "data" / "child", target_is_directory=True)
     except OSError:
         pytest.skip("this account cannot create symbolic links")
     root = tmp_path / "srv" / "link" / ".." / "state"
+    meant, other = ("srv", "data") if os.name == "nt" else ("data", "srv")
 
     found = channels.channel_root(root, "bot")
     found.mkdir(parents=True)
     (found / "marker").write_text("here", encoding="utf-8")
 
     assert found == root / channels.CHANNELS_DIR / "bot"
-    assert (tmp_path / "data" / "state" / channels.CHANNELS_DIR / "bot" / "marker").read_text(
-        encoding="utf-8"
-    ) == "here"
-    assert not (tmp_path / "srv" / "state").exists(), "the folded spelling is another directory"
+    assert (tmp_path / meant / "state" / channels.CHANNELS_DIR / "bot" / "marker").read_text(encoding="utf-8") == "here"
+    assert not (tmp_path / other / "state" / channels.CHANNELS_DIR).exists()
     assert channels.list_channels(root) == ["bot"]
 
 
