@@ -1,7 +1,7 @@
 # Hash-locked tooling for the CodSpeed benchmark job ONLY.
 #
 # Regenerate: uv pip compile --universal --generate-hashes --strip-extras \
-#   --python-version 3.10 \
+#   --python-version 3.11 \
 #   --output-file=requirements-bench.lock requirements-bench.in
 #
 # Kept out of requirements-ci.txt deliberately, for the same reason as the

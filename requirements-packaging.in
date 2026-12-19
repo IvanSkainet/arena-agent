@@ -1,6 +1,6 @@
 # Hash-locked tooling for the packaging E2E CI job.
 # Regenerate: uv pip compile --universal --generate-hashes --strip-extras \
-#   --python-version 3.10 --output-file=requirements-packaging.lock requirements-packaging.in
+#   --python-version 3.11 --output-file=requirements-packaging.lock requirements-packaging.in
 #
 # The packaging-e2e and e2e-installed jobs install this lock into the same
 # environment as requirements-ci.txt. The two locks share packages that neither

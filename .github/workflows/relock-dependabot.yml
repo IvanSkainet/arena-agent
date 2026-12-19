@@ -81,10 +81,9 @@ jobs:
         run: |
           python -m pip install --only-binary :all: --require-hashes -r requirements-relock.lock
 
-      # --python-version 3.10 is REQUIRED, not cosmetic: without it uv resolves
-      # for the interpreter it happens to run on and every marker-guarded pin
-      # (async-timeout, exceptiongroup, tomli) vanishes from the lock. That is
-      # the "cold-cache marker-drop" scripts/check_ci_lock.py exists to catch.
+      # Resolve at the project minimum supported interpreter (Python 3.11, see
+      # pyproject.toml); --universal retains marker-specific alternatives for
+      # supported platforms and versions.
       #
       # The installed executable remains the OLD hash-locked uv for this whole
       # step. It may safely resolve requirements-relock.in into the NEW lock:
@@ -102,7 +101,7 @@ jobs:
             fi
             echo "::group::$in_file -> $lock_file"
             uv pip compile --universal --generate-hashes --strip-extras \
-              --python-version 3.10 \
+              --python-version 3.11 \
               --output-file="$lock_file" "$in_file"
             echo "::endgroup::"
           done <<< "$in_files"
