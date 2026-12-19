@@ -241,6 +241,23 @@ def test_a_file_that_stays_with_no_marked_lock_in_front_of_it_is_not_reported_as
     assert store.claim_next(tmp_path).id == msg.id
 
 
+def test_a_cleanup_that_took_the_file_and_its_lock_before_the_answer_is_still_a_withdrawal(tmp_path, monkeypatch):
+    """The delete fails, and `prune` removes the file with its marked lock before `withdraw` looks again."""
+    msg = store.send_message(tmp_path, "q")
+    path = _queued_file(tmp_path, msg.id)
+    lock = store.claim_lock_path(tmp_path, path.name)
+
+    def fail_then_prune(target, pause):
+        assert _age_and_prune(tmp_path) == {"removed": 1, "failed": 0, "remaining": 0}
+        return False
+
+    monkeypatch.setattr(exchange, "_remove_queued", fail_then_prune)
+    assert exchange.withdraw(tmp_path, msg.id, pause=None) is True
+    assert not path.exists()
+    assert not lock.exists()
+    assert store.claim_next(tmp_path) is None
+
+
 def test_the_lock_of_a_claimer_and_no_lock_at_all_do_not_hold_a_withdrawal(tmp_path):
     msg = store.send_message(tmp_path, "q")
     path = _queued_file(tmp_path, msg.id)
