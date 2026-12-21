@@ -95,7 +95,6 @@ merge_queue:
   # pull request in the queue at a time there is nothing to speculate
   # about, and each extra parallel check is a full matrix run.
   max_parallel_checks: 1
-  mode: serial
 
   # A pull request the queue rejected must be visibly rejected. Without a
   # label the only trace is a comment that scrolls away, and the next
