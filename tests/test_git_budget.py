@@ -49,6 +49,8 @@ GIT_MODULES = (
     # gates look at what a clone actually receives rather than at whatever
     # build output happens to sit in the working tree (#258).
     "test_repo_hygiene_258.py",
+    # Lists the tracked bin/ entries and their git modes (#451).
+    "test_bin_exec_mode_451.py",
 )
 
 # Modules that invoke git without any timeout at all. Listed rather than
