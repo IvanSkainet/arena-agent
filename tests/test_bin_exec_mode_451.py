@@ -21,13 +21,11 @@ def _tracked_bin_files() -> list[tuple[str, str]]:
     # Any git failure in a real checkout -- a timeout, a broken index -- fails the test.
     if not (ROOT / ".git").exists():
         pytest.skip("not a git checkout")
-    # Resolve git to an absolute path so the call does not depend on PATH order.
-    git = shutil.which("git")
-    if git is None:
+    if shutil.which("git") is None:
         pytest.skip("git is not installed")
-    # Fixed argv list, no shell: nothing in the command comes from input.
-    out = subprocess.run(  # nosec B603 - fixed argv, absolute git path
-        [git, "ls-files", "-s", "bin"],
+    # Literal argv, no shell, no input: same call form as the other git tests.
+    out = subprocess.run(
+        ["git", "ls-files", "-s", "bin"],
         cwd=ROOT, capture_output=True, text=True, check=True, timeout=git_timeout(),
     ).stdout
     rows = []
