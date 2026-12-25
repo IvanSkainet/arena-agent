@@ -10,16 +10,20 @@ from pathlib import Path
 
 import pytest
 
+from tests._git_budget import git_timeout
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _tracked_bin_files() -> list[tuple[str, str]]:
-    try:
-        out = subprocess.run(
-            ["git", "ls-files", "-s", "bin"], cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
+    # Only a tree with no .git at all (a plain copy or a release ZIP) is skipped.
+    # Any git failure in a real checkout -- a timeout, a broken index -- fails the test.
+    if not (ROOT / ".git").exists():
         pytest.skip("not a git checkout")
+    out = subprocess.run(
+        ["git", "ls-files", "-s", "bin"],
+        cwd=ROOT, capture_output=True, text=True, check=True, timeout=git_timeout(),
+    ).stdout
     rows = []
     for line in out.splitlines():
         meta, path = line.split("\t", 1)
