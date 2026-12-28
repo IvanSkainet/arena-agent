@@ -27,7 +27,7 @@ dependencies = [
 # The official MCP SDK serves /mcp, /sse and /messages (#732). Without it the bridge starts and serves
 # everything else; those three endpoints answer 503 and name this extra.
 mcp = [
-    "mcp==2.3.0",
+    "mcp==2.4.0",
     "python-multipart>=0.0.32",
 ]
 # Recommended extras for the complete local bridge experience.
@@ -37,7 +37,7 @@ full = [
     "certifi>=2026.10.19",
     "idna>=3.15",
     # The same two pins as the `mcp` extra: `full` is everything optional.
-    "mcp==2.3.0",
+    "mcp==2.4.0",
     "python-multipart>=0.0.32",
 ]
 # Tooling for contributors. v4.61.0 adds:
